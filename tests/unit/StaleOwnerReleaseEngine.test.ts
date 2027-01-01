@@ -440,7 +440,7 @@ describe('StaleOwnerReleaseEngine — arbiter, caps, budgets (§2.1 / §2.5)', (
 
   it('per-topic replicated claim budget exhaustion is a LOUD P19 give-up (one attention item)', async () => {
     const annotations = new Map<number, MergedClaimAnnotation>([
-      [700, { topic: 700, episodeId: 'other-ep', suspended: false, claimCount: 5, declinedDemote: false, origin: THIRD, hlc: { physical: 1, logical: 0, node: THIRD } }],
+      [700, { topic: 700, episodeId: 'other-ep', suspended: false, claimCount: 5, declinedDemote: false, origin: THIRD, hlc: { physical: 1_000_000, logical: 0, node: THIRD } }],
     ]);
     const h = makeHarness({ annotations });
     await expireOwner(h);
@@ -450,6 +450,18 @@ describe('StaleOwnerReleaseEngine — arbiter, caps, budgets (§2.1 / §2.5)', (
     // Re-tick: still ONE item (deduped per episode+topic).
     await h.tickSettled(2);
     expect(h.attention.filter((a) => a.id.startsWith('stale-owner-giveup:'))).toHaveLength(1);
+  });
+
+  it('a used-up claim budget no longer counts after 24 hours', async () => {
+    const annotations = new Map<number, MergedClaimAnnotation>([
+      [700, { topic: 700, episodeId: 'other-ep', suspended: true, claimCount: 5, declinedDemote: false, origin: THIRD, hlc: { physical: 1_000_000, logical: 0, node: THIRD } }],
+    ]);
+    const h = makeHarness({ annotations });
+    h.advance(25 * 60 * 60_000);
+    await expireOwner(h);
+    expect(h.claims).toHaveLength(1);
+    expect(h.annotationsEmitted[0]).toMatchObject({ topic: 700, claimCount: 1 });
+    expect(h.engine.status().counters.p19GiveUps).toBe(0);
   });
 
   it('a widening backoff window defers the next claim attempt (R-r2-4 — replicated backoffUntilMs)', async () => {

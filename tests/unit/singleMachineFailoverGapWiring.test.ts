@@ -6,6 +6,9 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { MultiMachineCoordinator } from '../../src/core/MultiMachineCoordinator.js';
+import { StateManager } from '../../src/core/StateManager.js';
+import { ownTakeover, telegramUsable } from '../../src/core/takeoverReadiness.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { NotificationSelectivityGate } from '../../src/messaging/NotificationSelectivityGate.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
@@ -72,7 +75,7 @@ describe('can another machine take over? (the whole guard)', () => {
     expect(item).toMatchObject({ id: NO_SECOND_MACHINE_ID, category: 'monitoring', priority: 'HIGH', sourceContext: 'single-machine-failover-gap', title: 'No other computer could take over right now' });
     expect(item.summary).toContain('Alpha answers you as usual.');
     expect(item.summary).toContain('Beta is set never to take over.');
-    expect(item.summary).toContain('Gamma has no key for Telegram, so it could not write to you. It cannot use an AI account right now.');
+    expect(item.summary).toContain('Gamma is not ready to answer you on Telegram. It cannot use an AI account right now.');
     expect(p.detector.status().machines.map((m) => [m.name, m.ready, m.reasons])).toEqual([['Beta', 'no', ['may-not-lead']], ['Gamma', 'no', ['telegram', 'model']]]);
   });
 
@@ -184,7 +187,6 @@ describe('can another machine take over? (the whole guard)', () => {
 
 describe('what a machine says about itself', () => {
   it('names what is missing, and what it could not check apart from it', async () => {
-    const { ownTakeover } = await import('../../src/core/takeoverReadiness.js');
     const all = { mayLead: () => true, telegram: () => true, owner: () => true, model: () => true };
     expect(ownTakeover(all)).toEqual({ mayLead: true, lacks: [], unsure: [] });
     expect(ownTakeover({ mayLead: () => false, telegram: () => false, owner: () => { throw new Error('unreadable'); }, model: () => undefined }))
@@ -271,6 +273,90 @@ describe('a repair session hears about a gap first', () => {
   // Let the router receipt settle between simulated clock advances.
   const settle = () => new Promise<void>(resolve => setImmediate(resolve));
   const at = (minutes: number) => new Date(T0 + minutes * MIN).toISOString();
+
+  function report(leaseRole?: 'observe-only' | 'active', pollOverride?: 'force-poll') {
+    const stateDir = directory();
+    const multiMachine = {
+      enabled: true, autoFailover: true, autoFailoverConfirm: true, failoverTimeoutMinutes: 5,
+      telegramPolling: false, ...(leaseRole ? { leaseSelfHeal: { leaseRole } } : {}), ...(pollOverride ? { pollOverride } : {}),
+    };
+    const coordinator = new MultiMachineCoordinator(new StateManager(stateDir), { stateDir, multiMachine });
+    const probes = {
+      multiMachine, mayLead: () => !coordinator.isLeaseObserveOnly,
+      telegram: () => telegramUsable(true, true, multiMachine), owner: () => true, model: () => true,
+    };
+    return ownTakeover(probes);
+  }
+
+  it('explains the polling default and explicit role only to the repair session', async () => {
+    const sendLetter = sender();
+    const p = pool({ reader: () => to, sendLetter });
+    p.peer('Birch', report());
+    p.peer('Alder', report('observe-only'));
+    p.run(15);
+    await settle();
+    expect(sendLetter).toHaveBeenCalledTimes(1);
+    const body = sendLetter.mock.calls[0][2];
+    const line = (name: string) => body.split('\n').find((l: string) => l.startsWith(name));
+    expect(line('Birch')).toContain('multiMachine.telegramPolling is false, so it follows by default');
+    expect(line('Birch')).toContain('Permission to lead and the ability to read Telegram are checked separately.');
+    expect(line('Alder')).toContain('multiMachine.leaseSelfHeal.leaseRole is set to observe-only');
+    expect(line('Alder')).not.toContain('telegramPolling');
+    for (const name of ['Birch', 'Alder']) expect(line(name)).toContain('This may be deliberate. Ask whoever looks after that computer');
+    p.run(60);
+    expect(p.opened[0].summary).toContain('Birch is set never to take over.');
+    expect(p.opened[0].summary).toContain('Alder is set never to take over.');
+    expect(p.opened[0].summary).not.toContain('multiMachine');
+  });
+
+  it('does not call a computer ready that may lead but reads no Telegram', async () => {
+    const sendLetter = sender();
+    const p = pool({ reader: () => to, sendLetter });
+    p.peer('Fir', report('active'));
+    p.run(15);
+    await settle();
+    expect(p.detector.status().machines).toMatchObject([{ name: 'Fir', ready: 'no', reasons: ['telegram'], cause: 'telegram-muted' }]);
+    expect(sendLetter.mock.calls[0][2]).toContain('it would lead without reading Telegram');
+    p.run(60);
+    expect(p.opened[0].summary).toContain('Fir is not ready to answer you on Telegram.');
+    expect(p.opened[0].summary).not.toContain('polling');
+  });
+
+  it('names only the default role when Telegram is read there all the same', async () => {
+    const sendLetter = sender();
+    const p = pool({ reader: () => to, sendLetter });
+    p.peer('Rowan', report(undefined, 'force-poll'));
+    p.run(15);
+    await settle();
+    expect(p.detector.status().machines).toEqual([{ machineId: 'm-Rowan', name: 'Rowan', ready: 'no', reasons: ['may-not-lead'], cause: 'polling-default' }]);
+    expect(sendLetter.mock.calls[0][2]).not.toContain('without reading Telegram');
+  });
+
+  it('calls it ready when Telegram is read there all the same, or is not used at all', () => {
+    const sendLetter = sender();
+    const p = pool({ reader: () => to, sendLetter });
+    p.peer('Fir', report('active', 'force-poll'));
+    p.run(75);
+    expect(p.detector.status().machines).toEqual([{ machineId: 'm-Fir', name: 'Fir', ready: 'yes', reasons: [] }]);
+    expect(sendLetter).not.toHaveBeenCalled();
+    expect(p.opened).toHaveLength(0);
+    expect(telegramUsable(false, false, { telegramPolling: false })).toBe(true);
+    expect(telegramUsable(true, false)).toBe(false);
+  });
+
+  it('keeps the original letter for a peer without a known restriction', async () => {
+    const sendLetter = sender();
+    const p = pool({ reader: () => to, sendLetter });
+    p.peer('Elm', { ...READY, mayLead: false });
+    p.peer('Ash', { ...READY, mayLead: false, cause: 'unrecognized' });
+    p.run(15);
+    await settle();
+    p.run(60);
+    expect(sendLetter.mock.calls[0][2]).toBe(p.opened[0].summary + '\nIf this still stands at ' +
+      new Date(T0 + 75 * MIN).toTimeString().slice(0, 5) + ', the owner gets one line.');
+    expect(p.opened[0].summary).toContain('Elm is set never to take over.');
+    expect(p.opened[0].summary).toContain('Ash is set never to take over.');
+  });
 
   it('sends the reasons to the live reader after fifteen minutes and leaves the owner alone', async () => {
     let reader: unknown = null;

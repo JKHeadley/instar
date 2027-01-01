@@ -1,0 +1,157 @@
+{
+  "ts": "2027-01-01T20:32:43.684Z",
+  "slug": "group-somebody-is-there-in-time",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 381,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/StaleOwnerReleaseEngine.ts",
+      "src/core/takeoverReadiness.ts",
+      "src/data/awareness/failover-gap-reader.md",
+      "src/data/stageBCertifiedSet.ts",
+      "src/monitoring/CheckInReminderReconciler.ts",
+      "src/monitoring/CommitmentTracker.ts",
+      "src/monitoring/SingleMachineFailoverGapDetector.ts",
+      "src/monitoring/lateNoticeCore.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 340,
+    "deletedLines": 41
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "faf52b7f70de9c270030a4cc12124c7dfbad88455ff016e7cb3639dfe30ceea7",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The first compares two times in a pass that already runs, the second works inside the reminder pass that already runs, and the third only adds words to a report that is exchanged already."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three corrections. The first lets the count of takeovers start again after 24 hours without a new takeover note, and every check of ownership and of the missing computer stays. The second starts one silent session a day before a promise is due, at most three in 24 hours on each computer, only where the reminders for promises are set to act, and never in a conversation that a person stopped, closed or paused. The third adds the cause to a report and a letter that exist already, and counts a computer that reads no Telegram as not ready. That guard stays in practice mode. No secret store is touched, no setting is written and no new message goes to a person.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T20-32-19-597Z-group-somebody-is-there-in-time-1e377fc9.json",
+      "hash": "ece6c7e5d7668aa34f8558850e056e62190a73eb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-somebody-is-there-in-time.md",
+      "hash": "064dfcf3c6549ab5033f23e1f2e3abd5a24229d1",
+      "stagedHash": "064dfcf3c6549ab5033f23e1f2e3abd5a24229d1"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 120
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "f7a3ba3ca86a8629559901dde95fc6cfe13554df",
+        "stagedBlob": "612afbc8c6a7bf4231676bfe1b98542c551afac4"
+      },
+      {
+        "path": "src/core/StaleOwnerReleaseEngine.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "ace88433d366c40370b643693f3377cbecfba71d",
+        "stagedBlob": "306368f5dc64a40b4ef6b69e0334b02296358254"
+      },
+      {
+        "path": "src/core/takeoverReadiness.ts",
+        "added": 31,
+        "deleted": 5,
+        "baseBlob": "cf70d8fd583fc43247988c97c917e52b86b6497a",
+        "stagedBlob": "dafa81ecfb463b5f5b6e248b5bd5d5e23cf7f2eb"
+      },
+      {
+        "path": "src/data/awareness/failover-gap-reader.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "3d311654d879401cc6c313a90c23799454e8710e",
+        "stagedBlob": "6a8d2c428fc82904f468a50c6348bfff740da361"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "83e3197e24c7ef69490c9456dbc1c3c0c4224fe3",
+        "stagedBlob": "dd7f5967665613c54b7961ec78718a8afdf6e2d9"
+      },
+      {
+        "path": "src/monitoring/CheckInReminderReconciler.ts",
+        "added": 121,
+        "deleted": 0,
+        "baseBlob": "8ff50de2f45797c42c90f56f3ef4ce40d6cb4e38",
+        "stagedBlob": "7871bb2aaa35464da35257965440b96eebf58631"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "256aa1c89b7c81690469fa1fb768dc2d402eead9",
+        "stagedBlob": "8dba316c35f0f92c613181891ea369214052da9e"
+      },
+      {
+        "path": "src/monitoring/SingleMachineFailoverGapDetector.ts",
+        "added": 14,
+        "deleted": 7,
+        "baseBlob": "e556070b39e780ee7c75bd6bb4ea436736da9019",
+        "stagedBlob": "bad9ce14d0eef651af6704abb48898e2a06ee5ce"
+      },
+      {
+        "path": "src/monitoring/lateNoticeCore.ts",
+        "added": 26,
+        "deleted": 1,
+        "baseBlob": "ec04d6a41d16c70459968c4699fa9f052293d067",
+        "stagedBlob": "31ea3b426bd31e6c45142d4a240e525b27838cdb"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 127,
+        "deleted": 23,
+        "baseBlob": "f9f92487531f3147875c9402e8ccdfa4391db7e2",
+        "stagedBlob": "959a569902bc1e6824375b8c315d42e8dac7336f"
+      }
+    ]
+  }
+}

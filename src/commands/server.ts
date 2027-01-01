@@ -263,7 +263,7 @@ import { ClaudeCliIntelligenceProvider } from '../core/ClaudeCliIntelligenceProv
 import { wrapIntelligenceWithCircuitBreaker, getFeatureMetricsRecorder } from '../core/CircuitBreakingIntelligenceProvider.js';
 import { configureLlmCircuitBreaker, isLoginCircuitOpen, llmCircuitAvailable } from '../core/LlmCircuitBreaker.js';
 import { computeSelfQuotaState, computeSignedInUsable } from '../core/selfQuotaState.js';
-import { modelUsable, ownTakeover, type TakeoverAdvert } from '../core/takeoverReadiness.js';
+import { modelUsable, ownTakeover, telegramUsable, type TakeoverAdvert } from '../core/takeoverReadiness.js';
 import { SessionStartFailureTracker } from '../core/startFailureTracker.js';
 import { isClaudeForbidden } from '../core/claudeForbiddenGuard.js';
 import { SUPPORTED_FRAMEWORKS } from '../core/TopicFrameworksStore.js';
@@ -6368,9 +6368,10 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     // Multi-machine coordinator — determines role (awake/standby) before other components start.
     // If standby, StateManager becomes read-only and processing is gated.
+    const coordinatorMachineConfig = config.multiMachine;
     const coordinator = new MultiMachineCoordinator(state, {
       stateDir: config.stateDir,
-      multiMachine: config.multiMachine,
+      multiMachine: coordinatorMachineConfig,
       developmentAgent: (config as { developmentAgent?: boolean }).developmentAgent,
       // U4.4 — the hand-back reconciler's observation rides the existing lease
       // pull tick (late-bound: the reconciler is constructed after boot wiring).
@@ -29899,12 +29900,13 @@ export async function startServer(options: StartOptions): Promise<void> {
                 quotaTracker?.getState(), llmCircuitAvailable(), Date.now(),
                 startFailureTracker.state(), { usable: signedInUsable },
               );
-            } catch { return undefined; /* unknown ≠ blocked */ }
+            } catch { return undefined; /* @silent-fallback-ok: unknown ≠ blocked */ }
           };
           // May this machine lead, and could it answer? Every machine says it about itself (takeoverReadiness).
           const selfTakeover = (): TakeoverAdvert => ownTakeover({
             mayLead: () => !coordinator.isLeaseObserveOnly,
-            telegram: () => !telegramConfig || !!telegramBotToken,
+            multiMachine: coordinatorMachineConfig,
+            telegram: () => telegramUsable(!!telegramConfig, !!telegramBotToken, coordinatorMachineConfig),
             owner: () => !telegramConfig || ['open', 'owner'].includes(sessionManager.memoryAudienceKind({ telegramTopicId: 1 })),
             model: () => modelUsable(selfQuotaState(), readSignedIn()),
           });

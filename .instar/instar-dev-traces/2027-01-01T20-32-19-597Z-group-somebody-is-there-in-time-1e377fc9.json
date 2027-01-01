@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-somebody-is-there-in-time",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T20:32:19.597Z",
+  "artifactPath": "upgrades/side-effects/group-somebody-is-there-in-time.md",
+  "artifactSha256": "2b7e36274a34d4e174f643b6726db5a16840730360195191b33e1e3336396c49",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/StaleOwnerReleaseEngine.ts",
+    "src/core/takeoverReadiness.ts",
+    "src/data/awareness/failover-gap-reader.md",
+    "src/data/stageBCertifiedSet.ts",
+    "src/monitoring/CheckInReminderReconciler.ts",
+    "src/monitoring/CommitmentTracker.ts",
+    "src/monitoring/SingleMachineFailoverGapDetector.ts",
+    "src/monitoring/lateNoticeCore.ts",
+    "src/server/routes.ts",
+    "tests/e2e/overdue-promise-follow-through-alive.test.ts",
+    "tests/e2e/single-machine-failover-gap-alive.test.ts",
+    "tests/integration/overdue-promise-follow-through-routes.test.ts",
+    "tests/unit/StaleOwnerReleaseEngine.test.ts",
+    "tests/unit/check-in-reminder-reconciler.test.ts",
+    "tests/unit/singleMachineFailoverGapWiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three corrections. The first lets the count of takeovers start again after 24 hours without a new takeover note, and every check of ownership and of the missing computer stays. The second starts one silent session a day before a promise is due, at most three in 24 hours on each computer, only where the reminders for promises are set to act, and never in a conversation that a person stopped, closed or paused. The third adds the cause to a report and a letter that exist already, and counts a computer that reads no Telegram as not ready. That guard stays in practice mode. No secret store is touched, no setting is written and no new message goes to a person.",
+  "eli16Path": "upgrades/side-effects/somebody-is-there-in-time.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-somebody-is-there-in-time.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "faf52b7f70de9c270030a4cc12124c7dfbad88455ff016e7cb3639dfe30ceea7",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T20:32:20.603Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The first compares two times in a pass that already runs, the second works inside the reminder pass that already runs, and the third only adds words to a report that is exchanged already."
+  }
+}
