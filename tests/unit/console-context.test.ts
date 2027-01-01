@@ -16,6 +16,7 @@ import { NEED_SOURCES, surfacedNeeds } from '../../dashboard/console/needs-model
 import { combineNeeds } from '../../dashboard/console/home-model.js';
 import { GROUPS, NATIVE_PAGES, PHONE_PAGE_ALIASES, CONSOLE_ONLY_TABS } from '../../dashboard/console/nav-model.js';
 
+const explanation = "When a conversation gets too long, it's shortened, and the agent gets notes on what you were working on. Without them it may lose the thread. You don't need to do anything.";
 const NOW = Date.parse('2026-11-10T20:00:00Z');
 const ok = (data: unknown) => ({ ok: true, status: 200, data });
 const OFF = { ok: false, status: 503, reason: 'switched off on this agent' };
@@ -159,6 +160,60 @@ describe('compression recovery check, every state', () => {
     expect(l.text).toMatch(words);
     expect(l.text).toMatch(/^Claude Code 2\.1\.321/);
   });
+  const partial = group({
+    version: '3.4.5', state: 'diverged', detected: 22, complete: 17, pending: 2, incomplete: 2, unrecorded: 1,
+    lastIncomplete: { at: NOW - 3 * 86400000, missing: 'recovery-block' },
+  });
+
+  it('combines recent partial losses once per machine using settled totals and the newest miss', () => {
+    const other = group({
+      engine: 'codex-cli', version: '0.4.2', state: 'diverged', detected: 8, complete: 7, incomplete: 1, unrecorded: 0,
+      lastIncomplete: { at: NOW - 2 * 3600000, missing: 'recovery-block' },
+    });
+    const page = buildContextPage(allOn({ sentinel: ok(sentinel({ canary: { groups: [other, partial] } })) }), NOW, NAMES);
+    const summary = 'In 3 of 28 cases, a shortened conversation came back without all its notes.';
+    expect(page.needs).toMatchObject([{
+      title: summary, ask: summary, detail: `Last time: 2 h ago. ${explanation}`, requiresUserAction: false,
+    }]);
+    expect(page.recovery.lines).toEqual([
+      { tone: 'attn', text: 'Codex 0.4.2: 1 of 8 came back without all their notes. Last time: 2 h ago.' },
+      { tone: 'attn', text: 'Claude Code 3.4.5: 2 of 20 came back without all their notes. Last time: 3 days ago.' },
+    ]);
+  });
+
+  it('keeps a missing internal record out of Needs when all notes arrived', () => {
+    const records = { ...partial, detected: 20, pending: 0, complete: 18, incomplete: 0, unrecorded: 2, lastIncomplete: null };
+    expect(contextNeeds(sentinel({ canary: { groups: [records] } }), NAMES, NOW)).toEqual([]);
+    expect(canaryLine(records, NOW)).toEqual({
+      tone: 'ok', text: 'Claude Code 3.4.5: the notes came back in all 20 cases. For 2 of them, my own record is incomplete.',
+    });
+  });
+
+  it('keeps a four day old partial loss on the page but out of Needs', () => {
+    const old = { ...partial, complete: 0, unrecorded: 18, lastIncomplete: { at: NOW - 4 * 86400000, missing: 'truncated' } };
+    expect(contextNeeds(sentinel({ canary: { groups: [old] } }), NAMES, NOW)).toEqual([]);
+    expect(canaryLine(old, NOW).text).toBe('Claude Code 3.4.5: 2 of 20 came back without all their notes. Last time: 4 days ago.');
+  });
+
+  it('gives total loss priority over partial loss even after three days for five, two or one case', () => {
+    for (const [n, words] of [
+      [5, 'every time with Codex 0.4.2, 5 of 5 cases'],
+      [2, 'both times with Codex 0.4.2'],
+      [1, 'the one time so far with Codex 0.4.2'],
+    ] as const) {
+      const none = group({
+        engine: 'codex-cli', version: '0.4.2', state: 'diverged', detected: n, complete: 0, incomplete: n, unrecorded: 0,
+        lastIncomplete: { at: NOW - 4 * 86400000, missing: 'recovery-block' },
+      });
+      const summary = 'Shortened conversations are coming back without their notes.';
+      expect(contextNeeds(sentinel({ canary: { groups: [partial, none] } }), NAMES, NOW)).toMatchObject([{
+        title: summary, ask: summary, requiresUserAction: false,
+        detail: `This happened ${words}. Last time: 4 days ago. ${explanation}`,
+      }]);
+      expect(canaryLine(none, NOW).text).toContain('not working');
+    }
+  });
+
   it('diverged counts the failures', () => {
     expect(canaryLine(group({ state: 'diverged', detected: 5, complete: 2, pending: 1 })).text).toContain('2 compressions came back');
   });
@@ -193,13 +248,13 @@ describe('what needs the operator', () => {
     const n = contextNeeds(sentinel({ canary: { groups: [group({ state: 'diverged' })] } }), NAMES, NOW);
     expect(n).toHaveLength(1);
     expect(n[0].title).toBe('Recovery after a long conversation is compressed is not working on this machine');
-    expect(n[0].detail).toContain('Affected: Claude Code 2.1.321.');
+    expect(n[0].detail).toBe(explanation);
     expect(n[0].requiresUserAction).toBe(false);
   });
-  it('two diverged versions on one machine are one row, naming both', () => {
+  it('two diverged versions from an older server share one row without a time', () => {
     const n = contextNeeds(sentinel({ canary: { groups: [group({ state: 'diverged' }), group({ state: 'diverged', version: '2.1.300' }), group({ state: 'healthy', version: '2.1.200' })] } }), NAMES, NOW);
     expect(n).toHaveLength(1);
-    expect(n[0].detail).toContain('Affected: Claude Code 2.1.321, Claude Code 2.1.300.');
+    expect(n[0].detail).toBe(explanation);
   });
   it('a stuck refresh says it has not settled, unless the watcher gave up on stopping the old session', () => {
     const q = (lastOutcome: string | null) => contextNeeds(sentinel({ quarantined: [{ topicKey: String(TOPIC), foldId: 'f1', ageMs: STUCK_AFTER_MS + 60000, owned: true, lastOutcome }] }), NAMES, NOW)[0].detail;

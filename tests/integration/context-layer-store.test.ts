@@ -9,7 +9,7 @@
  *  - GET /context-budget/layers through the real routes: 503 off, 200 on;
  *  - the File Viewer refuses both roots.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -113,6 +113,56 @@ function appFor(stateDir: string, layers: ReturnType<typeof buildContextLayers> 
 }
 
 describe('GET /context-budget/layers', () => {
+  it('answers from a snapshot without reading file sizes before or after measurement', async () => {
+    const layers = buildContextLayers({ stateDir: tmp('snapshot-') });
+    const { layersRoot, archiveRoot } = layers.status();
+    const a = path.join(layersRoot.path, 'sample');
+    const b = path.join(archiveRoot.path, 'sample');
+    fs.writeFileSync(a, 'abc');
+    fs.writeFileSync(b, 'hello');
+    const sync = vi.spyOn(fs, 'statSync');
+    const asyncStat = vi.spyOn(fs.promises, 'stat');
+    try {
+      const check = () => {
+        const snapshot = layers.status();
+        for (const spy of [sync, asyncStat]) {
+          expect(spy.mock.calls.filter(([p]) => p === a || p === b)).toHaveLength(0);
+        }
+        return snapshot;
+      };
+      expect(check()).toMatchObject({ layerBytes: null, archiveBytes: null, bytesMeasuredAt: null });
+      await layers.measureBytes();
+      asyncStat.mockClear();
+      fs.writeFileSync(a, 'changed');
+      const snapshot = check();
+      expect(snapshot).toMatchObject({ layerBytes: 3, archiveBytes: 5, bytesMeasuredAt: expect.any(Number) });
+      const listings = vi.spyOn(fs.promises, 'readdir');
+      try {
+        listings.mockImplementationOnce(async () => []).mockRejectedValueOnce(new Error('unreadable'));
+        await layers.measureBytes();
+        expect(layers.status()).toMatchObject({ layerBytes: 3, archiveBytes: 5, bytesMeasuredAt: snapshot.bytesMeasuredAt });
+      } finally {
+        listings.mockRestore();
+      }
+    } finally {
+      sync.mockRestore();
+      asyncStat.mockRestore();
+    }
+  });
+
+  it('shares a single directory walk across overlapping size requests', async () => {
+    const layers = buildContextLayers({ stateDir: tmp('shared-') });
+    const { layersRoot, archiveRoot } = layers.status();
+    const reads = vi.spyOn(fs.promises, 'readdir');
+    try {
+      await Promise.all([layers.measureBytes?.(), layers.measureBytes?.()]);
+      expect(reads.mock.calls.map(([dir]) => dir)).toEqual([layersRoot.path, archiveRoot.path]);
+      expect(layers.status()).toMatchObject({ layerBytes: 0, archiveBytes: 0 });
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
   it('503 when the layers are off, naming the switch', async () => {
     const sd = tmp('cls-route-off-');
     const r = await request(appFor(sd, null)).get('/context-budget/layers');
@@ -125,6 +175,7 @@ describe('GET /context-budget/layers', () => {
     const layers = buildContextLayers({ stateDir: sd });
     layers.store.writeDerived('141133', 'h1', 'current', { text: 'x' }, META);
     layers.archive.archiveSpan('141133', 's1', [{ entryId: 'e1', fields: { text: 'y' } }]);
+    await layers.measureBytes?.();
     const r = await request(appFor(sd, layers)).get('/context-budget/layers');
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ enabled: true, topics: 1, layersRoot: { mode: '0700' }, archiveRoot: { mode: '0700' } });
