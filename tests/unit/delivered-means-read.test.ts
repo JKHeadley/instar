@@ -525,6 +525,12 @@ describe('findLiveCodexRollout', () => {
     expect(findLiveCodexRollout(tid, started.toISOString(), home)).toBe(f);
   });
 
+  it('finds the conversation of a session that was resumed days after it began', () => {
+    const f = put('.codex-acct', started, line(ago(1000), 'x'));
+    const resumed = new Date(started.getTime() + 5 * 86_400_000).toISOString();
+    expect(findLiveCodexRollout(tid, resumed, home)).toBe(f);
+  });
+
   it('picks the newest copy when a backup home holds an older one', () => {
     const old = put('.codex-backup', started, line(ago(1000), 'x'), new Date(Date.now() - 86_400_000));
     const live = put('.codex-acct', started, line(ago(1000), 'x'));
