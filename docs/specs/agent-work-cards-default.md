@@ -1,6 +1,7 @@
 ---
 title: "Agent work cards by default: every request becomes a card the agent carries, visible under its project, asking nothing"
 slug: agent-work-cards-default
+related-work-review-sha256: 96b4c03bc8311e15e2a59fedfcad20de18b9d77d013745c7fe260ad9b379e1b4
 author: echo
 parent-principle: "The Agent Carries the Loop"
 eli16-overview: docs/specs/agent-work-cards-default.eli16.md
@@ -126,7 +127,7 @@ A card is written **when the request is recorded**, by code, not by the agent, a
 - **The first run (backfill).** On its first pass for a team, after `caughtUpWithAllPeers`, the holder writes a replicated `enabled-at` record (its own non-card type, like `policy`; id `wb-request-cards:enabled-at:<teamKey>`; earliest `at` wins if two holders wrote one across a takeover); commitments created **before** it are the backfill: cards only for those younger than `requestCards.backfillMaxAgeDays` (default 14, owner-set; a legitimate counterexample is a six-week promise still wanted, which stays in promise-review and gets its card when the agent next records on it or delivers it), uncounted toward the daily ceiling (`serverCard.counted: false`), marked `pickupHold: { kind: backfill }`; older ones get `cardReason: backfill-skipped-stale`. Commitments created after the record are ordinary gate misses (counted, no age floor). Pace is the same 25 per tick.
 - **What it writes.** An agent-work card: title = `userRequest` cut at `limits.title` (300) on a word boundary with "…"; need = `requestText` whole on a sender-verified card (locked), else `userRequest` cut at `limits.need` (4,000) the same way (the full text stays on the commitment); `doneWhen` = the body's `milestones[]` (each `certify: agent-may-certify`, each cut at `limits.doneItemText`) or, absent that, **one** item "Done: <agentResponse>" cut at `limits.doneItemText` (500) (no sentence splitting; the agent refines items by `edited` on pickup); `outward` = the body's value, default `false` (the recording session is told to pass it; the external-operation gate is the floor on a wrong `false`); when `outward: true`, `recommendation` = the body's or else `agentResponse`, and `whyYou` = the body's or else "This request sends outside your team or spends money, so it waits for you." — the card is then an ordinary ask (`needs-approval`, in the owner's Needs-you under either policy), which is right for outward work; `projectKey` from the source conversation (§4); `source`, `requester`, `requestTextHash` and `recordedAsHash` (the normalised `userRequest`, the same normalisation as `requestTextHash`) when sender-verified; `refs` = `[{ kind: "commitment", id: "<originMachineId>:<id>" }]` (a **new non-material field**: a typed, bounded list, at most 20 entries, ids `^[A-Za-z0-9_.:-]{1,200}$`, credential-guarded; kinds `commitment`, `blocker-ledger`, `parent-card`; distinct from `links`, which are `https` addresses or attachments and material); `pickupHold` (below). The gate never writes an over-limit field. The commitment gets `cardId`.
 - **Pickup hold: the recording conversation owns the work.** The session that recorded the request is already doing the work, so a gate-written `created` carries `pickupHold: { kind: recording-session, conversationKey }` (a backfilled one `pickupHold: { kind: backfill }`). A card is **held** while `pickupHold` is present and no `hold-lifted` record follows. While held: the pickup controller **never spawns a card session** for this card while the recording conversation has a live session, through a **generalised live check** (`hasLiveSession` is app-only today, resolving through the app alias registry; the Telegram and Slack cases resolve through the topic-session registry — build work this spec names beside the inject); a cause that needs the agent (an approve, an answer, an unblock) is **injected into that live session** through a live-only inject seam (a generalised live-only inject for app, Telegram and Slack sessions through the existing inbound queue; the app form is the existing `[app:<alias> … system:work-board]` tag, and the Telegram and Slack forms are `[telegram:<topic> … system:work-board]` and `[slack:<channel>:<thread> … system:work-board]` — build work this spec names; `deliver` is the spawning seam and is not used while a live session exists), and when no live session exists the cause **lifts the hold** (a person's or the system's cause, never the agent's own record) and the ordinary pickup runs under the brake below. The card does not derive `quiet` while held, and the agent's own records never lift the hold. With no cause, the hold lifts only when the card has had **no agent record for `quietAfterHours`** (person taps do not reset that clock); at that lift the recovery brief is **injected into the recording session if it is still live** (a long silent tool run is not a dead session) and a card session is spawned only when it is not. Every lift writes a system record **`hold-lifted { reason }`** (non-material) and is paced: the holder lifts **one per tick, oldest first, and only while no work-cause pickup is pending or in capacity wait**, so a bulk approve, a policy flip, an upgrade or a dead session never causes a wave; the pickup's cause id is that record's id, so the controller's churn brake (which locates a cause by record id) and `foldPickups` see it. A card the agent finishes under the hold simply closes. A live session that ignores an injected cause is recovered only by the quiet lift, which the brief says. A card is never re-held.
-- **Quiet, with one self-heal first.** For any workable agent-work card without a hold, no agent record for `quietAfterHours` is a **transition**: the holder writes a system record **`quiet-repickup`** (non-material; idempotent key `wc:<card>:qr:<newestAgentRecordId>`, keyed on the newest **agent-written** record so a park's own system record cannot mint a new key, and written only while no quiet-repickup park stands) and the pickup fires with the recovery brief, the cause id being that record's id, inside the existing agent-caused churn budget (one agent-caused pickup between person records). If the brake parks a second agent-caused re-pickup (`decision:agent-churn`), **that park** is the transition to `quiet`: the card surfaces once as the owner's quiet row with Try again. A capacity or relay wait is not a park (the controller backs off and never parks on time alone), so a transient outage never reaches the row. The fold gains a `newestAgentRecordAt`; the old `newestRecordAt` stays for the other statuses. Amends work-board-asks §5, where inactivity went to the row directly, and makes the row the outcome of a visible brake, not of a clock.
+- **Quiet, with one self-heal first.** An open promise with an update still ahead postpones both the automatic pickup and the quiet status, including an existing quiet park. Use the same dates as for a held card. Take the latest of the linked open promises’ next updates, ignoring delivered and withdrawn promises. At that instant the ordinary clock applies again. A newer agent record in journal order ends a quiet park even if the promise has no date. An older note arriving late leaves it in place. Neither change retries a pickup or clears any other kind of park. While a future update keeps a silent card with the agent, the card shows the promised date and follows any change to it. Fresh activity keeps its usual wording. A quiet card shows the local date of the last agent activity whether the clock or a park made it quiet. The same sentence stands alone as the park reason. By default the chat line names the card unless it was removed or could not be read. With `workBoard.quietParkLetters` set to true, the card keeps its sentence and the chat line goes away only if private delivery is wired and the card has a project other than General or the agent has a supervising conversation. A stopped session still counts as a destination. The lease holder privately asks the running session for `projectKey` to record progress and the next update date, give the result with proof, or close the card. The letter includes the title, card id and local date of last progress. If the project has no running session, the holder tries the running supervisor. It starts no session and sends nothing if neither is available. Each pickup tick stops after one accepted quiet letter. A missing recipient, a pending lookup or a refused letter leaves the turn open for another card. Outstanding parks are checked again on later ticks. An accepted letter leaves a replicated `quiet-repickup` reminder with `hold: true` and `for` set to the park id. It creates no pickup and never counts as progress or a reminder to a held session. Each park gets one letter. A new park on the same card waits until the next local day if a letter already went out today. Existing hold reminders, approval rules, notices about promises and other park reasons stay unchanged. Both dates use the agent’s timezone and the month before the day. Otherwise, for a workable agent-work card without a hold, no agent record for `quietAfterHours` is a **transition**: the holder writes a system record **`quiet-repickup`** (non-material; idempotent key `wc:<card>:qr:<newestAgentRecordId>`, keyed on the newest **agent-written** record so a park's own system record cannot mint a new key, and written only while no quiet-repickup park stands) and the pickup fires with the recovery brief, the cause id being that record's id, inside the existing agent-caused churn budget (one agent-caused pickup between person records). If the brake parks a second agent-caused re-pickup (`decision:agent-churn`), **that park** is the transition to `quiet`: the card shows the quiet status with Try again. The owner-surface amendment still controls which lane shows the card. A capacity or relay wait is not a park (the controller backs off and never parks on time alone), so a transient outage never reaches the row. The fold gains a `newestAgentRecordAt`; the old `newestRecordAt` stays for the other statuses. Amends work-board-asks §5, where inactivity went to the row directly, and makes the row the outcome of a visible brake, not of a clock.
 - **Feedback is not a trigger (R10).** When the board is on, `POST /feedback` requires a `source` field from Bearer callers: `{ kind: "agent" | "other-agent" | "user" | "operator-conversation", conversationKey? }`; a scoped session may pass `kind: agent` and its binding fills `conversationKey`; a missing source is refused `400 source-required`; an operator conversation is refused `400 operator-request-not-feedback`; both replies name the commitment route and the card route. The Bearer token is this agent's own, so every Bearer caller ships with this release: the built-in `/feedback` skill, the awareness entry, and the Bearer job scripts that post feedback (the feedback-factory scripts and `failure-callout-investigator`) are updated to pass `source` in the same release, so none answers 400 after the upgrade; peer agents never hold this token. "File this with the maintainers" from the operator becomes a card whose close-out posts the feedback with `source: agent`. The feedback system stays for reports from other agents and users and for the agent's own reports.
 - **Sentinel captures.** When the gate writes a card, a pending `sentinel` commitment in the same conversation with the same normalised `userRequest` and `agentResponse` within 24 hours is withdrawn by the existing path (`status: withdrawn`, resolution `superseded-by-<id>`, `supersededBy`), and any beacon on it is paused, so PromiseBeacon and promise-review do not carry it twice. The sentinel dedupe is keyed on `sourceConversationKey` (or `externalKey`) when present, so app and Slack rows dedupe as Telegram ones do.
 - **Ceiling.** At the daily card ceiling the gate writes nothing, the commitment reads `cardRefused: daily-card-ceiling` (retryable), the Work page shows the count of refused requests, and the sweep writes the card after the reset. This is the ceiling doing its job and is recorded as a refusal and a count, not a degradation event; a degradation event is emitted only for a real write failure.
@@ -359,3 +360,86 @@ Unit: `askFieldsRefusal` both sides for each discriminator and the gate's outwar
 ## Open questions
 
 *(none)*
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2027-01-01T21:23:17Z",
+  "paths": [
+    "src/core/WorkBoardRuntime.ts",
+    "src/core/WorkBoardService.ts"
+  ],
+  "keywords": [
+    "quiet-repickup",
+    "holdStatus"
+  ],
+  "mergedLookbackHours": 168,
+  "sources": {
+    "open-projects": {
+      "coverage": "partial",
+      "evidence": "The board and project owners identified the same issue.",
+      "locator": "evidence:work-board-order",
+      "limit": "Only the supplied project handoff was reviewed.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "Work board",
+          "decision": "extend",
+          "reason": "Apply the existing hold rule to cards without a hold."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "evidence": "The board design describes the original inactivity clock.",
+      "locator": "repo:docs/specs/work-board-asks.md",
+      "limit": "Only the related board designs were checked.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "work-board-asks §5",
+          "decision": "extend",
+          "reason": "Keep the priority of approvals and other parks."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "evidence": "The pending picture question change also touches card status.",
+      "locator": "evidence:board-drafts",
+      "limit": "Local drafts only. The live pull request list was unavailable in the base snapshot.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "Picture question expiry",
+          "decision": "set-aside",
+          "reason": "Question expiry changes a different decision."
+        }
+      ]
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "evidence": "The runtime history includes a reminder change for held cards.",
+      "locator": "repo:src/core/WorkBoardRequestGate.ts",
+      "limit": "Only board history was inspected.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "holdStatus",
+          "decision": "reuse",
+          "reason": "Use the same linked promises and dates."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "partial",
+      "evidence": "The project card mapping lists identifiers without the status rules.",
+      "locator": "evidence:project-card-mapping",
+      "limit": "Only the local project mapping was checked.",
+      "matchCount": 0,
+      "matches": []
+    }
+  }
+}
+```

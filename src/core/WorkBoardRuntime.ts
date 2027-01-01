@@ -15,7 +15,8 @@ import {
 } from './WorkBoardService.js';
 import { WorkBoardPickupController, type DeliverOutcome } from './WorkBoardPickupController.js';
 import { DELIVERY_QUESTION, WorkBoardRequestGate, type RequestGateDeps } from './WorkBoardRequestGate.js';
-import { WORK_CARD_RECORD_KIND, cardConversationKey, workCardRecordStoreSchema, isAgentInternalCard, type CardFold, type UnionEntry, type WorkRecordType, type Build } from './WorkCardStore.js';
+import { GENERAL_PROJECT_KEY, WORK_CARD_RECORD_KIND, cardConversationKey, workCardRecordStoreSchema, isAgentInternalCard, type CardFold, type UnionEntry, type WorkRecordType, type Build } from './WorkCardStore.js';
+import { parseAppCanonicalKey } from './appConversationText.js';
 import type { AppCreationContext } from './AppCreationContext.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import type { Session } from './types.js';
@@ -104,8 +105,10 @@ export interface WorkBoardConversationSeam {
   noteEventIds?: (conversationKey: string) => Array<{ eventId: string; at: string }>;
   /** Is the RECORDING conversation's session live (app, Telegram topic or Slack thread)? null = this wiring cannot tell (treated as live: no second worker is ever started on a guess). */
   recordingSessionLive?: (conversationKey: string) => boolean | null | 'asking';
+  quietRouterReady?: () => boolean;
+  supervisorConversation?: () => string | null;
   /** One private letter to that session, on whichever machine it runs; null when it could not be sent. */
-  letterToRecordingSession?: (conversationKey: string, subject: string, text: string) => Promise<string | null>;
+  letterToRecordingSession?: (conversationKey: string, subject: string, text: string, threadId?: string) => Promise<string | null>;
   /** Has the session got the letter? 'waiting' = still on its way, 'lost' = it will not arrive. */
   letterState?: (messageId: string) => Promise<'told' | 'waiting' | 'lost'>;
 }
@@ -161,6 +164,7 @@ export class WorkBoardRuntime {
   gate: WorkBoardRequestGate | null = null;
   private readonly exchanges = new Map<string, Exchange>();
   private lastOtherHolder: string | null = null;
+  private quietHolderSince: number;
   private selfWasHolder = false;
   private journalSignalled = false;
   private started = false;
@@ -178,6 +182,7 @@ export class WorkBoardRuntime {
   constructor(private readonly seams: WorkBoardRuntimeSeams) {
     this.now = seams.now ?? Date.now;
     this.bootMs = this.now();
+    this.quietHolderSince = this.bootMs;
     const settings = (): WorkBoardSettings => resolveWorkBoardSettings(seams.rawSettings());
     this.svc = new WorkBoardService({
       machineId: seams.machineId,
@@ -189,6 +194,7 @@ export class WorkBoardRuntime {
       ownerPersonKey: seams.ownerPersonKey,
       detectCredential: seams.detectCredential,
       dayOf: (ms) => this.dayOf(ms),
+      promiseDay: (card) => this.promiseStatus()?.(card).day ?? 0,
       displayName: seams.displayName,
       onLocalWrite: (cardId, type, data) => this.afterWrite(cardId, type, data, true),
       log: seams.log,
@@ -223,12 +229,25 @@ export class WorkBoardRuntime {
       degradation: seams.degradation,
       previousOwnerCaughtUp: (ck, since) => this.previousOwnerCaughtUp(ck, since),
       name: seams.displayName, when: (iso) => this.when(iso),
+      hasQuietDestination: (view) => this.hasQuietDestination(view),
+      remindOneQuietPark: (ids) => { void this.remindOneQuietPark(ids); },
       beforeTick: () => this.holderPass(),
       log: seams.log,
     });
   }
 
   // ── agent-work-cards-default: the gate, notes and the holder's pass ────────
+
+  // Nested board reads and the holder pass walk many cards synchronously. Drop the
+  // shared index at the microtask boundary so later requests see new commitments.
+  private promiseLook?: ReturnType<WorkBoardRequestGate['holdStatus']>;
+  private promiseStatus() {
+    if (!this.promiseLook && this.gate) {
+      this.promiseLook = this.gate.holdStatus();
+      queueMicrotask(() => { this.promiseLook = undefined; });
+    }
+    return this.promiseLook;
+  }
 
   /** The server attaches the commitments and adapter seams once they exist; the gate then runs on every recorded request. */
   attachRequestGate(deps: Omit<RequestGateDeps, 'svc' | 'machineId' | 'now' | 'settings' | 'ownerPersonKey' | 'detectCredential' | 'writeNote' | 'caughtUpWithAllPeers'>): WorkBoardRequestGate {
@@ -328,6 +347,72 @@ export class WorkBoardRuntime {
     if (budget > 0 && !this.workPickupPending()) { if (this.repickupOneQuiet()) budget--; }
   }
 
+  private hasQuietDestination({ card }: CardView): boolean {
+    const c = this.seams.conversation;
+    if (!this.settings().quietParkLetters || !c.recordingSessionLive || !c.letterToRecordingSession ||
+        c.quietRouterReady?.() === false) return false;
+    return !!(card.projectKey && card.projectKey !== GENERAL_PROJECT_KEY) || !!c.supervisorConversation?.();
+  }
+
+  // Keep router latency out of ordinary pickups. A pending handoff cannot race another tick.
+  private sendingQuiet = false;
+
+  private async remindOneQuietPark(ids: ReadonlySet<string>): Promise<void> {
+    if (this.sendingQuiet) return;
+    this.sendingQuiet = true;
+    try {
+      for (const cardId of ids) {
+        let accepted = false;
+        try {
+          if (!this.seams.enabled() || !this.holdsLease()) return;
+          const settings = this.settings();
+          const { recordingSessionLive, supervisorConversation, letterToRecordingSession, quietRouterReady } = this.seams.conversation;
+          if (!settings.quietParkLetters || !recordingSessionLive || !letterToRecordingSession || quietRouterReady?.() === false) return;
+          const view = this.svc.view(cardId);
+          if (!view) continue;
+          const { card, quietParkId } = view;
+          if (!quietParkId) continue;
+          const { newestAgentRecordId } = card;
+          if (!newestAgentRecordId || !card.workable || card.pickupHeld || card.redacted || card.unknown.length) continue;
+          const today = this.dayOf(this.now()).day;
+          // A later park on the same day waits until tomorrow, and only while it still stands.
+          if (this.svc.recordsOf(cardId).some(({ d }) => d.recordType === 'quiet-repickup' && d.hold === true &&
+              (d.for === quietParkId || this.dayOf(Date.parse(String(d.at))).day === today))) continue;
+
+          if (this.now() - this.quietHolderSince < settings.pickup.ownerCatchUpSeconds * 1000 &&
+              !this.previousOwnerCaughtUp(card.conversationKey, this.quietHolderSince)) continue;
+          const project = card.projectKey;
+          let key = project?.startsWith('app:') ? parseAppCanonicalKey(project) : project;
+          const live = key && key !== GENERAL_PROJECT_KEY ? recordingSessionLive(key) : false;
+          if (live === 'asking') continue;
+          if (live !== true) {
+            key = supervisorConversation?.() ?? null;
+            if (!key || recordingSessionLive(key) !== true) continue;
+          }
+          if (!key) continue;
+          const title = card.title.replace(/[\r\n\t]+/g, ' ').trim();
+          const words = [
+            'The card "' + title + '" (' + cardId + ') has gone quiet.',
+            'Last progress was on ' + this.dayOf(card.newestAgentRecordAt).day + '.',
+            'Write progress and the next update date, record the result with proof, or close the card. Do not message the requester because of this letter, unless a promise to them will not hold.',
+          ].join(' ');
+          const thread = 'quiet-card-' + createHash('sha256').update(quietParkId).digest('hex');
+          const sent = await letterToRecordingSession(key, 'A work card needs an update', words, thread);
+          if (!sent) continue;
+          accepted = true;
+          const receipt = this.svc.writeHolder('quiet-repickup', cardId,
+            { newestAgentRecordId, hold: true, for: quietParkId }, { reminderKey: quietParkId });
+          if (!receipt.ok) this.seams.log?.('work-board-quiet-receipt-failed', { cardId });
+        } catch { // @silent-fallback-ok: retry the outstanding park on the next pickup tick
+          this.seams.log?.('work-board-quiet-letter-failed', { cardId });
+        }
+        if (accepted) return;
+      }
+    } finally {
+      this.sendingQuiet = false;
+    }
+  }
+
   private workPickupPending(): boolean {
     for (const id of this.svc.cardIds()) {
       const v = this.svc.view(id); if (!v) continue;
@@ -379,7 +464,7 @@ export class WorkBoardRuntime {
    */
   private liftOneHold(budget: number): number {
     const quietMs = this.settings().quietAfterHours * 3_600_000;
-    const status = this.gate?.holdStatus();
+    const status = this.promiseStatus();
     const held: Array<{ id: string; at: string; reason: 'quiet' | 'person-cause' }> = [];
     const groups = new Map<string, HoldLine[]>();
     const recent = new Set<string>();
@@ -489,6 +574,7 @@ export class WorkBoardRuntime {
   private repickupOneQuiet(): boolean {
     const s = this.settings();
     const quietMs = s.quietAfterHours * 3_600_000;
+    const now = this.now();
     const due: Array<{ id: string; at: number }> = [];
     for (const id of this.svc.cardIds()) {
       const v = this.svc.view(id); if (!v) continue;
@@ -497,7 +583,7 @@ export class WorkBoardRuntime {
       if (!this.seams.conversation.serves(c.conversationKey)) continue;
       if (v.pickups.some((p) => p.status === 'pending' || p.status === 'parked')) continue; // a park (the quiet row) or a wait stands
       if (c.quietRepickups.some((q) => q.newestAgentRecordId === c.newestAgentRecordId)) continue; // one per quiet period
-      if (this.now() - c.newestAgentRecordAt <= quietMs) continue;
+      if (now - c.newestAgentRecordAt <= quietMs || v.promiseAhead) continue;
       due.push({ id, at: c.newestAgentRecordAt });
     }
     if (!due.length) return false;
@@ -712,6 +798,7 @@ export class WorkBoardRuntime {
     const holder = this.seams.leaseHolder();
     const selfNow = holder === this.seams.machineId;
     if (holder && !selfNow) this.lastOtherHolder = holder;
+    if (selfNow && !this.selfWasHolder) this.quietHolderSince = this.now();
     if (selfNow !== this.selfWasHolder) { this.selfWasHolder = selfNow; if (this.started) this.controller.onOwnershipChange(); }
   }
 
