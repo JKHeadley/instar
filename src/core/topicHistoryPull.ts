@@ -119,6 +119,7 @@ export type TopicHistoryPoolResponse =
       shape: 'pool';
       messages: Array<Record<string, unknown>>;
       historyCursorVersion: 2;
+      working?: unknown;
       truncated?: true;
       /** With `truncated`: the oldest row returned, as the cursor for the next older page. */
       oldest?: { before: number; beforeMessageId?: number };
@@ -153,7 +154,7 @@ function cursorOf(m: Record<string, unknown>): { before: number; beforeMessageId
 
 export function createTopicHistoryPoolHandler(deps: {
   /** This machine's own rows for one topic page, oldest first (the plain local read with its origin join). */
-  readPool: ((q: PoolHistoryQuery) => Promise<unknown[] | null>) | null;
+  readPool: ((q: PoolHistoryQuery) => Promise<unknown[] | { messages: unknown[]; working?: unknown } | null>) | null;
   /** This machine's message file, looked at only when it has no Telegram. */
   messageFile?: string;
   /** Removes this machine's own API token and PIN from a text, before anything is cut. */
@@ -179,7 +180,10 @@ export function createTopicHistoryPoolHandler(deps: {
       if (q.before === undefined || typeof cmd.beforeMessageId !== 'number' || !Number.isSafeInteger(cmd.beforeMessageId) || cmd.beforeMessageId <= 0) return { ok: false, reason: 'malformed', shape: 'pool' };
       q.beforeMessageId = cmd.beforeMessageId;
     }
-    const raw = await deps.readPool(q);
+    const result = await deps.readPool(q);
+    const raw = Array.isArray(result) ? result : result?.messages;
+    const signal = q.before === undefined && !Array.isArray(result) && result?.working
+      ? { working: result.working } : {};
     if (!raw) return { ok: false, reason: 'read-failed', shape: 'pool' };
     // Whole rows, redacted before anything is cut.
     const rows = raw.filter((m): m is Record<string, unknown> => !!m && typeof m === 'object')
@@ -208,13 +212,13 @@ export function createTopicHistoryPoolHandler(deps: {
       const c = cursorOf(newest);
       if (id === null || typeof newest.text !== 'string') return { ok: false, reason: 'row-too-large', shape: 'pool' };
       const cut = cutUtf8(newest.text, 0, budget)!;
-      return { ok: true, shape: 'pool', messages: [{ ...newest, text: cut.piece }], historyCursorVersion: 2, truncated: true, ...(c ? { oldest: c } : {}),
+      return { ok: true, shape: 'pool', messages: [{ ...newest, text: cut.piece }], ...signal, historyCursorVersion: 2, truncated: true, ...(c ? { oldest: c } : {}),
         rowTruncated: { row: id, totalBytes: cut.totalBytes, from: cut.from, to: cut.to } };
     }
     if (dropped > 0) {
       const c = cursorOf(kept[0]);
-      return { ok: true, shape: 'pool', messages: kept, historyCursorVersion: 2, truncated: true, ...(c ? { oldest: c } : {}) };
+      return { ok: true, shape: 'pool', messages: kept, ...signal, historyCursorVersion: 2, truncated: true, ...(c ? { oldest: c } : {}) };
     }
-    return { ok: true, shape: 'pool', messages: rows, historyCursorVersion: 2 };
+    return { ok: true, shape: 'pool', messages: rows, ...signal, historyCursorVersion: 2 };
   };
 }
