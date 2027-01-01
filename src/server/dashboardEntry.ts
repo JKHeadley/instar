@@ -4,6 +4,7 @@
  *
  * Shared by AgentServer and the integration tests, so the tested routes are the shipped routes.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,11 +42,163 @@ export function dashboardEntryTarget(originalUrl: string): string {
   return LEGACY_PATH + originalUrl.slice(q);
 }
 
+// The worker must change with the files it protects. Hash the shipped bytes once
+// on the first worker request, off the normal dashboard navigation path.
+const consoleFiles = [
+  'console/accounts-model.js',
+  'console/accounts.js',
+  'console/agent-health-note.js',
+  'console/agents-model.js',
+  'console/agents.js',
+  'console/allowed-model.js',
+  'console/allowed.js',
+  'console/auto-repair-model.js',
+  'console/browser-device.js',
+  'console/chat-message-actions.js',
+  'console/chat-outbox.js',
+  'console/chat-pictures.js',
+  'console/chat-search.js',
+  'console/chats-model.js',
+  'console/chats.js',
+  'console/console.css',
+  'console/console.js',
+  'console/context-model.js',
+  'console/context.js',
+  'console/conversation-corrections.js',
+  'console/conversation-effort-actions.js',
+  'console/conversation-erasure.js',
+  'console/conversation-machines.js',
+  'console/conversation-pending.js',
+  'console/conversation-session.js',
+  'console/conversation-source-cards.js',
+  'console/conversation-suggestions.js',
+  'console/conversation-write-continuity.js',
+  'console/conversations-model.js',
+  'console/conversations.js',
+  'console/costs-model.js',
+  'console/costs.js',
+  'console/credential-shape.js',
+  'console/development-model.js',
+  'console/development.js',
+  'console/display-identity.js',
+  'console/documents.js',
+  'console/files-model.js',
+  'console/files.js',
+  'console/fleet-usage.js',
+  'console/fonts/inter-latin-wght-normal.woff2',
+  'console/fonts/jetbrains-mono-latin-wght-normal.woff2',
+  'console/health-model.js',
+  'console/health.js',
+  'console/home-model.js',
+  'console/ideas-model.js',
+  'console/ideas.js',
+  'console/index.html',
+  'console/input-model.js',
+  'console/inside-model.js',
+  'console/inside.js',
+  'console/learned-model.js',
+  'console/learned.js',
+  'console/linked-dashboard.js',
+  'console/machine-care-model.js',
+  'console/machine-care.js',
+  'console/machines-model.js',
+  'console/machines.js',
+  'console/make-card.js',
+  'console/mandates-model.js',
+  'console/mandates.js',
+  'console/maturation-board-model.js',
+  'console/maturation-board.js',
+  'console/measurement-coverage.js',
+  'console/measurement-trend.js',
+  'console/messages-model.js',
+  'console/messages.js',
+  'console/nav-model.js',
+  'console/needs-actions.js',
+  'console/needs-model.js',
+  'console/needs-strip.js',
+  'console/net-state.js',
+  'console/notifications.js',
+  'console/outbox-runner.js',
+  'console/owner-send.js',
+  'console/pace-model.js',
+  'console/pace.js',
+  'console/page-lifecycle.js',
+  'console/paste-model.js',
+  'console/paste.js',
+  'console/plans-model.js',
+  'console/plans.js',
+  'console/project-metrics-model.js',
+  'console/project-metrics.js',
+  'console/project-step.js',
+  'console/projects-model.js',
+  'console/projects.js',
+  'console/promise-actions.js',
+  'console/promises-model.js',
+  'console/promises.js',
+  'console/quality-history.js',
+  'console/quota-forecast-model.js',
+  'console/quota-forecast.js',
+  'console/reach-model.js',
+  'console/reach.js',
+  'console/repos-model.js',
+  'console/repos.js',
+  'console/saved-chats.js',
+  'console/schedule-model.js',
+  'console/schedule.js',
+  'console/secrets-model.js',
+  'console/secrets.js',
+  'console/services-model.js',
+  'console/sessions-model.js',
+  'console/sessions.js',
+  'console/signin-progress-model.js',
+  'console/ticket-model.js',
+  'console/topic-names.js',
+  'console/ui.js',
+  'console/unreachable-model.js',
+  'console/usage-model.js',
+  'console/usage.js',
+  'console/work-app-link.js',
+  'console/work-discovery.js',
+  'console/work-model.js',
+  'console/work.js',
+  'favicon.png',
+  'feedback-triage.js',
+  'glance.js',
+  'logo.png',
+  'process-health.js',
+  'subscriptions.js',
+];
+
+async function consoleWorker(dir: string, enabled: boolean): Promise<string> {
+  const source = await fs.promises.readFile(path.join(dir, 'console/offline.js'), 'utf8');
+  const files = Object.fromEntries(await Promise.all((enabled ? consoleFiles : []).map(async file => {
+    const bytes = await fs.promises.readFile(path.join(dir, file));
+    return ['/dashboard/' + file, 'sha256-' + createHash('sha256').update(bytes).digest('base64')];
+  })));
+  const manifest = JSON.stringify(files);
+  const release = enabled ? createHash('sha256').update(manifest).digest('hex') : '';
+  return `const release = ${JSON.stringify(release)}, files = ${manifest};\n${source}`;
+}
+
 /**
  * `/dashboard` → console (302, never 301 so a revert takes effect), `/dashboard/legacy` → the
  * legacy page. Register before the static `/dashboard` mount.
  */
-export function mountDashboardEntryRoutes(app: Application, opts: { dashboardDir: string }): void {
+export function mountDashboardEntryRoutes(app: Application, opts: { dashboardDir: string; offlineConsole?: boolean }): void {
+  // Rollback switch. Serve the disabled worker before removing this route.
+  const enabled = opts.offlineConsole ?? true;
+  let script: Promise<string> | undefined;
+  app.get(CONSOLE_PATH + 'offline.js', (_req, res, next) => {
+    script ??= consoleWorker(opts.dashboardDir, enabled);
+    script.then(source => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('application/javascript').send(source);
+    }).catch(error => {
+      // @silent-fallback-ok: next hands the error to the ordinary error answer; the next request builds the script again
+      script = undefined;
+      next(error);
+    });
+  });
   app.get('/', (req, res, next) => {
     // Express also dispatches HEAD to GET handlers. Only the bare GET opens the dashboard.
     if (req.method !== 'GET' || req.path !== '/') return next();

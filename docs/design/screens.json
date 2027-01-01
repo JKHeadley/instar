@@ -520,6 +520,7 @@
         "dashboard/console/chats-model.js",
         "dashboard/console/chats.js",
         "dashboard/console/saved-chats.js",
+        "dashboard/console/offline.js",
         "dashboard/console/owner-send.js",
         "dashboard/console/context-model.js",
         "dashboard/console/conversations-model.js",
