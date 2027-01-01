@@ -33,6 +33,21 @@ function makeSM(): SessionManager {
 }
 
 describe('SessionManager.paneShowsActiveWork', () => {
+  it('ignores background helpers and idle draft text when reading a chat turn', async () => {
+    const sm = makeSM();
+    let stdout = 'ctrl+t to hide tasks';
+    const read = vi.fn(async () => ({ state: 'success', stdout }));
+    Object.assign(sm, { tmuxExecCoalesced: read });
+    const options = { turnOnly: true, residentHelpersIdle: true };
+    expect(await sm.checkSessionWorkState('shell', options)).toBe('idle');
+    const rule = '─'.repeat(60);
+    stdout = [rule, '› esc to interrupt', rule].join('\n');
+    expect(await sm.checkSessionWorkState('shell', options)).toBe('idle');
+    stdout = ['• Thinking (8s · esc to interrupt)', rule, '› ', rule].join('\n');
+    expect(await sm.checkSessionWorkState('shell', options)).toBe('working');
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
   it('true when the pane shows the mid-turn footer', () => {
     const sm = makeSM();
     expect(sm.paneShowsActiveWork('✻ Thinking… (8s · esc to interrupt)')).toBe(true);
