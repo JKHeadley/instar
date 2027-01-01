@@ -43,6 +43,55 @@ const card = { title: 'Pick a venue', need: 'Choose one', doneWhen: [{ id: 'd1',
 describe('WorkBoardService — who may write what', () => {
   let t: ReturnType<typeof makeService>;
   beforeEach(() => { t = makeService(); });
+  it('opposite peer writes converge without a cycle and do not move the work', () => {
+    const make = () => {
+      const made = t.svc.createCard(AGENT, card);
+      if (!made.ok) throw new Error('create');
+      return made.cardId;
+    };
+    const a = make(), b = make(), c = make();
+    const peer = makeService();
+    peer.svc.apply(t.journal);
+    const before = t.svc.view(a);
+    expect(t.svc.setBlock).toBeTypeOf('function');
+    expect(t.svc.cardLinks(a, () => true)).toEqual({ blockedBy: [], blocks: [] });
+    expect(t.svc.setBlock(AGENT, a, a, true)).toMatchObject({ error: 'blocker-cycle' });
+    expect(t.svc.setBlock(AGENT, a, b, true).ok).toBe(true);
+    expect(t.svc.setBlock(AGENT, b, c, true).ok).toBe(true);
+    expect(t.svc.setBlock(AGENT, c, a, true)).toMatchObject({ error: 'blocker-cycle' });
+    expect(peer.svc.setBlock(AGENT, b, a, true).ok).toBe(true);
+    peer.svc.apply(t.journal);
+    t.svc.apply(peer.journal);
+    for (const id of [a, b, c]) {
+      expect(t.svc.cardLinks(id, () => true)).toEqual(peer.svc.cardLinks(id, () => true));
+    }
+    expect(t.svc.cardLinks(a, () => true)).toMatchObject({ blockedBy: [], blocks: [{ cardId: b }] });
+    expect(t.svc.cardLinks(b, () => true).blockedBy).toHaveLength(2);
+    expect(t.svc.view(a)).toEqual(before);
+  });
+
+  it('concurrent passes from one revision elect one owner without changing execution', () => {
+    const made = t.svc.createCard(AGENT, card); if (!made.ok) throw new Error('create');
+    const id = made.cardId;
+    const peer = makeService();
+    peer.svc.apply(t.journal);
+    const before = t.svc.view(id);
+    expect(t.svc.assignment).toBeTypeOf('function');
+    expect(t.svc.assignment(id)).toBeUndefined();
+    expect(t.svc.passOwner(AGENT, id, null, 'agent', () => false).ok).toBe(true);
+    expect(peer.svc.passOwner(OWNER, id, null, 'owner', () => false).ok).toBe(true);
+    t.svc.apply(peer.journal);
+    peer.svc.apply(t.journal);
+    expect(t.svc.assignment(id)).toEqual(peer.svc.assignment(id));
+    expect(t.svc.assignment(id)?.to).toEqual({ personKey: t.svc.ownerKey() });
+    expect(t.svc.passOwner(OWNER, id, null, 'agent', () => false)).toMatchObject({ status: 409 });
+    expect(t.svc.view(id)).toEqual(before);
+    const personal = t.svc.createCard(OWNER, card); if (!personal.ok) throw new Error('create');
+    const first = t.svc.passOwner(AGENT, personal.cardId, null, 'owner', () => false);
+    if (!first.ok) throw new Error(first.error);
+    expect(t.svc.passOwner(AGENT, personal.cardId, first.recordId, 'agent', () => false)).toMatchObject({ status: 403, error: 'card-owner-required' });
+  });
+
 
   it('the agent creates a card; it needs approval and is not workable (an inward agent-work card reads not-started, an outward one needs-approval)', () => {
     const r = t.svc.createCard(AGENT, card);

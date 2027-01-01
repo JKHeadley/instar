@@ -45,7 +45,7 @@ afterAll(() => {
 const ASK = { recommendation: 'Venue A: closest to everyone.', whyYou: 'Only you know who is coming.' };
 const CARD = { title: 'Pick a venue', need: 'Choose one', doneWhen: [{ id: 'd1', text: 'Booked' }], outward: false, ...ASK };
 
-function setup(opts: { conversationAvailable?: WorkBoardRouteDeps['conversationAvailable']; testCaller?: (req: express.Request) => ResolvedCaller | null; specApprovalJudge?: WorkBoardRouteDeps['specApprovalJudge']; phoneOnlyCard?: (id: string) => boolean; phoneAsk?: WorkBoardRouteDeps['phoneAsk'] } = {}) {
+function setup(opts: { memberCanRead?: WorkBoardRouteDeps['memberCanRead']; conversationAvailable?: WorkBoardRouteDeps['conversationAvailable']; testCaller?: (req: express.Request) => ResolvedCaller | null; specApprovalJudge?: WorkBoardRouteDeps['specApprovalJudge']; phoneOnlyCard?: (id: string) => boolean; phoneAsk?: WorkBoardRouteDeps['phoneAsk'] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'work-board-int-'));
   dirs.push(dir);
   fs.writeFileSync(path.join(dir, 'users.json'), JSON.stringify([{ id: 'justin', name: 'Justin', channels: [], permissions: ['user'] }, { id: 'adriana', name: 'Adriana', channels: [], permissions: ['user'] }]));
@@ -86,6 +86,7 @@ function setup(opts: { conversationAvailable?: WorkBoardRouteDeps['conversationA
     requirePin: (req, res, message) => requirePin(req, res, { message }),
     displayName: (k) => (k === 'justin' ? 'Justin' : k),
     conversationAvailable: opts.conversationAvailable,
+    memberCanRead: opts.memberCanRead,
     appendLine: async (_ck, _id, text) => { lines.push(text); },
     ensureConversation: async () => {}, removeConversation: async (ck) => { removed.push(ck); },
     behind: () => null, lastWrittenOn: () => null, repliedAfterQuestion: () => false, brokenAttachments: () => [], when: (iso) => iso,
@@ -135,6 +136,149 @@ function agentCard(svc: WorkBoardService, over: Record<string, unknown> = {}) {
   const card = svc.view(r.cardId)!.card;
   return { id: r.cardId, conversationKey: r.conversationKey, materialHash: card.materialHash, titleHash: sha256Hex(card.title) };
 }
+
+it('both detail routes omit links on a shared internal card and on both neighbours', async () => {
+  let shared = true;
+  const c = setup({ testCaller: req => req.headers['x-viewer'] ? {
+    kind: 'device', personKey: 'reader-a', isOwner: req.headers['x-viewer'] === 'owner', mayRead: () => shared,
+  } : null });
+  const make = (title: string) => agentCard(c.svc, { title, outward: true }).id;
+  const last = make('Ship the box'), middle = make('Inspect the seal'), first = make('Fold the box');
+  const read = async (prefix: string, id: string, role: string) => {
+    const r = request(c.app).get(prefix + id).set(bearer());
+    if (role !== 'agent') r.set('x-viewer', role);
+    const response = await r;
+    expect(response.status).toBe(200);
+    return response.body.card;
+  };
+  const paths = ['/work-board/cards/', '/mobile/work-board/cards/'];
+  const before = [await read(paths[0], last, 'member'), await read(paths[0], first, 'member')];
+  for (const [id, blockerCardId] of [[last, middle], [middle, first]]) {
+    const r = await request(c.app).post('/work-board/cards/' + id + '/records').set(bearer()).send({ kind: 'blocked-by', blockerCardId });
+    expect(r.status).toBe(200);
+  }
+  const chain = { blockedBy: [{ cardId: first, title: 'Fold the box' }], blocks: [{ cardId: last, title: 'Ship the box' }] };
+  const link = [{ cardId: middle, title: 'Inspect the seal' }];
+  for (const prefix of paths) {
+    expect(await read(prefix, middle, 'member')).toMatchObject(chain);
+    expect((await read(prefix, last, 'member')).blockedBy).toEqual(link);
+    expect((await read(prefix, first, 'member')).blocks).toEqual(link);
+  }
+  expect(c.svc.edit({ kind: 'agent' }, middle, { outward: false }).ok).toBe(true);
+  for (const prefix of paths) {
+    const detail = await read(prefix, middle, 'member');
+    expect(detail).toMatchObject({ id: middle, agentInternal: true });
+    expect(detail).not.toHaveProperty('blockedBy');
+    expect(detail).not.toHaveProperty('blocks');
+    expect(await read(prefix, last, 'member')).toEqual(before[0]);
+    expect(await read(prefix, first, 'member')).toEqual(before[1]);
+  }
+  shared = false;
+  for (const prefix of paths) {
+    const hidden = await request(c.app).get(prefix + middle).set(bearer()).set('x-viewer', 'member');
+    expect(hidden.status).toBe(404);
+    expect(hidden.body).toEqual({ error: 'not-found' });
+    for (const role of ['owner', 'agent']) {
+      expect(await read(prefix, middle, role)).toMatchObject(chain);
+      expect((await read(prefix, last, role)).blockedBy).toEqual(link);
+      expect((await read(prefix, first, role)).blocks).toEqual(link);
+    }
+  }
+});
+
+it('a board reader sees only readable links in either direction with no trace of hidden work', async () => {
+  const allowed = new Set<string>();
+  const c = setup({ testCaller: req => req.headers['x-viewer'] ? {
+    kind: 'device', personKey: 'reader', isOwner: false, mayRead: key => allowed.has(key),
+  } : null });
+  const make = (title: string) => agentCard(c.svc, { title, outward: true });
+  const wait = make('Pack the crate'), first = make('Print a label'), second = make('Cut the foam');
+  const change = (target: string, kind = 'blocked-by') => request(c.app).post(`/work-board/cards/${wait.id}/records`)
+    .set(bearer()).send({ kind, blockerCardId: target });
+  const read = async (id: string) => (await request(c.app).get(`/work-board/cards/${id}`).set(bearer()).set('x-viewer', 'reader')).body.card;
+  allowed.add(first.conversationKey);
+  const before = await read(first.id);
+  expect((await change(first.id)).status).toBe(200);
+  expect((await change(second.id)).status).toBe(200);
+  expect(await read(first.id)).toEqual(before);
+  allowed.add(wait.conversationKey);
+  expect((await read(first.id)).blocks).toEqual([{ cardId: wait.id, title: 'Pack the crate' }]);
+  const visible = await read(wait.id);
+  expect(visible.blockedBy).toEqual([{ cardId: first.id, title: 'Print a label' }]);
+  expect(JSON.stringify(visible)).not.toContain(second.id);
+  expect(JSON.stringify(visible)).not.toContain('Cut the foam');
+  allowed.add(second.conversationKey);
+  expect((await read(wait.id)).blockedBy).toHaveLength(2);
+  expect((await change(first.id, 'unblocked')).status).toBe(200);
+  expect(await read(first.id)).toEqual(before);
+  expect((await read(wait.id)).blockedBy).toEqual([{ cardId: second.id, title: 'Cut the foam' }]);
+  expect(c.lines).toEqual([]);
+});
+
+it('only a member who owns and can still read the card can pass it to another reader', async () => {
+  const readers = new Set(['reader-a', 'reader-b']);
+  let actor = 'reader-a';
+  const c = setup({
+    memberCanRead: key => readers.has(key),
+    testCaller: req => req.path.startsWith('/mobile/') ? {
+      kind: 'device', team: true, personKey: actor, isOwner: false, mayRead: () => readers.has(actor),
+    } : null,
+  });
+  const { id, materialHash } = agentCard(c.svc, { outward: true });
+  const path = `/mobile/work-board/cards/${id}/owner`;
+  const pass = (previous: string | null, personKey: string) => request(c.app).post(path).set(bearer()).send({ previous, to: { personKey } });
+  const start = await request(c.app).post(`/work-board/cards/${id}/records`).set(bearer()).send({ kind: 'owner', previous: null, to: { personKey: actor } });
+  expect(start.status).toBe(200);
+  const revision = start.body.recordId;
+  expect((await pass(revision, 'outside')).status).toBe(403);
+  actor = 'reader-b';
+  expect((await pass(revision, actor)).status).toBe(403);
+  actor = 'reader-a';
+  expect((await pass(revision, 'reader-b')).status).toBe(200);
+  readers.delete(actor);
+  expect((await pass(revision, 'reader-b')).status).toBe(404);
+  const read = await request(c.app).get(`/work-board/cards/${id}`).set(bearer());
+  expect(read.body.card).toMatchObject({ cardOwner: { personKey: 'reader-b' }, ownerChangedBy: { personKey: actor }, ownerChangedAt: expect.any(String), materialHash, approved: false });
+  expect(c.lines).toEqual([]);
+});
+
+it('a signed owner phone can assign a card without an approval tap', async () => {
+  const c = setup();
+  const { id } = agentCard(c.svc, { outward: true });
+  const response = await send(c.app, c.pair(), 'POST', `/mobile/work-board/cards/${id}/owner`, { previous: null, to: 'agent' });
+  expect(response.status).toBe(200);
+  expect(c.svc.view(id)?.card.taps).toEqual([]);
+});
+
+it('both detail routes keep shared internal cards readable without exposing ownership', async () => {
+  let shared = true;
+  const c = setup({ testCaller: req => req.headers['x-viewer'] ? {
+    kind: 'device', personKey: 'reader-a', isOwner: req.headers['x-viewer'] === 'owner', mayRead: () => shared,
+  } : null });
+  const { id } = agentCard(c.svc, { outward: true });
+  const paths = ['/work-board/cards/', '/mobile/work-board/cards/'];
+  const read = (prefix: string, role: string) => request(c.app).get(prefix + id).set(bearer()).set('x-viewer', role);
+  const assigned = await request(c.app).post('/work-board/cards/' + id + '/records').set(bearer())
+    .send({ kind: 'owner', previous: null, to: 'agent' });
+  expect(assigned.status).toBe(200);
+  const stamp = { ownerRevision: assigned.body.recordId, cardOwner: 'agent', ownerChangedBy: { kind: 'agent' }, ownerChangedAt: expect.any(String) };
+  for (const prefix of paths) expect((await read(prefix, 'member')).body.card).toMatchObject(stamp);
+  expect(c.svc.edit({ kind: 'agent' }, id, { outward: false }).ok).toBe(true);
+  for (const prefix of paths) {
+    const detail = await read(prefix, 'member');
+    expect(detail.status).toBe(200);
+    expect(detail.body.card).toMatchObject({ id, agentInternal: true, ownerAction: false });
+    for (const key of Object.keys(stamp)) expect(detail.body.card).not.toHaveProperty(key);
+  }
+  shared = false;
+  for (const prefix of paths) {
+    const hidden = await read(prefix, 'member');
+    expect(hidden.status).toBe(404);
+    expect(hidden.body).toEqual({ error: 'not-found' });
+    expect((await read(prefix, 'owner')).body.card).toMatchObject(stamp);
+    expect((await request(c.app).get(prefix + id).set(bearer())).body.card).toMatchObject(stamp);
+  }
+});
 
 describe('phone taps (Face ID over the exact action line)', () => {
   async function tapFlow(c: ReturnType<typeof setup>, phone: Phone, cardId: string, fields: Record<string, string>, signOver?: Record<string, string>) {
