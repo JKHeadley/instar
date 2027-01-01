@@ -161,7 +161,14 @@ describe('Projects on the Work door — production wiring', () => {
     await topicProject('garden', 'Garden', '101');
     await topicProject('pots', 'Pots', '102', [{ type: 'topic', label: 'Garden', ref: 'now-part-of:garden' }]);
     await topicProject('beds', 'Raised Beds', '103', [{ type: 'topic', label: 'Garden', ref: 'work-goes-on-in:garden' }]);
-    sessionManager.memoryAudienceKind = () => 'open';
+    sessionManager.memoryAudienceKind = ({ telegramTopicId }: { telegramTopicId: number }) => telegramTopicId === 103 ? 'place' : 'open';
+    const at = Date.now() - 60_000;
+    const contextLayers = { store: {
+      keys: () => [],
+      read: (topic: string, layer: string) => layer === 'h1' ? {
+        data: { goal: topic === '101' ? 'Counted seedlings.' : 'Checked drainage.', origin: 'tool', basis: 'work-only' }, asOf: { at },
+      } : null,
+    } } as unknown as import('../../src/monitoring/contextLayers/contextLayersBoot.js').ContextLayers;
     fs.mkdirSync(path.join(stateDir, 'project-metrics'), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'project-metrics', 'milestones.json'), JSON.stringify({
       schemaVersion: 1, projects: { 'telegram:101': { origin: 'yours', steps: [{ words: 'Plant lilies' }] } },
@@ -178,7 +185,7 @@ describe('Projects on the Work door — production wiring', () => {
       checksHere: () => false, requestGapMs: () => 0, restartedOn: () => ({}),
     } as unknown as ChiefOfStaffLoop;
     const board = emptyBoard();
-    const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker, chiefOfStaffLoop, workBoard: () => board });
+    const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker, chiefOfStaffLoop, contextLayers, workBoard: () => board });
     servers.push(server);
     const app = server.getApp();
 
@@ -201,6 +208,8 @@ describe('Projects on the Work door — production wiring', () => {
     for (const s of r.body.sources.filter((x: { state: string }) => x.state === 'failed')) expect(r.body.couldNotCheck).toContain(s.label);
     expect(r.body.projects).toMatchObject([{ key: 'telegram:101', earlier: [{ key: 'telegram:102', title: 'Pots' }] },
       { key: 'telegram:103', state: 'quiet', workElsewhere: { project: 'Garden' } }]);
+    expect(r.body.projects[1]).not.toHaveProperty('lastWork');
+    expect(r.body.projects[0].lastWork).toEqual({ text: 'Counted seedlings.', at: new Date(at).toISOString() });
     // Every project row carries its state words and, for "Not known yet", the tracker's reason (null otherwise).
     for (const p of r.body.projects) { expect(typeof p.stateWords).toBe('string'); expect(p).toHaveProperty('why'); }
 

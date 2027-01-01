@@ -627,8 +627,16 @@ export function readRegistryTopics(src: RegistryTopicSources): RegistryTopics {
   try { closed = src.closedProjects(); } catch { couldNotCheck.push(CLOSED_UNREAD); } // @silent-fallback-ok — named in couldNotCheck; every topic is shown
   const notClosed = openAfterClosing(rows, closed);
   const open = rows.filter(notClosed);
-  const purposes = new Map<number | null, string>(); // the last active record that has one
-  for (const r of open) if (r.status === 'active' && typeof r.description === 'string' && r.description.trim()) purposes.set(registryTopicId(r.telegramTopicId), r.description.trim());
+  // A part can supply a missing purpose, but cannot replace its parent's words in the same chat.
+  const described = open.filter(r => r.status === 'active' && typeof r.description === 'string' && r.description.trim());
+  const describedTopics = new Map<string, number | null>();
+  for (const r of described) if (typeof r.id === 'string') describedTopics.set(r.id, registryTopicId(r.telegramTopicId));
+  const purposes = new Map<number | null, string>();
+  for (const r of described) {
+    const topicId = registryTopicId(r.telegramTopicId);
+    if (typeof r.parentProjectId === 'string' && r.parentProjectId !== r.id && describedTopics.get(r.parentProjectId) === topicId) continue;
+    purposes.set(topicId, String(r.description).trim());
+  }
   const active = activeRegistryTopics(open, src.chiefOfStaffTopicId);
   const paused = new Map<number, RegistryProjectRow>(); // one row per topic: the newest record comes first
   for (const r of src.tracker.list({ status: 'paused' }).filter(notClosed)) {
@@ -680,15 +688,14 @@ type WorkRecord = { data: Record<string, unknown>; asOf?: { at: number } };
 
 /**
  * What a conversation's own session last did, and when: the newer of its last finished stretch and its current goal.
- * A goal counts only when the session's own tool results gave it: a message that only arrived is no work. A work-only
- * summary (no owner message behind it) stays out: this line reports on the owner's projects.
+ * A goal counts only when the session's own tool results gave it: a message that only arrived is no work.
  */
 export function newestWork(finished: WorkRecord | null, current: WorkRecord | null): { said: string; at: number } | null {
   const work = (text: unknown, at: number) => (typeof text === 'string' && text.trim() && Number.isFinite(at) ? [{ said: text.replace(/\s+/g, ' ').trim(), at }] : []);
   return [
     // The time is that of the work's last entry, never of the writing: a summary can be written many hours later.
     ...work(finished?.data.attempted, Date.parse(String((finished?.data.entryRange as { lastTs?: unknown } | null | undefined)?.lastTs))),
-    ...(current?.data.origin === 'tool' && current.data.basis !== 'work-only' ? work(current.data.goal, Number(current.asOf?.at)) : []),
+    ...(current?.data.origin === 'tool' ? work(current.data.goal, Number(current.asOf?.at)) : []),
   ].sort((a, b) => b.at - a.at)[0] ?? null;
 }
 

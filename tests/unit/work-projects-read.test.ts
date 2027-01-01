@@ -465,6 +465,16 @@ describe('topics with an active registry project that nobody tracks', () => {
     expect(row('paused')).toMatchObject({ state: 'paused', stateWords: 'Paused since Nov 2', paused: null, why: null });
     expect(row('active')).toMatchObject({ state: 'unknown', stateWords: expect.stringMatching(/^Couldn't check/) });
   });
+  it('keeps the parent purpose in either order when a project and its part share a conversation', () => {
+    const parent = { ...record('101', 'Beacon'), id: 'beacon', description: 'Guide the boats.' };
+    const part = { ...record(101, 'Lens'), id: 'lens', parentProjectId: 'beacon', description: 'Clean the lens.' };
+    const goal = (...rows: unknown[]) => compose(rows).projects.find(p => p.key === 'telegram:101')!.goal;
+    expect(goal({ ...parent, description: '  ' }, part)).toBe(part.description);
+    expect(goal({ ...parent, status: 'paused' }, part)).toBe(part.description);
+    expect(goal({ ...parent, telegramTopicId: '102' }, part)).toBe(part.description);
+    expect(goal(part, parent)).toBe(parent.description);
+    expect(goal(parent, part)).toBe(parent.description);
+  });
   it('it shows the purpose its active record gives; a paused record or a blank one adds none', () => {
     const goal = (...rows: unknown[]) => compose(rows).projects.find((p) => p.key === 'telegram:101')!.goal;
     const lamp = { ...record('101', 'lamp'), description: ' Keep the lamp lit.\nTarget: every night. ' };
@@ -662,6 +672,21 @@ describe('what a project last worked on', () => {
     expect((await read(said('Mended the kite.', 60), quiet)).state).toBe('moving');
     for (const still of [goal('tool', 25), goal('message', 1), () => { throw new Error('locked'); }]) expect((await read(() => null, quiet, still)).state).toBe('quiet');
     expect((await read(() => null, { ...quiet, pausedBy: { who: 'owner', at: '2026-11-18T08:00:00Z', quote: 'Pause it', messageRef: 'telegram:101:1' } }, goal('tool', 1))).state).toBe('paused');
+  });
+  it('shows fresh tool work without an owner message on an otherwise quiet project', async () => {
+    const old = new Date(NOW - 30 * 60 * MIN).toISOString();
+    const quiet = { lastVerdict: 'unknown', lastCheckAt: new Date(NOW).toISOString(), lastEvidenceChangeAt: old, lastMessageAt: old, lastProgressAt: null } as Partial<CosProjectRow>;
+    const goal = (minutes: number, origin = 'tool') => () => ({
+      data: { goal: 'Tested the spool.', origin, basis: 'work-only' }, asOf: { at: NOW - minutes * MIN },
+    });
+    const message = await read(() => null, quiet, goal(5, 'message'));
+    expect(message.state).toBe('quiet');
+    expect(message).not.toHaveProperty('lastWork');
+    expect(await read(() => null, quiet, goal(181))).not.toHaveProperty('lastWork');
+    expect((await read(said('Packed the reel.', 2), quiet, goal(5))).lastWork?.text).toBe('Packed the reel.');
+    expect(await read(() => null, quiet, goal(5))).toMatchObject({
+      state: 'moving', stateWords: 'Moving', lastWork: { text: 'Tested the spool.', at: new Date(NOW - 5 * MIN).toISOString() },
+    });
   });
   it('three hours is the limit; an empty or missing one, a failed read and a paused project show nothing', async () => {
     expect((await read(said('Mended the kite.', 180))).lastWork).toBeDefined();
