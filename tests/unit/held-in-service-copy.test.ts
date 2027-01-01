@@ -281,6 +281,41 @@ describe('replacing the older copy', () => {
     expect(record().copies.map((c) => c.version)).toEqual(['1.3.11-dev.2']);
   });
 
+  it('the server answers while an older copy is removed, and nothing takes the half-removed folder for a copy', async () => {
+    await madeAt('1.3.10-dev.1');
+    setVersion('1.3.11-dev.2');
+    let moved = '';
+    const h: HeldInServiceCopy = make(() => '1.3.11-dev.2', { afterRetireMoveHook: (p) => { moved = p; } });
+    const seen: unknown[] = [];
+    let turns = 0; // of other work, while the folder is partly removed
+    let counting = true;
+    const turn = (): void => {
+      if (moved && counting && fs.existsSync(moved) && !fs.existsSync(path.join(moved, 'node_modules', 'instar', 'dist', 'cli.js'))) turns++;
+      if (counting) setImmediate(turn);
+    };
+    const remove = SafeFsExecutor.safeRmTreeSerial.bind(SafeFsExecutor);
+    const spy = vi.spyOn(SafeFsExecutor, 'safeRmTreeSerial').mockImplementation(async (target, opts) => {
+      await remove(target, opts);
+      if (path.basename(target) !== 'instar') return;
+      // The package is gone and the removal waits here, so what follows always meets a half-removed folder.
+      seen.push({
+        ownerMark: fs.readdirSync(moved).includes(OWNER_MARKER), emptying: (record().pending as { emptying?: boolean }).emptying,
+        restorable: names().filter((n) => n.startsWith('shadow-install.held')), listed: h.status().copies.map((c) => c.version),
+        others: [(await h.pass()).reason, (await make(() => '1.3.11-dev.2').pass()).reason],
+      });
+      turns = 0;
+      setImmediate(turn);
+    });
+    const r = await h.pass().finally(() => { counting = false; spy.mockRestore(); });
+    expect(r).toMatchObject({ outcome: 'made', retired: [heldCopyName('1.3.10-dev.1')] });
+    // The owner mark, the note in the record and only the new copy; neither a second pass of this server nor one of
+    // another program did anything.
+    expect(seen).toEqual([{
+      ownerMark: true, emptying: true, restorable: [heldCopyName('1.3.11-dev.2')], listed: ['1.3.11-dev.2'], others: ['pass-running', 'restore-lock-busy'],
+    }]);
+    expect(turns).toBeGreaterThan(0);
+  });
+
   it('a rollback at the retirement boundary retires nothing', async () => {
     await madeAt('1.3.10-dev.1');
     setVersion('1.3.11-dev.2');
@@ -456,6 +491,56 @@ describe('restart and repair', () => {
       expect(record().copies.map((c) => c.name)).not.toContain(entryName);
     });
 
+    const at = (dir: string, ...p: string[]) => path.join(dir, ...p);
+    const gone = (target: string) => SafeFsExecutor.safeRmSync(target, { recursive: true, force: true, operation: 'tests/unit/held-in-service-copy.test.ts:half' });
+    it.each<[string, (dir: string) => void, string | null]>([
+      ['whose package is gone is removed', (dir) => gone(at(dir, 'node_modules')), null],
+      ['with only its owner mark left is removed', (dir) => { for (const n of fs.readdirSync(dir)) if (n !== OWNER_MARKER) gone(at(dir, n)); }, null],
+      ['with another owner mark is kept', (dir) => { gone(at(dir, 'node_modules')); fs.writeFileSync(at(dir, OWNER_MARKER), JSON.stringify({ nonce: '1'.repeat(32), version: '1.3.10-dev.1' })); }, 'owner-marker-differs'],
+      ['with another package is kept', (dir) => fs.writeFileSync(at(dir, 'node_modules', 'instar', 'package.json'), JSON.stringify({ name: 'instar', version: '9.9.9' })), 'package-differs'],
+    ])('after a restart, a copy that was being emptied %s', async (_what, leave, kept) => {
+      const { retiring, entryName } = await interruptedRetire();
+      leave(retiring);
+      const rec = record();
+      writeRecord({ ...rec, pending: { ...(rec.pending as object), emptying: true } });
+      const r = await make(() => '1.3.11-dev.2').pass();
+      expect(r.outcome).toBe('made');
+      expect(r.preserved ?? []).toEqual(kept ? expect.arrayContaining([`${path.basename(retiring)}:${kept}`]) : []);
+      expect(fs.existsSync(retiring)).toBe(kept !== null);
+      expect(record().copies.map((c) => c.name)).not.toContain(entryName);
+    });
+
+    it('a removal taken up after a restart can be interrupted again: the pass after that finishes it', async () => {
+      const { retiring } = await interruptedRetire();
+      const remove = SafeFsExecutor.safeRmTreeSerial.bind(SafeFsExecutor);
+      const spy = vi.spyOn(SafeFsExecutor, 'safeRmTreeSerial').mockImplementation(async (target, opts) => { await remove(target, opts); if (path.basename(target) === 'instar') leaveKilledPassLock(); });
+      const first = await make(() => '1.3.11-dev.2').pass().finally(() => spy.mockRestore());
+      expect(first.reason).toBe('restore-lock-lost');
+      expect(fs.readdirSync(path.join(retiring, 'node_modules'))).toEqual([]);
+      const next = await make(() => '1.3.11-dev.2').pass();
+      expect(next.outcome).toBe('made');
+      expect(next.preserved ?? []).toEqual([]);
+      expect(fs.existsSync(retiring)).toBe(false);
+    });
+
+    it('a removal that loses the restore lock stops, stays in the record, and the next pass finishes it', async () => {
+      expect((await make(() => '1.3.10-dev.1').pass()).outcome).toBe('made');
+      const old = record().copies[0];
+      const retiring = path.join(stateDir, `.held-live-retiring-${old.nonce}`);
+      setVersion('1.3.11-dev.2');
+      const remove = SafeFsExecutor.safeRmTreeSerial.bind(SafeFsExecutor);
+      const spy = vi.spyOn(SafeFsExecutor, 'safeRmTreeSerial').mockImplementationOnce(async (target, opts) => { await remove(target, opts); leaveKilledPassLock(); });
+      const r = await make(() => '1.3.11-dev.2').pass().finally(() => spy.mockRestore());
+      expect(r.outcome).toBe('made');
+      expect(r.preserved ?? []).toEqual(['retire-deferred:restore-lock-lost']);
+      expect(fs.readdirSync(retiring)).toContain(OWNER_MARKER);
+      expect(record().pending).toMatchObject({ kind: 'retiring', nonce: old.nonce, emptying: true });
+      expect(record().copies.map((c) => c.version)).toEqual(['1.3.10-dev.1', '1.3.11-dev.2']);
+      expect((await make(() => '1.3.11-dev.2').pass()).outcome).toBe('held');
+      expect(fs.existsSync(retiring)).toBe(false);
+      expect(record()).toMatchObject({ pending: null, copies: [expect.objectContaining({ version: '1.3.11-dev.2' })] });
+    });
+
     it('package drift in the retiring folder preserves it', async () => {
       const { retiring } = await interruptedRetire();
       fs.writeFileSync(path.join(retiring, 'node_modules', 'instar', 'package.json'), JSON.stringify({ name: 'instar', version: '9.9.9' }));
@@ -545,11 +630,11 @@ describe('restart and repair', () => {
       await outOfTime();
       const first = staging();
       const pending = record().pending;
-      const remove = SafeFsExecutor.safeRmSync.bind(SafeFsExecutor);
-      const failing = vi.spyOn(SafeFsExecutor, 'safeRmSync').mockImplementation((target, opts) => {
+      const remove = SafeFsExecutor.safeRmTreeSerial.bind(SafeFsExecutor);
+      const failing = vi.spyOn(SafeFsExecutor, 'safeRmTreeSerial').mockImplementation(async (target, opts) => {
         // The marker itself could be removed: it must not go before the part that is stuck.
         if (opts.operation === 'HeldInServiceCopy.remove-own-staging' && /^(node_modules|\.held-live-staging-.*)$/.test(path.basename(target))) throw new Error('made-up: busy');
-        remove(target, opts);
+        await remove(target, opts);
       });
       try {
         for (let i = 0; i < 4; i++) {

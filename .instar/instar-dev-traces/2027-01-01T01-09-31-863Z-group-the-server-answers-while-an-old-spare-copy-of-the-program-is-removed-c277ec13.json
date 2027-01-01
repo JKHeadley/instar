@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-the-server-answers-while-an-old-spare-copy-of-the-program-is-removed",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T01:09:31.863Z",
+  "artifactPath": "upgrades/side-effects/group-the-server-answers-while-an-old-spare-copy-of-the-program-is-removed.md",
+  "artifactSha256": "6220c5bd743f22f91e5476d8d72cbffc94f7a85c95ccaaf6d8ca0ec58c771c12",
+  "coveredFiles": [
+    "src/core/HeldInServiceCopy.ts",
+    "tests/unit/held-in-service-copy.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One module that removes only folders it made itself; the checks before a removal stay, and a revert undoes the change.",
+  "eli16Path": "upgrades/side-effects/the-server-answers-while-an-old-spare-copy-of-the-program-is-removed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-server-answers-while-an-old-spare-copy-of-the-program-is-removed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "95749dc0363f93412941c37a5481edde975cd000b4a1571ac0b4ef38cea3567b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T01:09:32.123Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "bounded. One removal for each replaced copy; an interrupted one is taken up again only by the regular pass, under the same lock and within its existing time"
+  }
+}
