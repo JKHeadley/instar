@@ -119,7 +119,7 @@ describe('FoldCoordinator across a real process crash', () => {
     const build = src.indexOf("await import('../monitoring/foldCoordinatorBoot.js')");
     const sweep = src.indexOf('built.coordinator.recoverPendingFolds()', build);
     const inbound = src.indexOf('// ── Durable Inbound Message Queue: unconditional boot sweep');
-    const injects = src.indexOf('sessionManager.recoverPendingInjects()');
+    const injects = src.indexOf('sessionManager.recoverPendingInjects(');
     expect(build).toBeGreaterThan(0);
     expect(sweep).toBeGreaterThan(build);
     expect(inbound).toBeGreaterThan(sweep);
