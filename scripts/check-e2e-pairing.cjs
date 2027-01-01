@@ -34,7 +34,7 @@ if (process.env.INSTAR_SKIP_E2E_PAIRING === '1') {
 
 function stagedFiles() {
   try {
-    const out = execSync('git diff --cached --name-only --diff-filter=ACMR', { encoding: 'utf-8' });
+    const out = execSync('git diff --cached --name-only --diff-filter=ACMR', { encoding: 'utf-8', maxBuffer: 32 * 1024 * 1024 });
     return out.split('\n').map(s => s.trim()).filter(Boolean);
   } catch {
     // If we can't read the index, don't block the commit.
