@@ -10,7 +10,7 @@ import type { Lane } from './WorkCardStore.js';
 import { sha256Hex, isAgentInternalCard } from './WorkCardStore.js';
 import { waitEpisodeId } from './ChiefOfStaffWaitCards.js';
 
-export interface Viewer { personKey: string | null; isOwner: boolean; isAgent: boolean }
+export interface Viewer { personKey: string | null; isOwner: boolean; isAgent: boolean; mayReadLink?: (conversation: string) => boolean }
 
 /** machineName: that machine's nickname when the pool knows one (shown instead of its id). */
 export interface BehindInfo { machineId: string; since: string; machineName?: string | null }
@@ -132,9 +132,13 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     return { ...base, title: `Removed by ${byName(c.redacted.by, name)}`, removed: { by: byJson(c.redacted.by, name), at: c.redacted.at, note: 'The text is hidden from every read. Its bytes stay in the journal until compaction, and a backup taken earlier still holds it.' } };
   }
   const ownerish = viewer.isOwner || viewer.isAgent;
+  const showTeamDetails = ownerish || !agentInternal;
+  const assignment = showTeamDetails ? svc.assignment?.(c.cardId) : undefined;
   const pending = v.pickups.filter((p) => p.status === 'pending' || p.status === 'parked');
   const out: Record<string, unknown> = {
     ...base,
+    ...(assignment ? { cardOwner: principalJson(assignment.to, name), ownerRevision: assignment.id,
+      ownerChangedBy: byJson(assignment.by, name), ownerChangedAt: assignment.at } : {}),
     title: c.title, titleHash: sha256Hex(c.title), need: c.need, recommendation: c.recommendation, whyYou: c.whyYou, act: c.act, doneWhen: c.doneWhen,
     // A server-owned card's structured summary (display only; older clients keep reading `need`). Absent when none.
     ...(c.brief ? { brief: c.brief } : {}),
@@ -196,6 +200,13 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     possibleDuplicateOf: v.joinedInto ? [] : svc.possibleDuplicateOf(c.cardId),
 
   };
+  // No presence flag, count, placeholder or id for an unreadable neighbour. Scoped sessions have no board grant.
+  if (showTeamDetails && !c.done && !c.archives.length && !v.joinedInto && (viewer.isOwner || viewer.mayReadLink)) {
+    const links = svc.cardLinks?.(c.cardId, other => viewer.isOwner ||
+      ((viewer.isAgent || !isAgentInternalCard(other)) && viewer.mayReadLink?.(other.conversationKey) === true));
+    if (links?.blockedBy.length) out.blockedBy = links.blockedBy;
+    if (links?.blocks.length) out.blocks = links.blocks;
+  }
   // Internal references (§3): the agent and the owner read them; a member's view omits ids of cards they cannot read.
   if (ownerish) {
     if (v.joinedInto) {

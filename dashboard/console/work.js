@@ -665,13 +665,21 @@ function openCard(card, refresh) {
   const chip = statusChip(card);
   const since = waitingWords(card, brief.waitingSince);
   const outcome = yesOutcome(card);
+  const related = (label, links) => Array.isArray(links) && links.length
+    ? el('div', { class: 'need-sub' }, el('strong', { text: label }),
+      el('ul', {}, links.map(link => el('li', {}, el('a', { class: 'link-btn', text: link.title,
+        href: `#/work/board?card=${encodeURIComponent(link.cardId)}`, onclick: () => closeSheet() })))))
+    : null;
   const hero = el('header', { class: 'wc-hero' },
     el('div', { class: 'wc-chips' },
       chiefOfStaffCard(card) ? el('span', { class: 'wc-chip wc-chip-source', text: CHIEF_OF_STAFF_WORDS }) : null,
       el('span', { class: `wc-chip wc-chip-${chip.kind}`, text: (!card.done && card.status !== 'done' && since) || chip.words })),
     el('h2', { class: 'wc-title', text: outcome || String(card.title || 'Card') }),
     !outcome && brief.ask && brief.ask !== card.title ? el('p', { class: 'wc-ask' }, askNode(card, brief.ask)) : null,
-    card.whyYou && !outcome ? el('p', { class: 'wc-why' }, el('span', { class: 'wc-why-label', text: 'Why you · ' }), document.createTextNode(String(card.whyYou))) : null);
+    card.whyYou && !outcome ? el('p', { class: 'wc-why' }, el('span', { class: 'wc-why-label', text: 'Why you · ' }), document.createTextNode(String(card.whyYou))) : null,
+    card.cardOwner && card.cardOwner !== 'none' ? el('p', { class: 'wc-why' }, el('span', { class: 'wc-why-label', text: 'Card owner · ' }), document.createTextNode(principalWords(card.cardOwner))) : null,
+    related('This card is waiting for', card.blockedBy),
+    related('These cards are waiting for this one', card.blocks));
 
   // ── the recommendation, with the main button right under it ──
   const ranked = rankActions(cardActions(card, { inSheet: true }));
