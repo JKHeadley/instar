@@ -19,7 +19,7 @@ import { isOwnerAct, ownerActLevel, OWNER_ACTS, type OwnerAct } from './ownerAct
 import { createHash, randomBytes } from 'node:crypto';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import {
-  buildRecord, toFoldRecords, partitionRecords, foldCard, deriveStatus, laneFor, derivePickupCauses, foldPickups,
+  buildRecord, toFoldRecords, cardOwnerTarget, partitionRecords, foldCard, deriveStatus, laneFor, derivePickupCauses, foldPickups,
   materialHashOf, cardConversationKey, sameValue, sha256Hex, isCardId, isRecordId, mintRecordKey, isRestrictingTap, SHOWN_CARD_TAPS, foldOrder, compareHlc, workCardRecordStoreSchema,
   normalizeRequestText, isAgentInternalCard, agentArchiveBar, AGENT_WRITER_BINDING_MAX, boundPolicyAt, cohortDigestOf, BOUND_KEY_PREFIX, voidedConsumptions, isPlainStrictBase, BOUND_COHORT_MAX, type BoundInForce,
   MATERIAL_FIELDS, WORK_BOARD_STORE_KEY, CLOSE_AS, SCHEMA_MAX, GATE_ONLY_FIELDS, MAX_REFS, NOTE_EVENT_PREFIX,
@@ -261,6 +261,23 @@ export function isServerOwnedCard(card: { covers?: string[] | null }): boolean {
 }
 const nonEmpty = (v: unknown): boolean => typeof v === 'string' && v.trim().length > 0;
 
+// Links are kept as written and only inform. Nothing walks along them, so two cards may name each other.
+class CardDependencies {
+  readonly waitsFor = new Map<string, Set<string>>();
+  readonly blocks = new Map<string, Set<string>>();
+
+  apply(source: string, target: string, waiting: boolean): void {
+    const update = (index: Map<string, Set<string>>, key: string, value: string) => {
+      if (!waiting) { index.get(key)?.delete(value); return; }
+      const links = index.get(key) ?? new Set<string>();
+      links.add(value);
+      index.set(key, links);
+    };
+    update(this.waitsFor, source, target);
+    update(this.blocks, target, source);
+  }
+}
+
 export class WorkBoardService {
   private records: FoldRecord[] = [];
   private byCard = new Map<string, FoldRecord[]>();
@@ -279,14 +296,80 @@ export class WorkBoardService {
   /** Counted refusals the graduation record reads (§1: refused agent writes on `not-started` cards). */
   readonly stats = { notStartedRefusals: 0 };
 
+  // Display-only edits stay out of the execution fold, including its quiet clock and pickup causes.
+  private readonly assignments = new Map<string, { id: string; to: Principal; by: By; at: string }>();
+
+  assignment(id: string) { return this.assignments.get(id); }
+
+  private graph?: CardDependencies;
+
+  private dependencies(): CardDependencies {
+    if (this.graph) return this.graph;
+    const graph = new CardDependencies();
+    // Replay the same total order after out-of-order delivery.
+    for (const { d } of this.records) {
+      if (d.recordType !== 'edited' || !isCardId(d.cardId) || d.blockChange === undefined) continue;
+      const valid = workCardRecordStoreSchema.validate(d, { countDroppedField: () => {} } as never);
+      const link = valid?.blockChange as { target: string; waiting: boolean } | undefined;
+      if (link) graph.apply(d.cardId, link.target, link.waiting);
+    }
+    return this.graph = graph;
+  }
+
+  cardLinks(id: string, canRead: (card: CardFold) => boolean) {
+    const graph = this.dependencies();
+    const visible = (keys?: Set<string>) => {
+      const links: Array<{ cardId: string; title: string }> = [];
+      for (const key of keys ?? []) {
+        const other = this.view(key);
+        if (!other || other.joinedInto || !other.card.created || other.card.done || other.card.redacted
+          || other.card.archives.length || !canRead(other.card)) continue;
+        links.push({ cardId: key, title: other.card.title });
+      }
+      return links;
+    };
+    return { blockedBy: visible(graph.waitsFor.get(id)), blocks: visible(graph.blocks.get(id)) };
+  }
+
+  setBlock(p: WorkPrincipal, id: string, target: unknown, waiting: boolean): Result<{ recordId: string }> {
+    if (p.kind === 'session' || (p.kind === 'person' && !p.isOwner)) return refuse(403, 'board-access-required');
+    if (!isCardId(target)) return refuse(404, 'not-found');
+    if (target === id) return refuse(400, 'same-card');
+    const source = this.guardCard(p, id); if ('ok' in source) return source;
+    const other = this.guardCard(p, target); if ('ok' in other) return other;
+    const c = source.v.card;
+    if (source.v.joinedInto || other.v.joinedInto || isServerOwnedCard(c) || c.mirror || this.isPhoneOnlyCard(id)) return refuse(409, 'managed-card');
+    const graph = this.dependencies();
+    if (!!graph.waitsFor.get(id)?.has(target) === waiting) return refuse(409, 'link-unchanged');
+    const w = this.write('edited', id, { mirror: null, blockChange: { target, waiting }, by: this.byOf(p), at: new Date(this.deps.now()).toISOString() });
+    return w.ok ? { ok: true, recordId: w.recordId } : w;
+  }
+
+  private indexBoard() {
+    this.assignments.clear();
+    return partitionRecords(this.records.filter(({ id, d }) => {
+      if (d.recordType !== 'edited' || !isCardId(d.cardId)) return true;
+      if (d.blockChange !== undefined) return false;
+      if (d.ownerChange === undefined) return true;
+      const valid = workCardRecordStoreSchema.validate(d, { countDroppedField: () => {} } as never);
+      const change = valid?.ownerChange as { previous: string | null; to: Principal };
+      // Replay in the journal's total order. Two passes from the same revision cannot both win.
+      if (change && change.previous === (this.assignment(d.cardId)?.id ?? null)) {
+        this.assignments.set(d.cardId, { id, to: change.to, by: d.by as By, at: String(d.at) });
+      }
+      return false;
+    }));
+  }
+
   constructor(private readonly deps: WorkBoardDeps) {}
 
   // ── index ────────────────────────────────────────────────────────────────
 
   rebuild(): void {
+    this.graph = undefined;
     this.records = toFoldRecords(this.deps.loadUnion());
     this.keys = new Set(this.records.map((r) => r.id));
-    const { byCard, policies } = partitionRecords(this.records);
+    const { byCard, policies } = this.indexBoard();
     this.byCard = byCard; this.policies = policies;
     this.joins = undefined;
     this.views.clear();
@@ -298,6 +381,7 @@ export class WorkBoardService {
   apply(entries: UnionEntry[]): string[] {
     const fresh = toFoldRecords(entries).filter((r) => !this.keys.has(r.id) || this.replaces(r));
     if (!fresh.length) return [];
+    if (fresh.some(r => r.d.blockChange !== undefined || this.keys.has(r.id))) this.graph = undefined;
     const changed = new Set<string>();
     let policyChanged = false;
     for (const r of fresh) {
@@ -305,10 +389,10 @@ export class WorkBoardService {
       this.keys.add(r.id);
       this.records.push(r);
       if (r.d.recordType === 'policy') policyChanged = true;
-      else if (isCardId(r.d.cardId)) changed.add(r.d.cardId as string);
+      else if (isCardId(r.d.cardId) && !(r.d.recordType === 'edited' && (r.d.ownerChange !== undefined || r.d.blockChange !== undefined))) changed.add(r.d.cardId as string);
     }
     this.records.sort(foldOrder); // the ONE order every fold uses
-    const { byCard, policies } = partitionRecords(this.records);
+    const { byCard, policies } = this.indexBoard();
     this.byCard = byCard; this.policies = policies;
     const ids = policyChanged ? [...byCard.keys()] : [...changed];
     for (const id of ids) this.refold(id);
@@ -804,7 +888,7 @@ export class WorkBoardService {
     }
     const data = built as Record<string, unknown>;
     this.apply([{ data, origin: this.deps.machineId }]);
-    if (cardId) this.deps.onLocalWrite?.(cardId, recordType, data);
+    if (cardId && !(recordType === 'edited' && (fields.ownerChange !== undefined || fields.blockChange !== undefined))) this.deps.onLocalWrite?.(cardId, recordType, data);
     return { ok: true, recordId: key, data, ...(r.seq !== undefined ? { seq: r.seq } : {}) } as Result<{ recordId: string; data: Record<string, unknown> }>;
   }
 
@@ -1066,6 +1150,28 @@ export class WorkBoardService {
     if (!(p.kind === 'agent' && p.server === true)) return refuse(400, 'record-key-not-allowed');
     if (!isRecordId(recordKey) || !recordKey.startsWith(`wc:${cardId}:`)) return refuse(400, 'bad-record-key');
     return recordKey;
+  }
+
+  passOwner(p: WorkPrincipal, cardId: string, previous: unknown, target: unknown,
+    memberCanRead: (key: string, conversation: string) => boolean): Result<{ recordId: string }> {
+    const g = this.guardCard(p, cardId); if ('ok' in g) return g;
+    const c = g.v.card;
+    if (g.v.joinedInto || isServerOwnedCard(c) || c.mirror || this.isPhoneOnlyCard(cardId)) return refuse(409, 'managed-card');
+    const current = this.assignment(cardId);
+    const from = current?.to ?? 'none';
+    const member = (key: string) => !isAgentInternalCard(c) && memberCanRead(key, c.conversationKey);
+    if (p.kind === 'person') {
+      if (!p.isOwner && (typeof from !== 'object' || from.personKey !== p.personKey || !member(p.personKey))) return refuse(403, 'card-owner-required');
+    } else if (typeof from === 'object') { // an unowned card may be given its first owner; a person's card stays with that person
+      return refuse(403, 'card-owner-required');
+    }
+    if (previous !== (current?.id ?? null)) return refuse(409, 'owner-changed');
+    const to = cardOwnerTarget(this.resolveOwnerAlias(target));
+    if (!to || sameValue(to, from)) return refuse(400, 'invalid-owner');
+    if (typeof to === 'object' && to.personKey !== this.ownerKey() && !member(to.personKey)) return refuse(403, 'owner-access-required');
+    // Ordinary cards have no server mirror. Older readers see a valid, non-material edit of that empty field.
+    const w = this.write('edited', cardId, { mirror: null, ownerChange: { previous, to }, by: this.byOf(p), at: new Date(this.deps.now()).toISOString() });
+    return w.ok ? { ok: true, recordId: w.recordId } : w;
   }
 
   private guardCard(p: WorkPrincipal, cardId: string): Refusal | { v: CardView } {

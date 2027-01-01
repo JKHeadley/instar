@@ -281,6 +281,8 @@ function vLinks(v: unknown): CardLink[] | null {
   return out;
 }
 
+export function cardOwnerTarget(raw: unknown): Principal | null { return vPrincipal(raw); }
+
 function vCarrier(v: unknown): Carrier | null {
   if (v === 'agent') return 'agent';
   if (v && typeof v === 'object' && typeof (v as Record<string, unknown>).personKey === 'string' && PERSON_KEY_RE.test((v as Record<string, string>).personKey)) return { personKey: (v as Record<string, string>).personKey };
@@ -572,7 +574,7 @@ export function agentArchiveBar(f: Pick<CardFold, 'created' | 'createdBy' | 'req
 // ── schema ──────────────────────────────────────────────────────────────────
 
 const KNOWN_FIELDS = [
-  'recordType', 'cardId', 'by', 'at',
+  'recordType', 'cardId', 'by', 'at', 'ownerChange', 'blockChange',
   'title', 'need', 'doneWhen', 'carrier', 'outward', 'links', 'recommendation', 'due', 'projectKey', 'source', 'conversationKey',
   'whyYou', 'covers', 'mirror', 'brief', 'act', 'askKind', 'stopAskingAbout',
   'principal', 'question', 'supersedes', 'reason',
@@ -669,6 +671,18 @@ export const workCardRecordStoreSchema: StoreFieldSchema = {
       }
       case 'edited': {
         if (by.kind === 'system') return null;
+        if (r.blockChange !== undefined) {
+          const link = r.blockChange as { target?: unknown; waiting?: unknown } | null;
+          if (!link || !isCardId(link.target) || link.target === r.cardId || typeof link.waiting !== 'boolean'
+            || r.ownerChange !== undefined || r.mirror !== null) return null;
+          return { ...base, mirror: null, blockChange: { target: link.target, waiting: link.waiting } };
+        }
+        if (r.ownerChange !== undefined) {
+          const change = r.ownerChange as { previous?: unknown; to?: unknown } | null;
+          const to = vPrincipal(change?.to);
+          if (!change || !to || (change.previous !== null && !isRecordId(change.previous)) || r.mirror !== null) return null;
+          return { ...base, mirror: null, ownerChange: { previous: change.previous, to } };
+        }
         const f = vFields(r, false); if (!f || Object.keys(f).length === 0) return null;
         return { ...base, ...f };
       }
