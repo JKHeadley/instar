@@ -11945,14 +11945,17 @@ export function createRoutes(ctx: RouteContext): Router {
   // Chat groups (ChatPlacements.ts makeGroup): conversations that belong together and are no project.
   router.post('/chief-of-staff/groups', async (req, res) => {
     if (!ctx.chiefOfStaffLoop?.placements) { res.status(503).json({ error: 'chief-of-staff not enabled on this agent' }); return; }
-    const { title, chats, place, id, remove, why, ...rest } = (req.body ?? {}) as Record<string, unknown>;
-    const back = remove === true && typeof id === 'string' && title === undefined && chats === undefined && place === undefined && why === undefined;
+    const { title, chats, place, id, remove, restore, why, ...rest } = (req.body ?? {}) as Record<string, unknown>;
     const reason = typeof why === 'string' && why.trim().length >= 8 ? why.trim() : undefined;
-    const group = remove === undefined && id === undefined && (why === undefined || reason) ? parseChatGroup(title, chats, place) : null;
-    if (Object.keys(rest).length || (!back && !group)) {
-      res.status(400).json({ error: `send { title, chats: [2 to ${CHAT_GROUP_CHATS_MAX} chats] } or { title, place: chat } to make a group, with why: "one sentence" (at least 8 characters) where the owner deleted one like it, or { id, remove: true } to take it back` }); return;
+    const byId = typeof id === 'string' && title === undefined && chats === undefined && place === undefined;
+    const back = byId && remove === true && restore === undefined && (why === undefined || !!reason);
+    const undo = byId && restore === true && remove === undefined && why === undefined;
+    const group = remove === undefined && restore === undefined && id === undefined && (why === undefined || reason) ? parseChatGroup(title, chats, place) : null;
+    if (Object.keys(rest).length || (!back && !undo && !group)) {
+      res.status(400).json({ error: `send { title, chats: [2 to ${CHAT_GROUP_CHATS_MAX} chats] } or { title, place: chat } to make a group, { id, remove: true } to remove it, or { id, restore: true } to undo an explained removal. Include why (at least 8 characters) to remove an owner's group or recreate one they deleted.` }); return;
     }
-    const r = back ? await ctx.chiefOfStaffLoop.placements.removeGroup(id as string) : await ctx.chiefOfStaffLoop.placements.makeGroup(group!, reason);
+    const placements = ctx.chiefOfStaffLoop.placements;
+    const r = undo ? await placements.restoreGroup(id as string) : back ? await placements.removeGroup(id as string, reason) : await placements.makeGroup(group!, reason);
     res.status(!r.ok && r.reason === 'no-such-group' ? 404 : placementStatus(r)).json(r);
   });
   router.get('/chief-of-staff/groups', (_req, res) => {

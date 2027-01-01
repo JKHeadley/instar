@@ -214,7 +214,7 @@ const KNOWN_FIELDS = [
   // build may hold madeByAgent, lastMessage and goneInTelegram; nothing reads them any more.
   'importBatch', 'importKind', 'importBasis', 'madeByAgent', 'lastMessage', 'goneInTelegram', 'noPersonFound', 'undoneParents', 'ownerIntent', 'decidedAt', 'withdraws',
   // Chat groups (foldChatGroups).
-  'groupTitle', 'groupChats', 'groupPlace', 'groupRemoved', 'inGroup',
+  'groupTitle', 'groupChats', 'groupPlace', 'groupRemoved', 'groupRemovalWhy', 'groupRestored', 'inGroup',
 ] as const;
 
 /** A lifecycle event name a later build may add: one or more lower-case words joined by '-'. */
@@ -363,10 +363,18 @@ export function parseChatGroup(title: unknown, chats: unknown, place: unknown, o
   if (place !== undefined || !Array.isArray(chats) || chats.length < (owner ? 0 : 2) || chats.length > CHAT_GROUP_CHATS_MAX) return null;
   return chats.every(isValidConversationKey) && new Set(chats).size === chats.length ? { title: title.trim(), chats: chats as string[] } : null;
 }
+function removalExplanation(raw: Readonly<Record<string, unknown>>): string | undefined {
+  const why = typeof raw.groupRemovalWhy === 'string' ? raw.groupRemovalWhy.trim() : '';
+  return raw.groupRemoved === true && why.length >= 8 ? why : undefined;
+}
 function chatGroupFields(raw: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const { ownerIntent, withdraws } = treePlacementFields(raw);
   if (withdraws) return { withdraws };
-  if (raw.groupRemoved === true) return { groupRemoved: true, ...(ownerIntent ? { ownerIntent } : {}) };
+  if (raw.groupRemoved === true) {
+    const why = removalExplanation(raw);
+    return { groupRemoved: true, ...(ownerIntent ? { ownerIntent } : why ? { groupRemovalWhy: why } : {}) };
+  }
+  if (!ownerIntent && raw.groupRestored === true) return { groupRestored: true };
   const group = parseChatGroup(raw.groupTitle, raw.groupChats, raw.groupPlace, !!ownerIntent);
   return group ? { groupTitle: group.title, ...('chats' in group ? { groupChats: group.chats } : { groupPlace: group.place }), ...(ownerIntent ? { ownerIntent } : {}) } : {};
 }
@@ -680,6 +688,13 @@ export function buildChatGroupPut(id: string, group: ChatGroupInput | null, owne
   return (hlc, origin, observed) => CHAT_GROUP_ID_RE.test(id)
     ? envelope(CHAT_GROUP_PREFIX + id, hlc, origin, observed, 'put', { recordType: 'chat-group',
       ...(group ? chatGroupFields({ groupTitle: group.title, ...('chats' in group ? { groupChats: group.chats } : { groupPlace: group.place }), ...(ownerIntent ? { ownerIntent } : {}) }) : { groupRemoved: true, ...(ownerIntent ? { ownerIntent } : {}) }) })
+    : null;
+}
+// These are agent writes. A restore over an owner's definition needs no copy of its title or members.
+export function buildGroupChange(id: string, change: { groupRemovalWhy: string } | { groupRestored: true }): Build {
+  return (hlc, origin, observed) => CHAT_GROUP_ID_RE.test(id)
+    ? envelope(CHAT_GROUP_PREFIX + id, hlc, origin, observed, 'put', { recordType: 'chat-group',
+      ...chatGroupFields('groupRemovalWhy' in change ? { groupRemoved: true, groupRemovalWhy: change.groupRemovalWhy } : { groupRestored: true }) })
     : null;
 }
 /** The owner's change of that group with this id counts as never made. */
@@ -1222,15 +1237,35 @@ export function foldTreeState(entries: UnionEntry[]): Map<string, TreeNode> {
 export function latestGroups(entries: readonly UnionEntry[], owner: boolean, winners = treeWinners(entries)): ReturnType<typeof latestPerKey> {
   const groups = entries.flatMap(({ data, origin }) => (data.recordType === 'chat-group' ? [{ data, origin, fields: treePlacementFields(data) }] : []));
   const withdrawn = new Set(groups.flatMap(({ data, fields }) => (fields.withdraws ? [`${data.recordKey} ${fields.withdraws}`] : [])));
-  const holds = new Set([...winners.values()].flatMap(({ data }) => (data.op !== 'delete' ? [`${CHAT_GROUP_PREFIX}${treePlacementFields(data).inGroup}`] : [])));
-  return latestPerKey(groups.filter(({ data, fields }) => !fields.withdraws && !!fields.ownerIntent === owner && !withdrawn.has(`${data.recordKey} ${fields.ownerIntent}`)
-    && (owner || data.groupRemoved !== true || !holds.has(String(data.recordKey)))));
+  const candidates = groups.filter(({ data, fields }) => !fields.withdraws && !!fields.ownerIntent === owner && !withdrawn.has(`${data.recordKey} ${fields.ownerIntent}`));
+  if (owner) return latestPerKey(candidates);
+
+  const holds = new Map<string, HlcTimestamp>();
+  for (const { data, hlc } of winners.values()) {
+    const id = treePlacementFields(data).inGroup;
+    if (!id || data.op === 'delete') continue;
+    const key = CHAT_GROUP_PREFIX + id, prior = holds.get(key);
+    if (!prior || compareHlc(hlc, prior) > 0) holds.set(key, hlc);
+  }
+  // Even a later owner undo supersedes the agent's explanation. Ignore a stale
+  // removal before choosing the winner so the earlier agent title can stand.
+  const decisions = latestPerKey(groups.filter(({ fields }) => fields.ownerIntent || fields.withdraws));
+  return latestPerKey(candidates.filter(({ data }) => {
+    if (data.groupRemoved !== true) return true;
+    const key = String(data.recordKey), held = holds.get(key);
+    if (!removalExplanation(data)) return !held;
+    const hlc = hlcOf(data), decision = decisions.get(key);
+    return !!hlc && (!held || compareHlc(hlc, held) > 0) && (!decision || compareHlc(hlc, decision.hlc) > 0);
+  }));
 }
 
-/** Each group as it was last written, by id. What the owner wrote wins over the agent's, whatever their times; a group they removed is gone. */
+/** Owner definitions win unless a subsequent explained agent removal still stands. */
 export function chatGroupRecords(entries: readonly UnionEntry[], winners = treeWinners(entries)): Map<string, ChatGroupInput & { owner: boolean }> {
   const out = new Map<string, ChatGroupInput & { owner: boolean }>();
-  for (const [key, { data }] of new Map([...latestGroups(entries, false, winners), ...latestGroups(entries, true, winners)])) {
+  const agent = latestGroups(entries, false, winners);
+  for (const [key, { data }] of new Map([...agent, ...latestGroups(entries, true, winners)])) {
+    const removed = agent.get(key)?.data;
+    if (removed && removalExplanation(removed)) continue;
     const owner = !!treePlacementFields(data).ownerIntent, group = parseChatGroup(data.groupTitle, data.groupChats, data.groupPlace, owner);
     if (group) out.set(key.slice(CHAT_GROUP_PREFIX.length), { ...group, owner });
   }

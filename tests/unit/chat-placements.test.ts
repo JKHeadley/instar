@@ -408,6 +408,116 @@ describe('ChatPlacements', () => {
     expect([foldChatGroups(older), foldTreeState(older).get('telegram:7')?.parentConversationKey]).toEqual([[], null]);
   });
 
+  const why = 'The owner asked to take down this heading.';
+  const agent = (m: ReturnType<typeof machine>) => m.placements as ChatPlacements & {
+    removeGroup(key: string, reason: string): Promise<unknown>;
+    restoreGroup(key: string): Promise<{ ok: boolean }>;
+  };
+  const remove = (m: ReturnType<typeof machine>, id: string) => agent(m).removeGroup(id, why);
+
+  it('records an agent explanation and restores an empty long owner title on both machines', async () => {
+    const lead = machine('m_a'), peer = machine('m_b'), title = 'Cloud atlas '.repeat(12).trim();
+    await owner(lead).ownerGroup(null, title, 'atlas', yes);
+    const before = lead.placements.groups()!, [{ id }] = before;
+    expect(await lead.placements.removeGroup(id)).toEqual({ ok: false, reason: 'chats-refused', chats: [] });
+    expect(await remove(lead, id)).toEqual({ ok: true, id });
+    const record = lead.own[1].data;
+    expect(record).toMatchObject({ groupRemoved: true, groupRemovalWhy: why, origin: 'm_a' });
+    expect(record).not.toHaveProperty('ownerIntent');
+    peer.hear(lead);
+    expect([lead.placements.groups(), peer.placements.groups()]).toEqual([[], []]);
+    // Simulate a reader which drops the unknown explanation field.
+    const older = lead.all().map(({ data: { groupRemovalWhy: _why, ...data }, origin }) => ({ data, origin }));
+    expect(foldChatGroups(older)).toMatchObject(before);
+    expect(await agent(peer).restoreGroup(id)).toEqual({ ok: true, id });
+    lead.hear(peer);
+    expect([lead.placements.groups(), peer.placements.groups()]).toEqual([before, before]);
+    expect(peer.own[0].data).not.toHaveProperty('ownerIntent');
+    expect((await agent(lead).restoreGroup(id)).ok).toBe(false);
+    expect(await owner(lead).ownerGroup(id, 'Wind', 'rename', yes)).toBe('saved');
+    expect(foldChatGroups(lead.all().reverse())).toMatchObject([{ id, title: 'Wind', owner: true }]);
+  });
+
+  it('restores the original agent list when only a membership was the owner choice and keeps hidden chats private', async () => {
+    const lead = machine('m_a'), peer = machine('m_b', { mayShow: c => c !== 'telegram:3' });
+    await lead.placements.makeGroup({ title: 'Kites', chats: ['telegram:1', 'telegram:2'] });
+    const [{ id }] = lead.placements.groups()!;
+    await owner(lead).ownerPlaces('telegram:3', into(id), 'third', yes);
+    const before = lead.placements.groups();
+    peer.hear(lead);
+    const hidden = machine('m_c', { mayShow: () => false });
+    hidden.hear(lead);
+    expect(await remove(hidden, id)).toEqual({ ok: false, reason: 'no-such-group' });
+    expect(await peer.placements.removeGroup(id)).toEqual({ ok: false, reason: 'chats-refused',
+      chats: ['telegram:1', 'telegram:2'].map(chat => ({ chat, reason: 'owner-decided' })) });
+    expect(await remove(peer, id)).toEqual({ ok: true, id });
+    expect(peer.placements.groups()).toEqual([]);
+    expect(await agent(peer).restoreGroup(id)).toEqual({ ok: true, id });
+    lead.hear(peer);
+    expect(lead.placements.groups()).toEqual(before);
+    expect(peer.placements.groups()![0].chats).toEqual(['telegram:1', 'telegram:2']);
+    await owner(lead).ownerPlaces('telegram:3', under(null), 'leave', yes);
+    expect(lead.placements.groups()![0]).not.toHaveProperty('owner');
+  });
+
+  it('a later owner rename supersedes a removal even when the removal arrives last', async () => {
+    const lead = machine('m_a'), peer = machine('m_b');
+    await owner(lead).ownerGroup(null, 'Clouds', 'sky', yes);
+    const [{ id }] = lead.placements.groups()!;
+    peer.hear(lead);
+    expect(await remove(lead, id)).toEqual({ ok: true, id });
+    await owner(peer).ownerGroup(id, 'Rain', 'rain', yes);
+    lead.hear(peer);
+    expect(foldChatGroups(lead.all().reverse())).toMatchObject([{ id, title: 'Rain', owner: true }]);
+    expect((await agent(lead).restoreGroup(id)).ok).toBe(false);
+  });
+
+  it('a newer owner placement keeps the agent title even with an older member still present', async () => {
+    const lead = machine('m_a'), peer = machine('m_b');
+    await lead.placements.makeGroup({ title: 'Ribbons', chats: ['telegram:1', 'telegram:2'] });
+    const [{ id }] = lead.placements.groups()!;
+    await owner(lead).ownerPlaces('telegram:3', into(id), 'third', yes);
+    peer.hear(lead);
+    expect(await remove(lead, id)).toEqual({ ok: true, id });
+    await owner(peer).ownerPlaces('telegram:4', into(id), 'fourth', yes);
+    lead.hear(peer);
+    for (const entries of [lead.all(), lead.all().reverse()]) {
+      expect(foldChatGroups(entries)).toMatchObject([{ id, title: 'Ribbons', owner: true, chats: expect.arrayContaining(['telegram:3', 'telegram:4']) }]);
+    }
+  });
+
+  it('an owner Undo of a deletion brings the group back although the agent had removed it elsewhere', async () => {
+    for (const where of ['peer', 'lead']) {
+      const lead = machine('m_a'), peer = machine('m_b');
+      await owner(lead).ownerGroup(null, 'Kites', 'sky', yes);
+      const [{ id }] = lead.placements.groups()!;
+      await owner(lead).ownerPlaces('telegram:1', into(id), 'first', yes);
+      const before = lead.placements.groups();
+      peer.hear(lead);
+      // Each machine removes the group before hearing the other. The owner's deletion is the later one.
+      expect(await remove(lead, id)).toEqual({ ok: true, id });
+      await owner(peer).ownerGroup(id, null, 'gone', yes);
+      lead.hear(peer); peer.hear(lead);
+      const undone = where === 'peer' ? peer : lead;
+      expect(await owner(undone).ownerUndoes('gone', yes)).toBe('saved');
+      lead.hear(peer); peer.hear(lead);
+      for (const m of [lead, peer]) expect(m.placements.groups()).toEqual(before);
+    }
+  });
+
+  it('an owner deletion wins even over a restore written on a machine still unaware of it', async () => {
+    const lead = machine('m_a'), peer = machine('m_b');
+    await owner(lead).ownerGroup(null, 'Kites', 'sky', yes);
+    const [{ id }] = lead.placements.groups()!;
+    peer.hear(lead);
+    expect(await remove(lead, id)).toEqual({ ok: true, id });
+    await owner(peer).ownerGroup(id, null, 'gone', yes);
+    expect(await agent(lead).restoreGroup(id)).toEqual({ ok: true, id });
+    lead.hear(peer);
+    expect(lead.placements.groups()).toEqual([]);
+    expect((await agent(lead).restoreGroup(id)).ok).toBe(false);
+  });
+
   it('the owner removes a group: it is gone on every machine, its chats stay, and no agent brings it back, late or under another id', async () => {
     const lead = machine('m_a'), away = machine('m_b', {}, false);
     const made = await lead.placements.makeGroup({ title: 'Harbour walk', chats: ['telegram:1', 'telegram:2', 'telegram:3'] });

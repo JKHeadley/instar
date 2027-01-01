@@ -13,7 +13,7 @@
  */
 import crypto from 'node:crypto';
 import {
-  buildChatGroupPut, buildChatGroupUndo, buildTreePut, buildTreeTombstone, chatGroupMembers, chatGroupRecords, foldBindingState, foldChatGroups, groupsOwnerRemoved, inProject, isValidConversationKey, latestGroups, treeNoPersonFound, treePlacementFields, treeWinners,
+  buildGroupChange, buildChatGroupPut, buildChatGroupUndo, buildTreePut, buildTreeTombstone, chatGroupMembers, chatGroupRecords, foldBindingState, foldChatGroups, groupsOwnerRemoved, inProject, isValidConversationKey, latestGroups, treeNoPersonFound, treePlacementFields, treeWinners,
   TREE_IMPORT_BASES, TREE_IMPORT_BATCH_RE, TREE_IMPORT_KINDS, TREE_MEMORY_MAX,
   type ChatGroup, type ChatGroupInput, type ChatTree, type TreeImportBasis, type TreeImportKind, type TreeNoPersonFound, type TreeWinner, type UnionEntry,
 } from './ChiefOfStaffStore.js';
@@ -305,7 +305,9 @@ export class ChatPlacements {
       if (!saved || saved.chat === null && saved.title !== null) return 'changed';
       if (saved.takenBack) return 'saved';
       if (saved.chat === null) {
-        const was = foldChatGroups(union.filter((e) => treePlacementFields(e.data).ownerIntent !== ownerIntentId(intentId))).find((g) => g.id === saved.group);
+        // The withdrawal is later than every record seen, so an explained removal of this group no longer counts either.
+        const was = foldChatGroups(union.filter(({ data }) => treePlacementFields(data).ownerIntent !== ownerIntentId(intentId)
+          && (data.recordKey !== `chat-group:${saved.group}` || !data.groupRemovalWhy))).find((g) => g.id === saved.group);
         // Another group that took one of its chats meanwhile is newer too.
         if (!saved.current || !was || foldChatGroups(union).some((g) => g.chats?.some((c) => was.chats?.includes(c)) || g.place !== null && g.place === was.place)) return 'changed';
         if (!may()) return 'not-allowed';
@@ -394,24 +396,51 @@ export class ChatPlacements {
     });
   }
 
-  /** Take a group back. Its chats stay where they are. One the owner made, named or put a chat into stays: its chats are then the reason. */
-  removeGroup(id: string): Promise<GroupResult> {
+  /** The agent explains a removal of an owner's group. The explanation never represents an owner tap. */
+  removeGroup(id: string, why?: string): Promise<GroupResult> {
     return this.serial(async (): Promise<GroupResult> => {
       if (!this.d.enabled()) return { ok: false, reason: 'chief-of-staff-off' };
       if (!this.d.holdsLease()) return { ok: false, reason: 'not-this-machine' };
       const groups = this.groups();
       if (!groups) return { ok: false, reason: 'history-unreadable' };
       const group = groups.find((g) => g.id === id);
-      if (!group) return { ok: false, reason: 'no-such-group' };
-      if (group.owner) return { ok: false, reason: 'chats-refused', chats: (group.chats ?? []).map((chat) => ({ chat, reason: 'owner-decided' as const })) };
-      return this.write(`chat-group:${id}`, buildChatGroupPut(id, null)) && await this.saved() ? { ok: true, id } : { ok: false, reason: 'not-written' };
+      if (!group || (group.owner && why && !group.title)) return { ok: false, reason: 'no-such-group' };
+      if (group.owner && (!why || why.trim().length < 8)) return { ok: false, reason: 'chats-refused', chats: (group.chats ?? []).map((chat) => ({ chat, reason: 'owner-decided' as const })) };
+      const build = group.owner && why ? buildGroupChange(id, { groupRemovalWhy: why.trim() }) : buildChatGroupPut(id, null);
+      return this.write(`chat-group:${id}`, build) && await this.saved() ? { ok: true, id } : { ok: false, reason: 'not-written' };
+    });
+  }
+
+  /** Restore only the agent's current explained removal, under the original id. */
+  restoreGroup(id: string): Promise<GroupResult> {
+    return this.serial(async (): Promise<GroupResult> => {
+      if (!this.d.enabled()) return { ok: false, reason: 'chief-of-staff-off' };
+      if (!this.d.holdsLease()) return { ok: false, reason: 'not-this-machine' };
+      const union = this.d.loadComplete();
+      if (!union || !this.server) return { ok: false, reason: 'history-unreadable' };
+      const key = `chat-group:${id}`, last = latestGroups(union, false).get(key);
+      if (!last?.data.groupRemovalWhy) return { ok: false, reason: 'no-such-group' };
+      const before = union.filter(({ data }) => data.recordKey !== key || !data.groupRemovalWhy);
+      const original = chatGroupRecords(before).get(id);
+      const prior = foldChatGroups(before), group = prior.find((g) => g.id === id);
+      if (!original || !group?.owner || !this.visibleGroups(prior)?.find((g) => g.id === id)?.title) return { ok: false, reason: 'no-such-group' };
+      if (foldChatGroups(union).some((g) => g.chats?.some((c) => group.chats?.includes(c)) || g.place !== null && g.place === group.place))
+        return { ok: false, reason: 'chats-refused', chats: [] };
+      // When only the membership was the owner's choice, replay the unfiltered agent definition.
+      const build = original.owner ? buildGroupChange(id, { groupRestored: true }) : buildChatGroupPut(id, original);
+      return this.write(key, build) && await this.saved() ? { ok: true, id } : { ok: false, reason: 'not-written' };
     });
   }
 
   /** The groups that stand; null when the history could not be read. A chat that may not be shown is not named, nor is a group whose place it is or, unless its title is the owner's, that has fewer than two others. */
   groups(): ChatGroup[] | null {
-    const union = this.d.loadComplete(), shown = this.shown();
-    return union && shown && foldChatGroups(union).map((g) => {
+    const union = this.d.loadComplete();
+    return union && this.visibleGroups(foldChatGroups(union));
+  }
+
+  private visibleGroups(groups: ChatGroup[]): ChatGroup[] | null {
+    const shown = this.shown();
+    return shown && groups.map((g) => {
       const chats = g.chats && g.chats.filter(shown), place = g.place !== null && shown(g.place) ? g.place : null;
       return { id: g.id, title: place !== null || (chats && (g.ownTitle || chats.length === g.chats!.length || chats.length > 1)) ? g.title : '', chats, place, ...(g.owner ? { owner: g.owner } : {}) };
     });
