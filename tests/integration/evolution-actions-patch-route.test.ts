@@ -24,12 +24,14 @@ afterEach(() => {
   }
 });
 
-function makeHarness(): { app: express.Express; evolution: EvolutionManager } {
+function makeHarness(coordinator?: number, telegram?: unknown): { app: express.Express; evolution: EvolutionManager } {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'evolution-actions-patch-'));
   tmpDirs.push(stateDir);
   const evolution = new EvolutionManager({ stateDir });
   const ctx = {
     config: { authToken: '', stateDir, projectDir: stateDir, port: 0 },
+    state: { get: (key: string) => key === 'chief-of-staff-topic' ? coordinator : undefined },
+    telegram,
     evolution,
     classReviewStore: null,
     startTime: new Date(),
@@ -61,7 +63,7 @@ describe('PATCH /evolution/actions/:id strict update body', () => {
     expect(res.body).toMatchObject({
       error: 'Unsupported field(s): title',
       unsupportedFields: ['title'],
-      supportedFields: ['status', 'resolution', 'autoExpiryHold'],
+      supportedFields: ['status', 'resolution', 'autoExpiryHold', 'dueBy'],
     });
     const stored = evolution.listActions({}).find((item) => item.id === action.id);
     expect(stored?.title).toBe('Original title');
@@ -92,7 +94,7 @@ describe('PATCH /evolution/actions/:id strict update body', () => {
       .send({});
 
     expect(res.status).toBe(400);
-    expect(res.body.error).toBe('Request body must include at least one supported field: status, resolution, autoExpiryHold');
+    expect(res.body.error).toBe('Request body must include at least one supported field: status, resolution, autoExpiryHold, dueBy');
     const stored = evolution.listActions({}).find((item) => item.id === action.id);
     expect(stored?.status).toBe('pending');
     expect(stored?.resolution).toBeUndefined();
@@ -192,5 +194,68 @@ describe('PATCH /evolution/actions/:id and correction class reviews (CMT-2086)',
     } finally {
       setFeatureEvidenceLog(null);
     }
+  });
+});
+
+describe('The agent work list', () => {
+  it('closes only its own open Telegram reminder and does so once', async () => {
+    const row = { id: 'evolution-overdue', sourceContext: 'other', status: 'OPEN' };
+    const closed: unknown[] = [];
+    const { app } = makeHarness(42, {
+      getAttentionItem: (id: string) => id === row.id ? row : undefined,
+      clearAttentionCondition: (match: unknown, resolution: string) => {
+        closed.push([match, resolution]);
+        row.status = 'DONE';
+      },
+    });
+    const run = async () => { expect((await request(app).post('/evolution/actions/work-list')).status).toBe(200); };
+    await run();
+    expect(closed).toEqual([]);
+    row.sourceContext = 'evolution-overdue-check';
+    await run();
+    await run();
+    expect(closed).toEqual([[{ id: row.id }, 'Agents work through these tasks themselves now']]);
+  });
+
+  it('shows the work list in session briefs only without a configured coordinator', async () => {
+    for (const topic of [undefined, 42]) {
+      const { app, evolution } = makeHarness(topic);
+      evolution.addAction({ title: 'Repair', description: 'Fixture', dueBy: '2020-01-01' });
+      expect((await request(app).post('/evolution/actions/work-list')).status).toBe(200);
+      const brief = await request(app).get('/evolution/session-brief').expect(200);
+      expect(brief.body.lines.join().includes('/evolution/actions/work-list')).toBe(!topic);
+      expect((await request(app).get('/evolution/actions/work-list')).body.actions).toHaveLength(1);
+    }
+  });
+
+  it('keeps unanswered actions local and accepts only a day or a documented outcome', async () => {
+    const { app, evolution } = makeHarness();
+    const action = () => evolution.addAction({ title: 'Internal', description: 'Private detail', dueBy: '2020-01-01' });
+    const day = action(), done = action(), dropped = action();
+    const list = '/evolution/actions/work-list';
+    const patch = (id: string, body: object) => request(app).patch('/evolution/actions/' + id).send(body);
+    expect((await request(app).post(list)).body.count).toBe(3);
+    expect((await request(app).get(list)).body.actions.map((a: { id: string }) => a.id)).toEqual([day.id, done.id, dropped.id]);
+    for (const dueBy of ['bad', '2099-02-30', '2001-01-01', '2099', null]) {
+      expect((await patch(day.id, { dueBy })).status).toBe(400);
+    }
+    expect((await patch(done.id, { status: 'completed' })).status).toBe(400);
+    expect((await patch(dropped.id, { status: 'cancelled', resolution: ' ' })).status).toBe(400);
+    expect((await patch(day.id, { status: 'in_progress' })).status).toBe(200);
+    expect((await request(app).get(list)).body.actions).toHaveLength(3);
+    expect((await patch(day.id, { dueBy: '2099-03-01' })).status).toBe(200);
+    expect((await patch(done.id, { status: 'completed', resolution: 'Verified on release 5' })).status).toBe(200);
+    expect((await patch(dropped.id, { status: 'cancelled', resolution: 'Superseded by the new reader' })).status).toBe(200);
+    expect((await request(app).get(list)).body.actions).toEqual([]);
+    expect((await request(app).post(list)).body.count).toBe(0);
+    expect(evolution.listActions().find(a => a.id === day.id)?.dueBy).toBe('2099-03-01');
+    expect((await patch(done.id, { status: 'pending' })).status).toBe(200);
+    expect((await request(app).post(list)).body.count).toBe(1);
+  });
+
+  it('retires both reminder endpoints', async () => {
+    const { app } = makeHarness();
+    expect((await request(app).get('/evolution/actions/undated-resurfacer')).status).toBe(404);
+    expect((await request(app).post('/evolution/actions/undated-resurfacer/pass')).status).toBe(404);
   });
 });
