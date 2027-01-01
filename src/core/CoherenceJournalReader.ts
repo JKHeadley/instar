@@ -75,6 +75,8 @@ export interface ReaderStreamStatus {
 }
 
 export interface ReaderQueryOpts {
+  /** Only the ownership applier needs competing claims from separate machines. */
+  separateTopicStreams?: boolean;
   /** An app conversation's ownership key (its rows have no numeric topic). */
   sessionKey?: string;
   topic?: number;
@@ -403,7 +405,7 @@ export class CoherenceJournalReader {
     }
 
     // Defense-in-depth (topic,epoch) collapse for placement.
-    const deduped = isPlacement ? this.collapsePlacement(collected) : collected;
+    const deduped = isPlacement ? this.collapsePlacement(collected, opts.separateTopicStreams) : collected;
 
     // Merge-order across all streams.
     const sorted = this.sortMerged(deduped, isPlacement);
@@ -738,13 +740,14 @@ export class CoherenceJournalReader {
   }
 
   /** topic-placement (topic, epoch) collapse to first-seen (§3.1 dedupe). */
-  private collapsePlacement(entries: ReaderEntry[]): ReaderEntry[] {
+  private collapsePlacement(entries: ReaderEntry[], separateTopicStreams = false): ReaderEntry[] {
     const seen = new Set<string>();
     const out: ReaderEntry[] = [];
     for (const e of entries) {
       // An app row has no numeric topic: its own key keeps it from collapsing into another conversation's.
       const appKey = (e.data as { sessionKey?: unknown } | undefined)?.sessionKey;
-      const key = `${typeof appKey === 'string' ? appKey : e.topic}:${this.epochOf(e)}`;
+      const stream = separateTopicStreams && typeof appKey !== 'string' && e.topic != null && e.topic > 0 ? ':' + e.machine : '';
+      const key = `${typeof appKey === 'string' ? appKey : e.topic}:${this.epochOf(e)}${stream}`;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(e);

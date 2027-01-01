@@ -66,7 +66,9 @@ export class MessageFormatter {
 
     // Footer with reply/ack instructions
     lines.push(DELIMITER);
-    if (message.from.agent === message.to.agent) {
+    if (message.from.agent === message.to.agent && message.id.includes('-duplicate-')) {
+      lines.push('Internal handoff only. No reply to the other copy is needed. Check the original request before taking any action.');
+    } else if (message.from.agent === message.to.agent) {
       // Same agent (another of my own sessions): reply session-to-session, never
       // through a user topic (bug 2026-11-03, Echo Bugs topic 10000001474).
       const machine = typeof message.from.machine === 'string' ? message.from.machine.trim() : '';

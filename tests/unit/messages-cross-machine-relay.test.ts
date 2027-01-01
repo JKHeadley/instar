@@ -37,6 +37,7 @@ const idm = (active: string[]) => ({
 const sec = () => ({ events: [] as any[], append(e: any) { this.events.push(e); } }) as any;
 const tmux = (running: Set<string>, typed: Array<{ s: string; t: string }>) => ({
   getForegroundProcess: () => 'bash',
+  acceptsDuplicateReport: (_target: string, topic: number) => topic === 42,
   isSessionAlive: (s: string) => running.has(s),
   hasActiveHumanInput: () => false,
   sendKeys: (s: string, t: string) => { typed.push({ s, t }); return true; },
@@ -153,6 +154,25 @@ describe('cross-machine relay (PR-B)', () => {
       return res.messageId;
     };
     const again = async (id: string) => routerA.redeliverSameAgentLocal((await storeA.get(id))!);
+
+    it('reports the sent reply once when both computers retain the letter', async () => {
+      const to = { session: [...runningB][0], machineId: B };
+      const send = () => routerA.sendDuplicateReport?.(to, 42, 'copy-a', 'The bulbs are dry.');
+      const first = await send();
+      expect(first?.messageId).toEqual(expect.stringMatching(/-duplicate-42$/));
+      const { messageId } = first;
+      await vi.waitFor(async () => {
+        expect((await storeB.get(messageId))?.delivery.phase).toBe('delivered');
+        expect((await storeA.get(messageId))?.delivery.relayedTo?.machine).toBe(B);
+      }, { timeout: 10_000 });
+      const copy = structuredClone((await storeB.get(messageId))!);
+      expect(await routerB.relayFromMachine(copy, A)).toEqual({ outcome: 'duplicate' });
+      expect((await send()).messageId).toBe(messageId);
+      expect(typedB).toHaveLength(1);
+      expect(typedB[0].t).toContain('already sent this to the person');
+      expect(typedB[0].t).toContain('The bulbs are dry.');
+      expect(typedB[0].t).not.toContain('Reply: POST');
+    });
 
     it('goes on to the computer that has the conversation again and is typed there once, under the same id', async () => {
       const id = await waiting();

@@ -23370,6 +23370,11 @@ export async function startServer(options: StartOptions): Promise<void> {
           requestId: typeof fromTopic === 'number' ? projectPurposeRequestId(`telegram:${fromTopic}`, messageId) : null,
         });
       },
+      acceptsDuplicateReport: (name, topic) => {
+        const record = sessionOwnershipRegistry?.read(String(topic));
+        return !!_meshSelfId && record?.status === 'active' && record.ownerMachineId === _meshSelfId
+          && _resolveTopic(name) === topic && !duplicateStopped(topic);
+      },
     };
     const messageDelivery = new MessageDelivery(messageFormatter, tmuxOps);
     // Build cross-machine deps if multi-machine is enabled
@@ -27998,6 +28003,11 @@ export async function startServer(options: StartOptions): Promise<void> {
       const c = readStandDownConfig(liveConfig, config);
       return { ...c, enabled: c.enabled && !!_standDownRegistry };
     }
+    function duplicateStopped(topic: number): boolean {
+      const last = operatorWroteAt(topic);
+      return operatorStopInThisProcess(topic, new Date(last).toISOString())
+        || savedStopHolds({ lastStop: id => operatorStopTimes.lastStop(id), operatorWroteAt }, topic, 0);
+    }
     const _leftoverReads: import('../core/StandDownRegistry.js').LeftoverReads = {
       config: standDownConfig,
       self: () => _meshSelfId,
@@ -28005,6 +28015,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       pinnedHere: topic => {
         const pin = _topicPinStore?.get(String(topic));
         return !!pin?.pinned && pin.preferredMachine === _meshSelfId;
+      },
+      duplicateStopped: topic => {
+        try { return duplicateStopped(topic); }
+        catch { return true; /* @silent-fallback-ok: preserve a possible stop if its record cannot be read. */ }
       },
       runningTopic: id => {
         const session = state.getSession(id);
@@ -28227,6 +28241,20 @@ export async function startServer(options: StartOptions): Promise<void> {
               sourceContext: 'session-reaper:closeout-breaker',
             }).catch(() => { /* @silent-fallback-ok — escalation is best-effort; the breaker-open audit row is the durable record */ });
           } catch { /* @silent-fallback-ok — telegram not wired yet (TDZ window) → audit-only */ }
+        },
+        duplicateOwner: (session, topic, owner, since, backgroundEnded) => {
+          const gate = standDownConfig();
+          const record = sessionOwnershipRegistry?.read(String(topic));
+          if (!gate.enabled || (gate.dryRun && gate.leftover !== 'hold') || !_meshSelfId || owner === _meshSelfId
+            || record?.status !== 'active' || record.ownerMachineId !== owner) return false;
+          try { if (duplicateStopped(topic)) return true; }
+          catch { return true; /* @silent-fallback-ok: wait for a pause without sending on an unreadable stop */ }
+          const sessionName = path.basename(config.projectDir) + '-topic-' + topic;
+          void messageRouter.sendDuplicateReport({ session: sessionName, machineId: owner }, topic,
+            session.id + ':' + record.ownershipEpoch, undefined, since, backgroundEnded).then(result => {
+              if (result.phase === 'failed') console.warn('[standdown] duplicate report failed for topic', topic);
+            }).catch(err => console.warn('[standdown] duplicate report could not be recorded', err));
+          return true;
         },
         // ── Duplicate-session stand-down producer deps ──
         selfMachineId: () => _meshSelfId ?? null,

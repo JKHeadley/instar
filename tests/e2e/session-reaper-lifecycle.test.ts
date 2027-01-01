@@ -42,6 +42,11 @@ describe('SessionReaper E2E lifecycle', () => {
   let server: AgentServer;
   let app: ReturnType<AgentServer['getApp']>;
   let reaper: SessionReaper;
+  let duplicate = false;
+  let busy = false;
+  let shell = false;
+  let pending = false;
+  const seen = vi.fn(() => true);
   let sampled = 0;
   const AUTH_TOKEN = 'test-e2e-session-reaper';
 
@@ -77,8 +82,13 @@ describe('SessionReaper E2E lifecycle', () => {
       probeTranscript: () => transcript,
       isRecoveryActive: () => false,
       isRelayLeaseActive: () => false,
-      hasPendingInjection: () => false,
-      topicBinding: () => null,
+      hasPendingInjection: () => pending,
+      hasLiveToolShell: () => shell,
+      topicBinding: () => duplicate ? 42 : null,
+      topicOwnerElsewhereInfo: () => duplicate ? { machineId: 'amber', displayName: 'Amber' } : null,
+      remoteOwnerHasLiveSession: () => ({ state: true, reachableAt: now }),
+      duplicateOwner: seen,
+      contestedWork: () => busy ? 'active-subagent' : null,
       recentUserMessage: () => false,
       activeCommitmentForTopic: () => false,
       activeSubagentCount: () => 0,
@@ -95,6 +105,7 @@ describe('SessionReaper E2E lifecycle', () => {
     };
     // Constructed the SAME way server.ts wires it (config-driven), enabled.
     reaper = new SessionReaper(deps, {
+      topicMovedCloseout: true, closeoutLivenessGate: true, topicMovedConfirmTicks: 2,
       enabled: true, dryRun: false, minAgeMinutes: 0, confirmObservations: 2,
       confirmWindowMinutes: 0, idleThresholdCriticalMinutes: 0, finalGraceSec: 1,
     });
@@ -219,6 +230,68 @@ describe('SessionReaper E2E lifecycle', () => {
   });
 
   describe('Phase 2: never reap a working session (end-to-end)', () => {
+    it('limits a background program to one hour but waits for pending input and helpers', async () => {
+      reset();
+      seen.mockClear();
+      duplicate = shell = true;
+      tier = 'normal';
+      const first = now;
+      try {
+        await reaper.tick();
+        for (let i = 1; i < 30; i++) { now += 120_000; await reaper.tick(); }
+        now = first + 3_599_999;
+        await reaper.tick();
+        expect(terminate).not.toHaveBeenCalled();
+        pending = true;
+        now++;
+        await reaper.tick();
+        pending = false;
+        busy = true;
+        now += 120_000;
+        await reaper.tick();
+        busy = false;
+        frame = 'Working on the garden plan';
+        now += 120_000;
+        await reaper.tick();
+        expect(terminate).not.toHaveBeenCalled();
+        expect(seen).not.toHaveBeenCalledWith(sessions[0], 42, 'amber', first, true);
+        frame = IDLE_FRAME;
+        now += 120_000;
+        await reaper.tick();
+        expect(terminate).toHaveBeenCalledWith('s1', expect.any(String), expect.objectContaining({ bypassActiveProcessKeep: true }));
+        expect(seen).toHaveBeenLastCalledWith(sessions[0], 42, 'amber', first, true);
+      } finally {
+        duplicate = shell = pending = busy = false;
+        reset();
+      }
+    });
+
+    it('keeps a working duplicate beyond the veto limit and retires it at the first safe pause', async () => {
+      reset();
+      seen.mockClear();
+      duplicate = busy = true;
+      tier = 'normal';
+      const first = now;
+      try {
+        await reaper.tick();
+        expect(seen).not.toHaveBeenCalled();
+        for (let i = 0; i < 7; i++) { now += 120_000; await reaper.tick(); }
+        expect(seen).toHaveBeenCalledWith(sessions[0], 42, 'amber', first);
+        busy = false;
+        frame = 'Working on the garden plan';
+        now += 120_000;
+        await reaper.tick();
+        expect(terminate).not.toHaveBeenCalled();
+        frame = IDLE_FRAME;
+        now += 120_000;
+        await reaper.tick();
+        expect(terminate).toHaveBeenCalledOnce();
+      } finally {
+        duplicate = busy = false;
+        reset();
+      }
+    });
+
     it('KEEPs a silent-but-working session (transcript grew between ticks)', async () => {
       reset();
       await reaper.tick();

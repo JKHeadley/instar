@@ -38,6 +38,7 @@ const typed = { phase: 'delivered', transitions: [{ reason: 'injected into sessi
 const stored = { phase: 'received', transitions: [] };
 
 interface World {
+  stopped?: boolean;
   scenario?: string; rows?: Row[]; peerRows?: Row[]; peerDown?: boolean; holder?: boolean; stateDir?: string;
   /** The handed-over text as the owner's machine has it, one state per question; null: not there yet. */
   deliveries?: unknown[];
@@ -70,6 +71,7 @@ async function fixture(world: World = {}) {
   const live = world.settings ? new LiveConfig(stateDir) : null;
   const reads = {
     config: () => live ? readStandDownConfig(live, { developmentAgent: !world.plain }) : { leftover: scenario === 'off' ? 'off' : scenario === 'dry' ? 'practice' : 'hold' },
+    duplicateStopped: () => world.stopped === true,
     self: () => 'studio',
     ownership: (topic: number) => {
       if (scenario === 'unreadable') throw new Error('unavailable');
@@ -94,6 +96,7 @@ async function fixture(world: World = {}) {
   });
   const history = vi.fn(() => [...rows, ...own].map(({ by: _by, ...row }) => ({ ...row, topicId: TOPIC })));
   const handOver = vi.fn(world.send ?? (async () => ({ messageId: 'aaaaaaaa-0000-4000-8000-000000000001', phase: 'relaying', delivered: false })));
+  const report = vi.fn(async () => ({ phase: 'relaying' }));
   const holder = world.holder !== false;
   const all = world.deliveries ?? [typed]; let question = 0; let overThere = false;
   const getMessage = async () => {
@@ -105,7 +108,7 @@ async function fixture(world: World = {}) {
     leftoverPractice: { reads, audit }, ...(world.entry ? { sessionOwnershipRegistry: { ownerOf: () => owner } } : {}),
     machinePoolRegistry: { getCapacity: (id: string) => ({ nickname: id === 'laptop' ? 'Laptop' : 'Mac Studio', online: true }) },
     resolvePeerUrls: () => [{ machineId: 'laptop', url: PEER }],
-    messageRouter: { send: handOver, getMessage, forceLocalSender: (from: object) => from },
+    messageRouter: { send: handOver, sendDuplicateReport: report, getMessage, forceLocalSender: (from: object) => from },
     ...(holder ? {} : { coordinator: { enabled: true, holdsLease: () => false, getSyncStatus: () => ({ leaseHolder: 'laptop', leaseEpoch: 1 }) } }),
     ...(scenario === 'legacy' ? { telegramOrigin: null, telegram: { sendToTopic, getTopicHistory: history } } : {}) },
   { projectDir: '/work/echo' }, { getTopicHistory: history });
@@ -142,7 +145,7 @@ async function fixture(world: World = {}) {
   });
   const reply = () => request(h.app).post(`/telegram/reply/${TOPIC}`).set('Authorization', 'Bearer agent-test')
     .set('X-Instar-Origin-Session', h.sessionToken).send({ text: REPLY });
-  return { ...h, registry, reply, sendToTopic, handOver, history, answers, stateDir, asked: () => asked,
+  return { ...h, registry, report, reply, sendToTopic, handOver, history, answers, stateDir, asked: () => asked,
     rows: () => fs.existsSync(audit.logPath) ? fs.readFileSync(audit.logPath, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [],
     takeBack: () => { owner = 'studio'; } };
 }
@@ -159,10 +162,42 @@ const refused = async (h: Fixture) => {
 };
 
 describe('a session left behind, before the first stand-down entry', () => {
+  it('sends the first answer publicly and then tells the silent owner', async () => {
+    const h = await fixture({ rows: [person(1)] });
+    await goesOut(h);
+    expect(h.handOver).not.toHaveBeenCalled();
+    expect(h.report).toHaveBeenCalledOnce();
+    expect(h.report).toHaveBeenCalledWith(expect.objectContaining({ machineId: 'laptop' }), TOPIC, 'source-session', REPLY);
+  });
+
+  it('reports the public reply only after a successful send even when the handoff failed', async () => {
+    const h = await fixture({ send: async () => { throw new Error('receipt lost'); } });
+    await goesOut(h);
+    expect(h.handOver).toHaveBeenCalledOnce();
+    expect(h.report).toHaveBeenCalledWith(expect.objectContaining({ machineId: 'laptop' }), TOPIC, 'source-session', REPLY);
+    expect(h.report.mock.invocationCallOrder[0]).toBeGreaterThan(h.network.mock.invocationCallOrder[0]);
+  });
+
+  it('does not report a failed public send as an answer', async () => {
+    const h = await fixture({ rows: [person(1)] });
+    h.network.mockRejectedValue(new Error('offline'));
+    expect((await h.reply()).status).toBeGreaterThanOrEqual(400);
+    expect(h.report).not.toHaveBeenCalled();
+  });
+
+  it('honors a stop before handing off a working copy reply', async () => {
+    const h = await fixture({ stopped: true, rows: [person(1)] });
+    expect((await h.reply()).status).toBe(409);
+    expect(h.handOver).not.toHaveBeenCalled();
+    expect(h.report).not.toHaveBeenCalled();
+    expect(h.network).not.toHaveBeenCalled();
+  });
+
   it('is refused once the owner has answered and has the text; it speaks again when the conversation comes back', async () => {
     const h = await fixture();
     await refused(h);
     expect(h.handOver).toHaveBeenCalledOnce();
+    expect(h.report).not.toHaveBeenCalled();
     const [, to, , , , body] = h.handOver.mock.calls[0] as unknown as [unknown, object, string, string, string, string];
     expect(to).toEqual({ agent: 'echo', session: 'echo-topic-42', machine: 'laptop' });
     expect(body).toContain(REPLY);

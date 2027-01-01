@@ -6078,7 +6078,7 @@ export function createRoutes(ctx: RouteContext): Router {
    * the owner's session has answered the person's last message AND has received this text. Anything unknown, slow or failed lets the
    * reply out: a second answer is better than none. (docs/specs/duplicate-session-standdown.md)
    */
-  async function leftoverReplyRefusal(req: import('express').Request, res: import('express').Response, topicId: number, text: string): Promise<OutboundEvaluation | null> {
+  async function leftoverReplyRefusal(sentCopy: { owner?: string; sourceId?: string }, req: import('express').Request, res: import('express').Response, topicId: number, text: string): Promise<OutboundEvaluation | null> {
     const check = ctx.leftoverPractice, router = ctx.messageRouter;
     // Only the reply middleware verifies a local session credential. Never infer the sender from the destination or metadata.
     if (!check || !req.get('X-Instar-Origin-Session') || !ctx.telegramOrigin?.service.hasProducerContext()) return null;
@@ -6089,10 +6089,18 @@ export function createRoutes(ctx: RouteContext): Router {
       const owner = leftBehindOwner(check.reads, topicId, producer.originMachineId, producer.sessionId);
       if (!owner) return null;
       if (mode === 'practice') { noteLeftoverInPractice(check, res, topicId, owner, producer.originMachineName); return null; }
+      if (check.reads.duplicateStopped?.(topicId)) {
+        return { ok: false, status: 409, reason: 'standing-down', body: { error: 'standing-down', ownerMachineId: owner,
+          retryable: false, message: 'The conversation was stopped. Do not send this reply again.' } };
+      }
+      if (check.reads.remoteLive(topicId, owner)?.state !== true) return null;
+      sentCopy.owner = owner;
+      sentCopy.sourceId = producer.sessionId;
       const peer = (ctx.resolvePeerUrls?.() ?? []).find(p => p.machineId === owner);
-      if (!peer || !router || check.reads.remoteLive(topicId, owner)?.state !== true) return null;
+      if (!peer || !router) return null;
       const limit = AbortSignal.timeout(LEFTOVER_REPLY_BUDGET_MS);
       if (await leftoverOwnerAnswered(topicId, owner, producer.originMachineName, limit) !== 'yes') return null;
+      if (check.reads.duplicateStopped?.(topicId)) return null; // The send guard below refuses before delivery.
       const agent = ctx.config.projectName ?? 'self';
       const sent = await Promise.race([
         router.send(router.forceLocalSender({ agent, session: ctx.state.getSession(producer.sessionId)?.tmuxSession ?? 'left-behind', machine: 'local' }),
@@ -25726,7 +25734,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // traverse this route — exempt by construction, so genuine system notices and
     // this feature's own episode notice still deliver.
     const standDownHere = authorizeTelegramSessionSend(topicId);
-    const standDownDecision = standDownHere.ok ? await leftoverReplyRefusal(req, res, topicId, text) ?? standDownHere : standDownHere;
+    const sentCopy: { owner?: string; sourceId?: string } = {};
+    const standDownDecision = standDownHere.ok ? await leftoverReplyRefusal(sentCopy, req, res, topicId, text) ?? standDownHere : standDownHere;
     if (!standDownDecision.ok) {
       res.status(standDownDecision.status).json(standDownDecision.body);
       return;
@@ -26094,9 +26103,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               }
             : undefined,
       };
+      // A stop can arrive during the handoff or the outbound checks.
+      const stoppedBeforeSend = () => {
+        if (!sentCopy.owner || !ctx.leftoverPractice?.reads.duplicateStopped?.(topicId)) return false;
+        if (!originOwnsContent && !allowDuplicate) outboundContentDedup.releaseReservation(topicId, text);
+        res.status(409).json({ error: 'standing-down', retryable: false, message: 'The conversation was stopped.' });
+        return true;
+      };
+      if (stoppedBeforeSend()) return;
+      let sentText = cardButtons ? text + cardButtons.line : questionText;
       let sendResult: Awaited<ReturnType<typeof ctx.telegram.sendToTopic>>;
       try {
-        sendResult = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicId, cardButtons ? text + cardButtons.line : questionText, { ...sendOptions, gateSkippedForRelay }));
+        sendResult = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicId, sentText, { ...sendOptions, gateSkippedForRelay }));
       } catch (err) {
         if (!(err instanceof OriginForwardSettledLocallyError) || !gateSkippedForRelay) throw err;
         // The lease settled on THIS machine after the local gate was skipped for
@@ -26105,12 +26123,27 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           if (!originOwnsContent && !allowDuplicate) outboundContentDedup.releaseReservation(topicId, text);
           return;
         }
-        sendResult = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicId, questionText, { ...sendOptions, gateSkippedForRelay: false }));
+        if (stoppedBeforeSend()) return;
+        sentText = questionText;
+        sendResult = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicId, sentText, { ...sendOptions, gateSkippedForRelay: false }));
       }
       if (sendResult.recorded) {
         if (!originOwnsContent && !allowDuplicate) outboundContentDedup.releaseReservation(topicId, text);
         res.json({ ok: true, topicId, ...sendResult });
         return;
+      }
+      // Suppressed, idempotent and recorded-only responses also return success. Only a real send reaches here.
+      const { owner, sourceId } = sentCopy;
+      const router = ctx.messageRouter;
+      if (owner && sourceId && router && sendResult.messageId) {
+        res.once('close', () => {
+          if (!res.writableFinished || res.statusCode >= 300 || ctx.leftoverPractice?.reads.duplicateStopped?.(topicId)) return;
+          void router.sendDuplicateReport({
+            machineId: owner, session: path.basename(ctx.config.projectDir) + '-topic-' + topicId,
+          }, topicId, sourceId, sentText).then(result => {
+            if (result.phase === 'failed') console.warn('[standdown] sent reply report failed for topic', topicId);
+          }).catch(err => console.warn('[standdown] sent reply report could not be recorded', err));
+        });
       }
       // Record the content fingerprint AFTER a successful send so an identical
       // re-send within the window is suppressed — but a FAILED send (which
