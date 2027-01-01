@@ -45,6 +45,8 @@ export interface BuildPerSlugManifestInput {
   telegramNotify?: boolean | 'on-alert';
   topicId?: number;
   machines?: string[];
+  /** What a time missed over a takeover becomes; validateManifest checks the enum. */
+  catchUpPolicy?: PerSlugManifest['catchUpPolicy'];
   /** 'none' → spawn the job session with zero project MCP servers (claude-code only). */
   mcpAccess?: 'project' | 'none';
   /** DOORWAY-MODEL-KNOWLEDGE-REGISTRY-SPEC §2.8 / D11 — run on every machine
@@ -92,6 +94,7 @@ export function buildPerSlugManifest(input: BuildPerSlugManifestInput): PerSlugM
   if (input.telegramNotify !== undefined) m.telegramNotify = input.telegramNotify;
   if (input.topicId !== undefined) m.topicId = input.topicId;
   if (input.machines !== undefined) m.machines = input.machines;
+  if (input.catchUpPolicy !== undefined) m.catchUpPolicy = input.catchUpPolicy;
   if (input.mcpAccess !== undefined) m.mcpAccess = input.mcpAccess;
   if (input.perMachineIndependent !== undefined) m.perMachineIndependent = input.perMachineIndependent;
   if (input.disabledAtBodyHash !== undefined) m.disabledAtBodyHash = input.disabledAtBodyHash;
