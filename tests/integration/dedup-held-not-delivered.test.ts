@@ -19,6 +19,7 @@ import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
+import { TelegramOriginHoldError } from '../../src/messaging/telegram-origin/types.js';
 import { bootTelegramOrigin } from '../../src/messaging/telegram-origin/TelegramOriginBoot.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { createRoutes } from '../../src/server/routes.js';
@@ -70,6 +71,53 @@ async function replyApp(extra: { config?: object; ctx?: object } = {}) {
 }
 
 describe('a held Telegram reply does not count as already delivered', () => {
+  it('releases the text and delivery id when the sender has already closed', async () => {
+    const { telegram, reply } = await replyApp();
+    const send = vi.spyOn(telegram, 'sendToTopic')
+      .mockRejectedValueOnce(new TelegramOriginHoldError('unregistered-credential-owner'))
+      .mockResolvedValue({ topicId: 42, messageId: 27 });
+    const deliveryId = crypto.randomUUID();
+    const post = () => reply().set('X-Instar-DeliveryId', deliveryId);
+    expect((await post()).status).toBe(503);
+    expect((await post()).body).toMatchObject({ ok: true, messageId: 27 });
+    expect((await post()).body).toEqual({ ok: true, topicId: 42, idempotent: true });
+    expect(send).toHaveBeenCalledTimes(2);
+  }, 60_000);
+
+  it('does not retry the whole reply if the owner disappears after one send', async () => {
+    const { telegram, reply, wire } = await replyApp();
+    const send = telegram.sendToTopic.bind(telegram);
+    vi.spyOn(telegram, 'sendToTopic').mockImplementationOnce(async (...args) => {
+      await send(...args);
+      throw new TelegramOriginHoldError('unregistered-credential-owner');
+    });
+    const result = await reply();
+    expect(wire).toHaveBeenCalledOnce();
+    expect(result.status).toBe(409);
+    expect(result.body).toMatchObject({ reason: 'unregistered-credential-owner', operationId: null, retryable: false });
+  }, 60_000);
+
+  it('keeps existing operations, uncertain outcomes and other holds out of the retry queue', async () => {
+    const { telegram, reply } = await replyApp();
+    const send = vi.spyOn(telegram, 'sendToTopic');
+    const id = crypto.randomUUID();
+    for (const hold of [
+      new TelegramOriginHoldError('unregistered-credential-owner', id),
+      new TelegramOriginHoldError('unregistered-credential-owner', null, 'outcome-unknown'),
+      new TelegramOriginHoldError('destination-not-authorized'),
+    ]) {
+      send.mockRejectedValueOnce(hold);
+      const result = await reply();
+      expect(result.status).toBe(409);
+      expect(result.body).toEqual({ error: 'telegram-origin-held', reason: hold.reason, outcome: hold.outcome,
+        operationId: hold.operationId, retryable: false,
+        ...(hold.operationId ? { checkOutcome: `/telegram/origins/operations/${id}/outcome` } : {}) });
+    }
+    const bare = await replyApp({ ctx: { telegramOrigin: undefined } });
+    vi.spyOn(bare.telegram, 'sendToTopic').mockRejectedValueOnce(new TelegramOriginHoldError('unregistered-credential-owner'));
+    expect((await bare.reply()).status).toBe(409);
+  }, 60_000);
+
   it('held (lease-not-held: the lease gate refused), then the identical resend goes out; a genuine repeat is still suppressed', async () => {
     const { gate, wire, reply } = await replyApp();
     gate.holds = false;
