@@ -61,12 +61,14 @@ jobs:
       actions: read
     outputs:
       source_sha: ${{ steps.source.outputs.sha }}
+      release_tip: ${{ steps.source.outputs.release_tip }}
       superseded: ${{ steps.source.outputs.superseded }}
       native-artifact: ${{ steps.source.outputs.native-artifact }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || 'main' }}
+          # The installer accepts a version only when this step itself checked out the landing.
+          ref: ${{ github.sha }}
           fetch-depth: ${{ github.event_name == 'workflow_dispatch' && '0' || '1' }}
           persist-credentials: ${{ github.event_name != 'workflow_dispatch' }}
       - uses: actions/setup-node@v4
@@ -91,9 +93,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            git fetch --no-tags --depth=1 origin main
+            git checkout --detach FETCH_HEAD
+          fi
           head="$(git rev-parse HEAD)"
-          echo "sha=$head" >> "$GITHUB_OUTPUT"
-          # A push run checks out moving main, and runs queue one at a time, so main can
+          # A push run compares its landing with moving main, and runs queue one at a time, so main can
           # already hold a LATER landing. Building it here would publish that landing's code
           # under this run. This run publishes nothing ONLY when GitHub shows, at this
           # moment, an UNFINISHED push run of this workflow (no conclusion yet; queued,
@@ -102,7 +107,6 @@ jobs:
           # that publishes both landings. A finished run is never relied on: it may have
           # failed, or skipped its own publish. A count of later commits is not enough
           # either: a multi-commit push whose head carries '[skip ci]' starts no run.
-          # Only release commits in between, or none, changes nothing from before.
           superseded=false
           if [[ "$GITHUB_EVENT_NAME" == push && "$head" != "$GITHUB_SHA" ]]; then
             later="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$head" \
@@ -115,8 +119,35 @@ jobs:
                   superseded=true
                 fi
               done
+            else
+              # An empty comparison can also mean divergence or unrelated skipped pushes.
+              # Walk only the release job's single-parent cuts, starting at the pinned shallow tip.
+              cursor=$head
+              release='^github-actions\[bot\] chore: release v[0-9]+\.[0-9]+\.[0-9]+ \[skip ci\]$'
+              while [[ "$cursor" != "$GITHUB_SHA" ]]; do
+                identity="$(git show -s --format='%an %s' "$cursor")"
+                [[ "$identity" =~ $release ]] || break
+                git fetch --no-tags --depth=2 origin "$cursor"
+                parent="$(git show -s --format=%P "$cursor")"
+                [[ "$parent" =~ ^[0-9a-f]{40}$ ]] || break
+                verdict="$(node --input-type=module -e '
+                  import { detectReleaseCut } from "./scripts/release-cut-diff.mjs";
+                  const cut = detectReleaseCut({ cwd: process.cwd(), baseRef: "HEAD^" });
+                  console.log(cut.isCut ? cut.version : "unknown");
+                ')"
+                [[ "$identity" == "github-actions[bot] chore: release v$verdict [skip ci]" ]] || break
+                git checkout --detach "$parent"
+                cursor=$parent
+              done
+              if [[ "$cursor" == "$GITHUB_SHA" ]]; then
+                echo "release_tip=$head" >> "$GITHUB_OUTPUT"
+                head="$(git rev-parse HEAD)"
+              elif [[ "$cursor" != "$head" ]]; then
+                git checkout --detach "$head"
+              fi
             fi
           fi
+          echo "sha=$head" >> "$GITHUB_OUTPUT"
           echo "superseded=$superseded" >> "$GITHUB_OUTPUT"
           echo "release-source: landing=$GITHUB_SHA checkout=$head superseded=$superseded"
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
@@ -232,6 +263,14 @@ jobs:
           chmod 0755 dist/native/instar-desktop-host dist/native/InstarWedgeCanary.app/Contents/MacOS/InstarWedgeCanary
           node scripts/check-native-desktop-release.mjs
           npm pack --dry-run --json --ignore-scripts | node -e 'let text=""; process.stdin.on("data", chunk => text += chunk).on("end", () => { const pack = JSON.parse(text)[0]; if (!pack.files.some(file => file.path === "dist/native/instar-desktop-host")) throw new Error("npm tarball omits native desktop host"); if (!pack.files.some(file => file.path === "dist/native/InstarWedgeCanary.app/Contents/MacOS/InstarWedgeCanary")) throw new Error("npm tarball omits the wedge canary app"); });'
+
+      - name: Carry forward released guides and consumed fragments
+        if: needs.build-desktop-host.outputs.release_tip != ''
+        env:
+          RELEASE_TIP: ${{ needs.build-desktop-host.outputs.release_tip }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$RELEASE_TIP"
+          git restore --source="$RELEASE_TIP" --staged --worktree -- upgrades
 
       - name: Assemble release-note fragments
         # Release notes are authored as per-PR FRAGMENTS in upgrades/next/<slug>.md
@@ -452,6 +491,7 @@ jobs:
         if: steps.guide-check.outputs.skip != 'true' && steps.tier-gate.outputs.skip != 'true'
         env:
           HUSKY: '0'
+          RELEASE_TIP: ${{ needs.build-desktop-host.outputs.release_tip }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -462,6 +502,13 @@ jobs:
           # commit can contain code that was NOT in the published tarball.
           git tag "v${{ steps.bump.outputs.version }}"
           git push origin "v${{ steps.bump.outputs.version }}"
+          # Keep the tagged cut directly on the event. Its tree already includes the
+          # previous guides and the new version. Replay that tree on the checked release
+          # tip without merging two edits to the same manifest lines.
+          if [[ -n "$RELEASE_TIP" ]]; then
+            replay="$(git log -1 --format=%B | git commit-tree HEAD^{tree} -p "$RELEASE_TIP")"
+            git checkout --detach "$replay"
+          fi
           # Publishes are serialized, but a PR can still move main. Retry the
           # release commit as a fast-forward on the new main; never force-push.
           pushed=false

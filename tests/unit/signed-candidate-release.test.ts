@@ -114,7 +114,7 @@ describe('candidate dispatch in the official publish workflow', () => {
     const signer = native.steps.find(({ name }) => name === 'Import macOS signing identity');
     assert.equal(native['runs-on'], 'macos-latest');
     assert.ok(pin && signer && native.steps.indexOf(pin) < native.steps.indexOf(signer));
-    assert.match(native.steps[0].with.ref, /workflow_dispatch.*github\.sha/);
+    assert.equal(native.steps[0].with.ref, '${{ github.sha }}');
     assert.match(pin.run, /"\$SOURCE_SHA" == "\$GITHUB_SHA"/);
     assert.match(pin.run, /git rev-parse HEAD/);
     assert.match(pin.run, /merge-base --is-ancestor/);

@@ -1,3 +1,4 @@
+// safe-git-allow: the release test uses a local bare remote and shallow clones in its temporary directory.
 import { describe, it, expect } from 'vitest';
 import { mkdtempSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -139,10 +140,120 @@ describe('a push release run superseded by a later landing publishes nothing', (
     expect(result.stdout).toContain(`release-source: landing=${LANDING} checkout=${LATER} superseded=${expected}`);
   });
 
-  it('push, only release commits (or a diverged main) between: not superseded and runs are not listed', () => {
+  it('builds the event under two release commits and pushes only the new notes on top', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'release-landing-'));
+    try {
+      const env: NodeJS.ProcessEnv = {
+        PATH: process.env.PATH, SCRIPTS: join(process.cwd(), 'scripts'), HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_AUTHOR_NAME: 'github-actions[bot]', GIT_COMMITTER_NAME: 'github-actions[bot]',
+        GIT_AUTHOR_EMAIL: 'fixture@example.invalid', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+        GITHUB_OUTPUT: join(dir, 'outputs'), GITHUB_EVENT_NAME: 'push', GITHUB_REPOSITORY: 'fixture/repo',
+      };
+      const shell = (script: string) => {
+        const r = spawnSync('bash', ['-eo', 'pipefail', '-c', script], {
+          cwd: dir, env, encoding: 'utf8', timeout: scaled(20_000),
+        });
+        expect(r.status, r.error?.message ?? r.stderr).toBe(0);
+        return r.stdout.trim();
+      };
+      // A queued landing still contains the fragments subsequently consumed by older runs.
+      shell(`
+        git init -q -b main seed
+        cd seed
+        mkdir -p upgrades/next scripts
+        cp "$SCRIPTS/release-cut-diff.mjs" scripts/
+        touch upgrades/next/.gitkeep
+        for note in first second current; do
+          printf '## What Changed\\n%s\\n' "$note" > "upgrades/next/$note.md"
+        done
+        version() {
+          printf '{"version":"%s"}\\n' "$1" > package.json
+          printf '{"version":"%s","packages":{"":{"version":"%s"}}}\\n' "$1" "$1" > package-lock.json
+        }
+        version 2.0.0
+        git add .
+        git commit -qm landing
+        for item in first:2.0.1 second:2.0.2; do
+          number=$(echo "$item" | cut -d: -f2)
+          note=$(echo "$item" | cut -d: -f1)
+          version "$number"
+          git mv "upgrades/next/$note.md" "upgrades/$number.md"
+          git commit -qam "chore: release v$number [skip ci]"
+        done
+        git clone -q --bare . ../remote.git
+        git clone -q --depth=1 "file://$HOME/remote.git" ../desktop
+        landing=$(git rev-parse HEAD~2)
+        cd ../desktop
+        git fetch -q --depth=1 origin "$landing"
+        git checkout -q --detach "$landing"
+      `);
+      const landing = shell('git -C seed rev-parse HEAD~2');
+      const tip = shell('git -C seed rev-parse HEAD');
+      env.GITHUB_SHA = landing;
+      shell(`cd desktop\ngh() { return 0; }\n${pin.run}`);
+      const outputs = Object.fromEntries(readFileSync(env.GITHUB_OUTPUT!, 'utf8').trim().split('\n').map(line => line.split('=')));
+      expect([outputs.sha, shell('git -C desktop rev-parse HEAD'), outputs.superseded]).toEqual([landing, landing, 'false']);
+      expect(outputs.release_tip).toBe(tip);
+      // The installer reads the commit this step prints, so it must already be the landing.
+      expect(desktop.steps.filter((s: any) => s.uses?.startsWith('actions/checkout@')).map((s: any) => s.with.ref)).toEqual(['${{ github.sha }}']);
+      expect(desktop.outputs.release_tip).toBe('${{ steps.source.outputs.release_tip }}');
+      for (const job of [publish, workflow.jobs['start-package'], workflow.jobs['offer-package']]) {
+        expect(job.steps.find((s: any) => s.uses?.startsWith('actions/checkout@')).with.ref)
+          .toBe('${{ needs.build-desktop-host.outputs.source_sha }}');
+      }
+
+      const carry = publish.steps.find((s: any) => s.name === 'Carry forward released guides and consumed fragments');
+      const assemble = publish.steps.find((s: any) => s.name === 'Assemble release-note fragments');
+      const rename = publish.steps.find((s: any) => s.name === 'Rename NEXT.md to version-specific guide');
+      const commit = publish.steps.find((s: any) => s.id === 'release-commit');
+      expect(publish.steps.indexOf(carry)).toBeLessThan(publish.steps.indexOf(assemble));
+      for (const step of [carry, commit]) expect(step.env.RELEASE_TIP).toBe('${{ needs.build-desktop-host.outputs.release_tip }}');
+      env.RELEASE_TIP = outputs.release_tip;
+      shell(`
+        git clone -q --depth=1 "file://$HOME/remote.git" publish
+        cd publish
+        git fetch -q --depth=1 origin "$GITHUB_SHA"
+        git checkout -q --detach "$GITHUB_SHA"
+        ${carry.run}
+        node "$SCRIPTS/assemble-next-md.mjs" --upgrades-dir upgrades
+      `);
+      const next = shell(`cd publish && node "$SCRIPTS/resolve-publish-version.mjs" "$(node -p 'require("./package.json").version')" 2.0.2`);
+      expect(next).toBe('2.0.3');
+      const guide = readFileSync(join(dir, 'publish/upgrades/NEXT.md'), 'utf8');
+      expect(guide.match(/current/g)).toHaveLength(1);
+      expect(guide).not.toMatch(/first|second/);
+      // Stand in for the manifest edits. Run only the local main push, never the tag commands.
+      shell(`cd publish
+        sed 's/2.0.0/${next}/g' package.json > updated && mv updated package.json
+        sed 's/2.0.0/${next}/g' package-lock.json > updated && mv updated package-lock.json
+        ${rename.run.replaceAll('${{ steps.bump.outputs.version }}', next)}
+        git add package.json package-lock.json upgrades
+        git commit -qm "chore: release v${next} [skip ci]"
+      `);
+      const cut = shell('git -C publish rev-parse HEAD');
+      expect(shell('git -C publish rev-parse HEAD^')).toBe(landing);
+      const push = commit.run.split('git push origin "v${{ steps.bump.outputs.version }}"')[1].split('# The tag remains')[0];
+      shell(`cd publish\n${push}`);
+      expect(shell('git -C remote.git rev-parse main^')).toBe(tip);
+      expect(shell('git -C remote.git rev-parse main^{tree}')).toBe(shell(`git -C publish rev-parse ${cut}^{tree}`));
+      expect(shell('git -C remote.git show main:upgrades/2.0.1.md')).toContain('first');
+      expect(shell('git -C remote.git show main:upgrades/2.0.2.md')).toContain('second');
+      expect(shell('git -C remote.git show main:upgrades/2.0.3.md')).toBe(guide.trim());
+      expect(shell('git -C remote.git ls-tree -r --name-only main upgrades/next')).toBe('upgrades/next/.gitkeep');
+      for (const path of ['package.json', 'package-lock.json']) {
+        expect(JSON.parse(shell(`git -C remote.git show main:${path}`)).version).toBe(next);
+      }
+    } finally {
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'release landing test cleanup' });
+    }
+  }, scaled(60_000));
+
+  it('push, an empty comparison alone cannot establish a release chain', () => {
     const result = exercise({ event: 'push', head: LATER, later: '' });
     expect(result.status).toBe(0);
     expect(result.outputs.superseded).toBe('false');
+    expect(result.outputs.sha).toBe(LATER);
+    expect(result.outputs.release_tip).toBeUndefined();
     expect(result.calls).toHaveLength(1);
   });
 
