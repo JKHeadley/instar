@@ -1,4 +1,5 @@
 ---
+related-work-review-sha256: ee6a110ec4bb4f7797542c6d45fd5680ea145b45afa3713f7ebd03677dbb878c
 title: "Automatic Subscription Re-Login — Claude Code and Codex"
 slug: assisted-subscription-relogin
 parent-principle: "No Manual Work (user *or* agent)"
@@ -204,6 +205,26 @@ repair cannot succeed.
   artifact, provider 5xx). Use capped exponential backoff with jitter and preserve the same episode.
 - Never retry wrong identity, unexpected origin, CAPTCHA, permission expansion, corrupt authority,
   missing vault references, or repeated provider rejection.
+- A shortage of healthy helpers can use the existing slow retry. After an uncertain outcome,
+  wait for any pending attempt to settle and require a definite local refusal before retrying.
+  Recheck admission. Never infer permission from an expired approval or missing authority.
+- Hand other stops to the agent internally. Remind once after a day unless the account is
+  hands-off or the helper reached a hard limit. An operator hold suppresses both.
+- Historical identity, origin and scope failures count through day thirty or until a later
+  successful repair in that account, machine, provider and framework. A fresh account token
+  answer can resolve a stop but contributes no browser success. Age alone cannot approve an offer.
+  For uncertain attempts both positive and negative evidence must follow the stop. A later
+  confirmed refusal on a still-open incident goes to the reader once per token closure.
+  The repair stays closed. A later verified stored login for the same enrollment and credential
+  can settle an uncertain wait when no login is pending.
+- Set `subscriptionPool.assistedRelogin.reader` to an object with `session` and `machine` for
+  delivery to another machine. Without it the local watcher or main session receives the letter.
+  Placement exclusions and identity drift require a tap. Only a sourced `hands-off` entry
+  in the exclusion record bars all repair starts, including taps. Verified recovery still closes
+  the row. If the record cannot be read, use its last good decision or wait for a readable record.
+  An absent record imposes no hold. No open incident means no handover.
+  Record the letter ID and check for late delivery failure. Retry failed sends at intervals
+  of at least fifteen minutes across restarts.
 - Three failed episodes for the same account/provider path within 24 hours open a breaker for 24
   hours. Breaker reset requires a verified success or explicit operator action.
 - Any CAPTCHA, phone challenge, risk-review interstitial, or unexpected provider anti-abuse prompt
@@ -417,3 +438,141 @@ approval, transient failures self-heal through bounded retry/reissue before any 
 ## Open questions
 
 *(none)*
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-31T17:43:22Z",
+  "paths": [
+    "src/core/SubscriptionReloginRuntime.ts",
+    "src/core/SubscriptionReloginService.ts",
+    "src/core/SubscriptionReloginApprovalReminder.ts",
+    "src/core/SubscriptionReloginStore.ts"
+  ],
+  "keywords": [
+    "sign-in",
+    "relogin",
+    "subscription repair",
+    "slow retry"
+  ],
+  "mergedLookbackHours": 720,
+  "sources": {
+    "open-projects": {
+      "coverage": "partial",
+      "locator": "evidence:sign-in-repair-review",
+      "evidence": "Checked active sign-in work recorded alongside the repair request.",
+      "limit": "Only work in the local change list was visible.",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "Repair approval",
+          "decision": "set-aside",
+          "reason": "Keep approval separate from retry scheduling."
+        },
+        {
+          "ref": "Expired chat sign-in",
+          "decision": "set-aside",
+          "reason": "A chat can point to Accounts without changing the repair state."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "locator": "repo:docs/specs/assisted-subscription-relogin.md",
+      "evidence": "Checked sign-in, automatic repair and subscription designs on the release base.",
+      "limit": "The local specifications include historical designs.",
+      "matchCount": 4,
+      "matches": [
+        {
+          "ref": "assisted-subscription-relogin.md",
+          "decision": "extend",
+          "reason": "Describe how the agent responds when an attempt stops."
+        },
+        {
+          "ref": "relogin-unattended-agent-session-and-slow-retry.md",
+          "decision": "reuse",
+          "reason": "Keep the existing schedule and retry limits."
+        },
+        {
+          "ref": "subscription-signin-ledger.md",
+          "decision": "reuse",
+          "reason": "Check the open incident before acting."
+        },
+        {
+          "ref": "one-tap-unattended-repair.md",
+          "decision": "reuse",
+          "reason": "Keep the existing approval choices."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "locator": "evidence:repair-branch-review",
+      "evidence": "Searched local and remote branch names available in the checkout.",
+      "limit": "These names do not establish whether a pull request is still open.",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "fix/relogin-unattended-agent-session-and-retry",
+          "decision": "reuse",
+          "reason": "Use the same repair service."
+        },
+        {
+          "ref": "fix/subscription-relogin-completion",
+          "decision": "reuse",
+          "reason": "Keep completion tied to a working sign-in."
+        },
+        {
+          "ref": "fix/subscription-relogin-stale-retry",
+          "decision": "reuse",
+          "reason": "Check fresh evidence before repeating an attempt."
+        }
+      ]
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "locator": "repo:src/core/SubscriptionReloginRuntime.ts",
+      "evidence": "Read recent release history for the runtime, store, service and reminder.",
+      "limit": "The search covered changes to these paths on the release base.",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "5fbd0f6356",
+          "decision": "reuse",
+          "reason": "Preserve the recorded cause."
+        },
+        {
+          "ref": "19d51c0700",
+          "decision": "extend",
+          "reason": "Use the reason to decide who can help."
+        },
+        {
+          "ref": "cdc9d4bd7a",
+          "decision": "reuse",
+          "reason": "Retain the repair history and existing retry controls."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "partial",
+      "locator": "evidence:repair-project-index",
+      "evidence": "Reviewed the local index for account and repair work.",
+      "limit": "The local index may omit work elsewhere.",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "Sign-in notices",
+          "decision": "set-aside",
+          "reason": "Clearing old notifications is separate from settling the repair."
+        },
+        {
+          "ref": "Sign-in tools",
+          "decision": "set-aside",
+          "reason": "The repair service continues to use the existing browser controls."
+        }
+      ]
+    }
+  }
+}
+```

@@ -16,6 +16,8 @@ No account is silently enrolled. Unattended repair requires both `mode: unattend
 
 For an explicitly allowlisted identity, the controller owns the normal work and bounded recovery without asking for a dashboard approval on every expiration. It can reacquire a busy browser seat, refresh an expired public login artifact, recover after a process restart, and retry typed transient provider failures. State is durable, so a restart does not forget what happened or blindly repeat an uncertain click. Approval mode remains available as a rollout fallback.
 
+If no helper was available, the repair can try again later. An uncertain attempt must settle first. Only a confirmed sign-in rejection allows another attempt. Other stops go to the agent for review. The agent gets at most one reminder the next day. A working account token can clear the request for help. If the token later fails while the same problem is open, the agent gets one letter and the repair stays closed. An account left alone on purpose can still be marked healthy when its holder signs in. Only a successful browser repair or more than thirty days clears an old identity or site warning from the history used to decide whether approval is needed. An old warning expiring cannot approve a request by itself.
+
 Success is intentionally difficult to claim. Instar must independently prove the expected provider identity, fresh authenticated use, the correct isolated credential slot, pool recovery to active, and closure of the exact original sign-in incident. A credential file merely existing is not success.
 
 ## When it stops and asks for a person

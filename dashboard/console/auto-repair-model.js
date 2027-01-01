@@ -14,6 +14,12 @@ const STATE_WORDS = {
   off: 'Off',
 };
 
+export function repairHoldWords(reason) {
+  if (reason === 'hands-off') return 'Left alone on purpose until the account holder has answered.';
+  if (reason === 'exclusions-unreadable') return 'Repairs are paused until the account rules can be read.';
+  return null;
+}
+
 const BLOCKER_WORDS = {
   'profile-unresolved': 'needs a sign-in profile here',
   'profile-directory-missing': 'its sign-in profile folder is missing here',
@@ -94,7 +100,13 @@ export function buildAutoRepair(relogin, { names = {}, blockers = [], poolMachin
     const uncovered = finalList ? finalList.filter((e) => !current.includes(e)) : [];
     const mins = [Number(c.minimumSuccessfulRepairs) || 0, Number(c.minimumEvidenceDays) || 0];
     const machineBlockers = (Array.isArray(blockers) ? blockers : []).filter((b) => b && b.machineId === c.machineId);
-    const stillAsk = machineBlockers.map((b) => BLOCKER_WORDS[b.reason] || 'it can’t be repaired here yet');
+    const leftAlone = machineBlockers.filter(b => b.reason === 'hands-off').length;
+    const holdLines = [];
+    if (leftAlone) holdLines.push(`${leftAlone} left alone on purpose until the account holder has answered`);
+    if (machineBlockers.some(b => b.reason === 'exclusions-unreadable')) {
+      holdLines.push(repairHoldWords('exclusions-unreadable'));
+    }
+    const stillAsk = machineBlockers.filter(b => !repairHoldWords(b.reason)).map((b) => BLOCKER_WORDS[b.reason] || 'it can’t be repaired here yet');
     // Any readable machine with accounts can be ticked from any machine's dashboard (operator rule
     // 2026-11-10: every action for the agent from any dashboard).
     const canTurnOn = finalList !== null && finalList.length > 0;
@@ -106,7 +118,7 @@ export function buildAutoRepair(relogin, { names = {}, blockers = [], poolMachin
       stateWords: STATE_WORDS[mode], revision: typeof c.revision === 'string' ? c.revision : null,
       activationPending: c.activationPending === true,
       identities: current, finalList, removals, uncovered, minimums: mins,
-      stillAsk, stillAskTotal: finalList ? finalList.length : 0,
+      holdLines, stillAsk, stillAskTotal: finalList ? finalList.length : 0,
       canTurnOn, canSwitchBack: mode === 'unattended', defaultTick: mode === 'unattended' && canTurnOn,
       blockedWhy,
       waitsLine: mode === 'unattended' && (mins[0] > 0 || mins[1] > 0)

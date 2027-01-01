@@ -10,6 +10,21 @@ const cfg = (machineId: string, mode: string, ids: string[], pool: string[] | nu
 const read = (configs: unknown[], extra: Record<string, unknown> = {}) => ({ ok: true, data: { pool: { configs, configsMissing: [], failed: [], ...extra } } });
 
 describe('auto-repair section model', () => {
+  it('explains an intentional hold in the machine summary', () => {
+    const m = buildAutoRepair(read([cfg('desk', 'approval', [], ['a@example.test', 'b@example.test']),
+      cfg('bench', 'approval', [], ['a@example.test'])]), { blockers: [
+      { accountId: 'sample', machineId: 'desk', reason: 'hands-off' },
+      { accountId: 'other', machineId: 'desk', reason: 'profile-unresolved' },
+      { accountId: 'sample', machineId: 'bench', reason: 'exclusions-unreadable' },
+    ] });
+    expect(m.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ machineId: 'desk', stillAsk: ['needs a sign-in profile here'],
+        holdLines: ['1 left alone on purpose until the account holder has answered'] }),
+      expect.objectContaining({ machineId: 'bench', stillAsk: [],
+        holdLines: ['Repairs are paused until the account rules can be read.'] }),
+    ]));
+  });
+
   it('starts ticked only where already unattended; ANY readable machine can be ticked from any dashboard (operator 2026-11-10)', () => {
     const m = buildAutoRepair(read([
       cfg('self', 'off', [], ['a@x.io'], { remote: false, machineNickname: 'Studio' }),

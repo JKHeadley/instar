@@ -58,14 +58,14 @@ describe('the call itself', () => {
   });
   afterEach(() => { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'account-setup-token.test cleanup' }); });
   /** Writes one line for each start (its arguments and sign-in variables), then prints `out`. */
-  const reader = (out: string) => {
+  const reader = (out: string, binding?: () => string) => {
     const bin = path.join(dir, 'claude');
     fs.writeFileSync(path.join(dir, 'out'), out);
     fs.writeFileSync(bin, `#!/bin/sh\nprintf '%s|%s|%s|%s\\n' "$CLAUDE_CODE_OAUTH_TOKEN" "$ANTHROPIC_API_KEY" "$CLAUDE_CONFIG_DIR" "$*" >> "${dir}/calls"\ncat "${dir}/out"\n`);
     fs.chmodSync(bin, 0o755);
     return buildSetupTokenReader({
       run: { claudePath: () => bin, cwd: path.join(dir, 'empty'), env: () => ({ PATH: process.env.PATH, ANTHROPIC_API_KEY: 'made-up-paid-key', CLAUDE_CODE_OAUTH_TOKEN: 'made-up-global-token', CLAUDE_CONFIG_DIR: '/stored/login' }) },
-      pairs: () => pairs, readSecret: (name) => vault[name], admit: (work) => work(), wait: async () => {}, log: (m) => log.push(m),
+      binding, pairs: () => pairs, readSecret: (name) => vault[name], admit: (work) => work(), wait: async () => {}, log: (m) => log.push(m),
     });
   };
   const calls = () => (fs.existsSync(path.join(dir, 'calls')) ? fs.readFileSync(path.join(dir, 'calls'), 'utf8').trim().split('\n').map((l) => l.split('|')) : []);
@@ -85,7 +85,8 @@ describe('the call itself', () => {
   });
 
   it('a refused token is asked twice, then not again until the vault holds another one; a named account starts with a good one', async () => {
-    const read = reader(DENIED);
+    let slot = 'orchard';
+    const read = reader(DENIED, () => slot);
     expect(read.forSession('garden')).toBeNull();
     pairs = (pairs as object[]).map((row) => ({ ...row, startsSessions: true }));
     expect(read.forSession('garden')).toEqual({ token: 'made-up-garden-token', answered: false });
@@ -95,13 +96,21 @@ describe('the call itself', () => {
     expect(calls()).toHaveLength(2);
     expect(log).toHaveLength(1);
     expect(read.forSession('garden')).toEqual({ token: null, answered: false });
+    expect(read.latestRefusalAt?.('garden')).toEqual(expect.any(Number));
+    slot = 'vineyard';
+    expect(read.latestRefusalAt?.('garden')).toBeNull();
+    slot = 'orchard';
     expect(read.forSession('pond')).toEqual({ token: 'made-up-pond-token', answered: false });
     delete vault.claude_oauth_token_pond;
     expect(read.forSession('pond')).toEqual({ token: null, answered: false });
     vault.claude_oauth_token_garden = 'made-up-new-token';
+    expect(read.latestRefusalAt?.('garden')).toBeNull();
     fs.writeFileSync(path.join(dir, 'out'), `${HAIKU}\n${answer()}\n`);
     expect((await read('garden'))?.kind).toBe('level');
     expect(read.forSession('garden')).toEqual({ token: 'made-up-new-token', answered: true });
+    expect(read.latestAnswerAt?.('garden')).toEqual(expect.any(Number));
+    vault.claude_oauth_token_garden = 'replacement';
+    expect(read.latestAnswerAt?.('garden')).toBeNull();
     expect(calls().map((c) => c[0])).toEqual(['made-up-garden-token', 'made-up-garden-token', 'made-up-new-token']);
   });
 });

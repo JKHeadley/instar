@@ -99,6 +99,24 @@ describe('SubscriptionReloginStore — loginMethod column + method-scoped eviden
     store.close();
   });
 
+  it('expires only historical stops strictly beyond thirty days or before a later cell success', () => {
+    const day = 86_400_000;
+    const now = Date.UTC(2025, 5, 1);
+    const { store, finish } = fixture(now);
+    const ago = (ms: number) => new Date(now - ms).toISOString();
+    const old = finish('password', 'refused', 'unexpected-origin', ago(30 * day + 1000));
+    finish('password', 'failed', 'permission-expansion', ago(30 * day));
+    finish('password', 'refused', 'wrong-identity', ago(day));
+    const read = () => store.getUnattendedEvidence(...ACCOUNT, 'password');
+    expect(read()).toMatchObject({ unexpectedOrigins: 1, identityMismatches: 1 });
+    finish('google-passkey', 'succeeded', undefined, ago(1000));
+    expect(read()).toMatchObject({ unexpectedOrigins: 0, identityMismatches: 0, successfulRepairs: 0 });
+    finish('password', 'refused', 'wrong-identity', ago(-1000));
+    expect(read().identityMismatches).toBe(1);
+    expect(store.get(old.id)).toEqual(old);
+    store.close();
+  });
+
   it('a passkey-refused drive outcome lands as a REFUSED terminal, not a failed attempt', () => {
     const { store, finish } = fixture();
     const ep = finish('google-passkey', 'refused', 'passkey-refused');

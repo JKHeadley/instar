@@ -49,12 +49,21 @@ export interface SubscriptionReloginServiceDeps {
   store: SubscriptionReloginStore;
   orchestrator: SubscriptionReloginOrchestrator;
   scanCandidates: () => Promise<SubscriptionReloginCandidate[]>;
+  machineId?: string;
+  pendingAttempt?: (episode: SubscriptionReloginEpisode) => boolean;
+  confirmedRejection?: (episode: SubscriptionReloginEpisode) => Promise<boolean>;
+  byOwnToken?: (episode: SubscriptionReloginEpisode) => boolean;
+  handOver?: (episode: SubscriptionReloginEpisode, reason?: string) => void | Promise<void>;
+  repairHeld?: (id: string) => boolean;
+  /** A synchronous final comparison after the governor and any credential read. */
+  retryStillAdmitted?: (episode: SubscriptionReloginEpisode, digest: string, method?: string | null, binding?: string) => boolean;
+  retryBlocked?: (episode: SubscriptionReloginEpisode) => boolean;
   /**
    * Recompute the entire authoritative input digest at the approval boundary. `mode` is the mode the
    * fresh admission resolved (used by the slow retry; absent ⇒ the slow retry refuses).
    */
   revalidate: (episode: SubscriptionReloginEpisode) => Promise<
-    { admissible: true; inputDigest: string; mode?: 'observe' | 'approval' | 'unattended'; profileId?: string; loginMethod?: string | null }
+    { admissible: true; inputDigest: string; mode?: 'observe' | 'approval' | 'unattended'; profileId?: string; loginMethod?: string | null; binding?: string }
     | { admissible: false; reason: string }>;
   /** True while the episode's source sign-in incident is still open (cheap pre-check for the slow retry). */
   sourceIncidentOpen?: (episode: SubscriptionReloginEpisode) => boolean;
@@ -248,6 +257,7 @@ export class SubscriptionReloginService {
     this.ticking = true;
     try {
       for (const candidate of await this.deps.scanCandidates()) {
+        if (this.deps.repairHeld?.(candidate.accountId)) continue;
         let episode: SubscriptionReloginEpisode;
         try { episode = this.deps.store.suggest(candidate); }
         catch { continue; }
@@ -261,6 +271,7 @@ export class SubscriptionReloginService {
       await this.reportRecoveredConditions();
       await this.slowRetryDue();
       const runnable = this.deps.store.list({ limit: 500 }).filter((episode) =>
+        (!this.deps.machineId || episode.machineId === this.deps.machineId) && !this.deps.repairHeld?.(episode.accountId) &&
         !['suggested', 'waiting-operator-only', 'succeeded', 'refused', 'cancelled', 'failed'].includes(episode.state));
       // Detached, like approve()/retry(): an agent-session drive can take up to 15 minutes and must
       // never block scanning or notice delivery. `inFlight` prevents double starts.
@@ -273,6 +284,10 @@ export class SubscriptionReloginService {
 
   private async runEpisode(id: string): Promise<void> {
     if (this.inFlight.has(id)) return;
+    if (this.deps.repairHeld) {
+      const episode = this.deps.store.get(id);
+      if (!episode || this.deps.repairHeld(episode.accountId)) return;
+    }
     this.inFlight.add(id);
     const controller = new AbortController();
     this.controllers.set(id, controller);
@@ -303,11 +318,18 @@ export class SubscriptionReloginService {
       // auth-verifying) is this repair's own verification in progress — closing it would record a
       // real success as cancelled, or skip the wrong-identity quarantine. Those finish through the arbiter.
       if (!['suggested', 'approved', 'waiting-operator-only'].includes(episode.state)) continue;
-      if (this.inFlight.has(episode.id)) continue;
+      if (this.inFlight.has(episode.id)
+          || (this.deps.machineId && episode.machineId !== this.deps.machineId)) continue;
       let healthy = false;
-      try { healthy = this.deps.cellHealthy(episode); } catch { healthy = false; } // @silent-fallback-ok — unmeasurable ⇒ leave it open
+      try {
+        if (this.deps.pendingAttempt?.(episode) ?? episode.failureClass === 'uncertain-external-outcome') continue;
+        healthy = this.deps.cellHealthy(episode);
+      } catch { healthy = false; } // @silent-fallback-ok — unmeasurable ⇒ leave it open
       if (!healthy) continue;
-      try { this.deps.store.resolveElsewhere(episode.id); }
+      try {
+        if (this.deps.pendingAttempt?.(episode) ?? episode.failureClass === 'uncertain-external-outcome') continue;
+        this.deps.store.resolveElsewhere(episode.id, undefined, this.deps.byOwnToken?.(episode));
+      }
       catch { /* @silent-fallback-ok — a concurrent transition won; the next tick re-reads */ }
     }
   }
@@ -321,12 +343,15 @@ export class SubscriptionReloginService {
   private recoveredSinceFailure(episode: SubscriptionReloginEpisode): boolean {
     if (!this.deps.cellHealthy) return false;
     if (episode.state !== 'failed' && episode.state !== 'refused') return false;
+    if (this.deps.machineId && episode.machineId !== this.deps.machineId) return false;
     const terminal = ['succeeded', 'refused', 'cancelled', 'failed'];
     let sameCell: SubscriptionReloginEpisode[];
     try { sameCell = this.deps.store.list({ accountId: episode.accountId, limit: 50 }).filter((e) => e.machineId === episode.machineId); }
     catch { return false; } // @silent-fallback-ok — unreadable store ⇒ not proven recovered
     if (sameCell.some((e) => !terminal.includes(e.state) || this.inFlight.has(e.id))) return false;
-    try { return this.deps.cellHealthy(episode) === true; }
+    try {
+      return !this.deps.pendingAttempt?.(episode) && this.deps.cellHealthy(episode) === true;
+    }
     catch { return false; } // @silent-fallback-ok — unmeasurable ⇒ not proven recovered
   }
 
@@ -363,34 +388,39 @@ export class SubscriptionReloginService {
    */
   private async slowRetryDue(): Promise<void> {
     const now = (this.deps.now ?? Date.now)();
-    const failed = this.deps.store.list({ state: 'failed', limit: 500 });
-    if (!this.slowRetry.enabled) {
-      // Off: never leave a "next try" on the dashboard that will not happen.
-      for (const episode of failed) {
-        if (episode.nextAttemptAt === null) continue;
-        try { this.deps.store.scheduleSlowRetry(episode.id, episode.version, null); }
-        catch { /* @silent-fallback-ok — a concurrent transition won; the next tick re-reads */ }
-      }
-      return;
-    }
+    const failed = (['failed', 'waiting-operator-only', 'refused'] as const)
+      .flatMap(state => this.deps.store.list({ state, limit: 500 }))
+      .filter(ep => !this.deps.machineId || ep.machineId === this.deps.machineId);
     const longest = Math.max(...this.slowRetry.delaysMs);
     let startedThisTick = false;
     for (const episode of failed) {
-      if (this.inFlight.has(episode.id)) continue;
-      const eligible = isSlowRetryEligible(episode) && episode.slowRetryCount < this.slowRetry.maxRetries
-        && !this.deps.store.challengedSinceAdmission(episode.id);
-      if (!eligible && episode.nextAttemptAt === null) continue; // nothing to do, no lookup needed
-      if (eligible && this.deviceLimitHeld(episode)) continue; // deferred, schedule kept
+      if (this.inFlight.has(episode.id) || this.deps.repairHeld?.(episode.accountId)) continue;
       try {
-        let open = false;
-        if (eligible) {
-          try { open = this.deps.sourceIncidentOpen ? this.deps.sourceIncidentOpen(episode) : true; }
-          catch { continue; } // @silent-fallback-ok — unmeasurable incident ⇒ no change this tick (schedule kept)
-        }
-        if (!eligible || !open) {
+        if (episode.slowRetryHeld || (this.slowRetry.enabled && this.deviceLimitHeld(episode))) continue;
+        const uncertain = episode.failureClass === 'uncertain-external-outcome';
+        if (!this.deps.handOver && !isSlowRetryEligible(episode, uncertain) && !episode.nextAttemptAt) continue;
+        const open = this.deps.sourceIncidentOpen?.(episode) ?? true;
+        const confirmed = async () => {
+          try {
+            return this.deps.pendingAttempt?.(episode) === false && await this.deps.confirmedRejection?.(episode) === true
+              && this.deps.pendingAttempt?.(episode) === false;
+          } catch {
+            // @silent-fallback-ok: no reliable answer goes to internal review, never to retry.
+            return false;
+          }
+        };
+        const eligible = open && this.slowRetry.enabled && episode.slowRetryCount < this.slowRetry.maxRetries
+          && isSlowRetryEligible(episode, uncertain) && !this.deps.store.challengedSinceAdmission(episode.id)
+          && !this.deps.retryBlocked?.(episode) && !this.deps.cellHealthy?.(episode)
+          && (!uncertain || await confirmed());
+        if (!eligible) {
           if (episode.nextAttemptAt !== null) this.deps.store.scheduleSlowRetry(episode.id, episode.version, null);
+          if (open && (!this.deps.cellHealthy?.(episode) || (uncertain && this.deps.pendingAttempt?.(episode) !== false)))
+            await this.deps.handOver?.(episode);
           continue;
         }
+        const schedule = (due: number, reason?: string) => this.deps.store.scheduleSlowRetry(
+          episode.id, episode.version, new Date(due).toISOString(), undefined, reason, uncertain);
         const delay = this.slowRetry.delaysMs[Math.min(episode.slowRetryCount, this.slowRetry.delaysMs.length - 1)];
         if (episode.nextAttemptAt === null) {
           // Counted from when the failure was SEEN by this tick or when it happened, whichever is
@@ -400,24 +430,32 @@ export class SubscriptionReloginService {
           // Rows already overdue (every long-failed row at upgrade) get a stable per-cell offset of
           // up to an hour, so rows first seen in the same scan do not all fall due together.
           const due = fromFailure > now ? fromFailure : now + delay + cellOffsetMs(episode);
-          this.deps.store.scheduleSlowRetry(episode.id, episode.version, new Date(due).toISOString());
+          schedule(due);
           continue; // act on a later tick, after the schedule is durable and visible
         }
-        if (Date.parse(episode.nextAttemptAt) > now) continue;
+        if (Date.parse(episode.nextAttemptAt) > now) {
+          // A failed letter must not wait for the next (possibly day-long) retry delay.
+          if (this.deps.handOver) {
+            const reason = this.deps.store.listEvents(episode.id).find(e => e.eventClass === 'slow-retry-scheduled')?.reason;
+            if (reason?.startsWith('relogin-postponed-') && reason !== 'relogin-postponed-governor' && reason !== 'relogin-postponed-quiet-hours')
+              await this.deps.handOver(episode, reason.slice('relogin-postponed-'.length));
+          }
+          continue;
+        }
         // One retry per machine at a time: a live repair (or one started this tick) holds the seat.
         if (startedThisTick || this.hasLiveRepair()) continue;
         const verdict = await this.deps.revalidate(episode);
         const current = this.deps.store.get(episode.id);
         if (!current || current.version !== episode.version) continue; // changed underneath; re-read next tick
         if (!verdict.admissible || (verdict.mode !== 'approval' && verdict.mode !== 'unattended')) {
-          this.deps.store.scheduleSlowRetry(episode.id, episode.version, new Date(now + longest).toISOString(),
-            undefined, `relogin-postponed-${verdict.admissible ? 'no-mode' : verdict.reason}`);
+          schedule(now + longest, `relogin-postponed-${verdict.admissible ? 'no-mode' : verdict.reason}`);
+          await this.deps.handOver?.(episode, verdict.admissible ? 'no-mode' : verdict.reason);
           continue;
         }
         if (verdict.mode === 'approval') {
           const allowed = outsideQuietHours(now, this.slowRetry.quietHours);
           if (allowed > now) {
-            this.deps.store.scheduleSlowRetry(episode.id, episode.version, new Date(allowed).toISOString(), undefined, 'relogin-postponed-quiet-hours');
+            schedule(allowed, 'relogin-postponed-quiet-hours');
             continue;
           }
         }
@@ -426,10 +464,17 @@ export class SubscriptionReloginService {
         const sink = admission.outcome === 'allow'
           ? consumeAdmissionToken(admission.token, 'subscription-relogin-redrive', { targetKey: target.key }) : null;
         if (!sink?.proceed) {
-          this.deps.store.scheduleSlowRetry(episode.id, episode.version, new Date(now + longest).toISOString(), undefined, 'relogin-postponed-governor');
+          schedule(now + longest, 'relogin-postponed-governor');
           continue;
         }
-        const retried = this.deps.store.slowRetry(episode.id, { expectedVersion: episode.version,
+        if ((uncertain && !await confirmed()) || this.deps.retryBlocked?.(episode)
+            || this.deps.sourceIncidentOpen?.(episode) === false || this.deps.cellHealthy?.(episode)
+            || this.deviceLimitHeld(episode) || (uncertain && this.deps.pendingAttempt?.(episode))
+            || this.deps.retryStillAdmitted?.(episode, verdict.inputDigest, verdict.loginMethod, verdict.binding) === false) {
+          await this.deps.handOver?.(episode);
+          continue;
+        }
+        const retried = this.deps.store.slowRetry(episode.id, { expectedVersion: episode.version, reconciled: uncertain,
           inputDigest: verdict.inputDigest, mode: verdict.mode, maxRetries: this.slowRetry.maxRetries,
           profileId: verdict.profileId, loginMethod: verdict.loginMethod });
         startedThisTick = true;
@@ -477,8 +522,15 @@ export class SubscriptionReloginService {
       const episode = this.deps.store.get(notification.episodeId);
       try {
         if (!episode) throw new Error('notification-episode-missing');
+        if (this.deps.repairHeld?.(episode.accountId) || (this.deps.machineId && episode.machineId !== this.deps.machineId)) {
+          this.deps.store.retryNotification(notification.id, 60 * 60_000);
+          continue;
+        }
         if (notification.kind === 'suggested') await this.deps.onSuggested?.(episode, notification.deliveryKey);
-        else if (notification.kind === 'operator-only') await this.deps.onOperatorOnly?.(episode, notification.deliveryKey);
+        else if (notification.kind === 'operator-only') {
+          if (episode.state === 'waiting-operator-only' && episode.failureClass !== 'no-healthy-seat'
+              && episode.failureClass !== 'uncertain-external-outcome') await this.deps.onOperatorOnly?.(episode, notification.deliveryKey);
+        }
         else if (notification.kind === 'phone-tap') await this.deps.onPhoneTap?.(episode, notification.deliveryKey);
         else if (notification.kind === 'terminal' && !['succeeded', 'refused', 'cancelled', 'failed'].includes(episode.state)) {
           // A terminal notice whose repair has since been restarted (a slow retry raced its delivery)

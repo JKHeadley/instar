@@ -314,7 +314,7 @@ import { MachineEvidenceStore } from '../core/MachineEvidenceStore.js';
 import { advertSetFresh } from '../core/StaleOwnerReleaseEngine.js';
 import { AttentionConditionStore, baseKeyOfItemId } from '../core/AttentionConditionStore.js';
 import { clearRecoveredReloginAttention, resolveSubscriptionReloginAttention, subscriptionReloginConditionKey } from '../core/SubscriptionReloginAttention.js';
-import { SubscriptionReloginApprovalReminder, DEFAULT_APPROVAL_REMINDER_HOURS, waitingSinceMs, approvalReminderSummary } from '../core/SubscriptionReloginApprovalReminder.js';
+import { deliverRepairLetter, SubscriptionReloginApprovalReminder, DEFAULT_APPROVAL_REMINDER_HOURS, waitingSinceMs, approvalReminderSummary } from '../core/SubscriptionReloginApprovalReminder.js';
 import { createOperatorLinkOriginResolver, PublicLinkPendingError } from '../server/dashboardPaths.js';
 import { DEFAULT_SLOW_RETRY, outsideQuietHours } from '../core/SubscriptionReloginService.js';
 import { isWslHost } from '../core/wslPlatform.js';
@@ -10363,7 +10363,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       onState: (r) => {
         const counts = `${r.malformed ? `; ${r.malformed} malformed ignored` : ''}${r.unsourced ? `; ${r.unsourced} without a source not honoured` : ''}${r.badExpiry ? `; ${r.badExpiry} with an unreadable expiry honoured as standing` : ''}`;
         if (r.state === 'unreadable') {
-          const posture = r.usingLastGood ? `using the last good read (excluded: ${[...r.excluded].join(', ') || 'none'})` : 'no automatic choice of any pool account until it reads';
+          const posture = r.usingLastGood ? `using the last good read (excluded: ${[...r.excluded].join(', ') || 'none'})` : 'automatic account choice and sign-in repairs wait until the record is readable';
           console.warn(`[placement-exclusions] record unreadable (${r.error ?? 'unknown'}): ${posture}`);
           DegradationReporter.getInstance().report({
             feature: 'AccountPlacementExclusions.read',
@@ -10375,7 +10375,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               : 'No session is moved and new sessions start on the default login until the record reads again.',
           });
         } else {
-          console.log(`[placement-exclusions] ${r.state === 'absent' ? 'no record (nothing excluded)' : `excluded: ${[...r.excluded].join(', ') || 'none'}`}${counts}`);
+          console.log(`[placement-exclusions] hands-off: ${[...(r.handsOff ?? [])].join(', ') || 'none'}; ${r.state === 'absent' ? 'no record (nothing excluded)' : `excluded: ${[...r.excluded].join(', ') || 'none'}`}${counts}`);
         }
       },
     });
@@ -19405,6 +19405,10 @@ export async function startServer(options: StartOptions): Promise<void> {
     const { SecretStore: SetupTokenVault } = await import('../core/SecretStore.js');
     const setupTokenReader = buildSetupTokenReader({
       run: { claudePath: poolClaudeBinary, cwd: path.join(config.stateDir, 'state', 'setup-token-level') },
+      binding: id => {
+        const acct = subscriptionPool.get(id);
+        return acct ? JSON.stringify([acct.provider, acct.framework, acct.email, acct.configHome, acct.enrolledAt]) : null;
+      },
       pairs: () => liveConfig.get<unknown>('subscriptionPool.setupTokens', config.subscriptionPool?.setupTokens),
       readSecret: (name) => new SetupTokenVault({ stateDir: config.stateDir, forceFileKey: config.secrets?.forceFileKey }).get(name),
       log: (m) => console.log(m),
@@ -19479,6 +19483,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // subscriptionPool.freshLoginProbe.enabled (default on); off ⇒ today's behaviour exactly.
     const freshLoginProbeEnabled = (): boolean => liveConfig.get<unknown>('subscriptionPool.freshLoginProbe.enabled',
       (config.subscriptionPool as { freshLoginProbe?: { enabled?: boolean } } | undefined)?.freshLoginProbe?.enabled ?? true) !== false;
+    let cachedLoginVerdict: ((id: string) => import('../core/FreshProbeScheduler.js').CachedVerdict | null) | undefined;
     {
       const { buildFreshProbeScheduler } = await import('../core/freshLoginProbeWiring.js');
       const freshProbe = buildFreshProbeScheduler({
@@ -19499,6 +19504,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         },
         log: (m) => console.log(m),
       });
+      cachedLoginVerdict = id => freshProbe.cached(id);
       quotaPoller.setFreshProbe(freshProbe);
     }
     // A session ended at Claude Code's "Login expired" screen is a signal to the poller, which
@@ -20236,6 +20242,36 @@ export async function startServer(options: StartOptions): Promise<void> {
           mode: reloginCfg.dryRun !== false ? 'observe' : (reloginCfg.mode ?? 'approval'),
           pool: subscriptionPool, ledger: subscriptionLoginLedger, enrollment: enrollmentWizard,
           profiles, quotaPoller, identityOracle: subscriptionIdentityOracle, pasteBack,
+          ownTokenAnswerAt: id => setupTokenReader.latestAnswerAt?.(id) ?? null,
+          ownTokenRefusalAt: id => setupTokenReader.latestRefusalAt?.(id) ?? null,
+          cachedLoginVerdict,
+          repairHold: placementExcluded.repairHold,
+          placementExcluded: id => placementExcluded.current().excluded.has(id),
+          handover: {
+            read: cell => state.get<Record<string, import('../core/SubscriptionReloginApprovalReminder.js').RepairReceipt>>('relogin-handovers')?.[cell] ?? null,
+            save: (cell, receipt) => state.set('relogin-handovers', {
+              ...state.get<Record<string, unknown>>('relogin-handovers'), [cell]: receipt,
+            }),
+            machineName: () => _listPoolMachines?.().find(m => m.machineId === subscriptionPoolMachineId)?.nickname || os.hostname(),
+            ready: () => !!_workBoardLate.letters && !state.readOnly,
+            phase: async id => (await messageRouter.getMessage(id))?.delivery.phase,
+            deliver: async line => {
+              if (state.readOnly) return null;
+              return deliverRepairLetter(line, {
+                reader: liveConfig.get<unknown>('subscriptionPool.assistedRelogin.reader', null),
+                sessions: () => sessionManager.listRunningSessions(),
+                alive: name => sessionManager.isSessionAlive(name),
+                main: () => {
+                  const chief = Number(state.get<number>(CHIEF_OF_STAFF_TOPIC_STATE_KEY));
+                  const topic = chief > 1 ? chief : telegram?.getLifelineTopicId();
+                  return topic ? telegram?.getSessionForTopic(topic) : null;
+                },
+                send: (target, body) => messageRouter.send(
+                  { agent: config.projectName, session: 'instar-server', machine: machineId },
+                  { agent: config.projectName, ...target }, 'handoff', 'medium', 'Sign-in repair needs review', body),
+              });
+            },
+          },
           // Auth-sensitive sign-ins run in a NORMAL browser (operator rule 2026-09-24): on macOS the
           // repair opens the account's Chrome the ordinary way, with no debugging connection.
           createBrowser: (userDataDir) => createReloginBrowser(userDataDir),
@@ -20335,7 +20371,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           const quiet = rawQuiet === null ? null : rawQuiet ?? DEFAULT_SLOW_RETRY.quietHours;
           new SubscriptionReloginApprovalReminder({
             thresholdMs: reminderHours * 3_600_000,
-            listSuggested: () => runtime.store.list({ state: 'suggested', limit: 200 }).filter((e) => e.machineId === subscriptionPoolMachineId),
+            listSuggested: () => runtime.store.list({ state: 'suggested', limit: 200 }).filter((e) => e.machineId === subscriptionPoolMachineId
+              && !placementExcluded.repairHold(e.accountId)),
             waitingSince: (ep) => waitingSinceMs(ep, runtime.store.listEvents(ep.id, 50)),
             inQuietHours: (nowMs) => outsideQuietHours(nowMs, quiet) !== nowMs,
             log: (line) => console.warn(line),

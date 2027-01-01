@@ -4,6 +4,7 @@
 // shows each account once (its freshest reading), the machines it works on as
 // chips, and every account×machine cell that needs a sign-in as one "Needs you" item.
 
+import { repairHoldWords } from './auto-repair-model.js';
 import { ago } from './home-model.js';
 import { verifiedDisplayName } from './display-identity.js';
 import { unreachableSentence, poolMachine } from './unreachable-model.js';
@@ -88,6 +89,8 @@ function wrongLogin(row, now) {
  * `waiting` means a warning with nothing only the operator can do: it is shown, but it is not "needs you".
  */
 export function cellState(row, episode, blocker, now = Date.now()) {
+  const hold = repairHoldWords(blocker?.reason);
+  if (hold) return { state: 'waiting', label: hold, held: true };
   if (episode && ['approved', 'starting', 'running', 'in-progress', 'navigating', 'awaiting-code'].includes(episode.state)) return { state: 'working', label: 'signing in' };
   const wrong = wrongLogin(row, now);
   if (wrong && wrong.kind === 'settling') return { state: 'waiting', label: "holds another account's login; checking if it corrects itself" };
@@ -315,6 +318,7 @@ export function accountCounts(accounts) {
  * Returns { ok, needs, notices, accounts, headline, sub, facts, partial, tone }.
  */
 function repairStatus(cell) {
+  if (cell.held) return cell.label;
   if (cell.state === 'ok') return 'Waiting for the agent to recheck the sign-in';
   if (cell.state === 'working') return 'Signing in';
   if (cell.episode?.state === 'failed') return 'Last repair stopped. Waiting for the agent to review it.';
@@ -509,7 +513,7 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
   }
   for (let i = 0; i < accounts.length; i++) for (const c of accounts[i].cells) {
     const accountKey = accountKeys[i];
-    c.actionable = Boolean(accountKey && accountKeys.indexOf(accountKey) === accountKeys.lastIndexOf(accountKey)
+    c.actionable = Boolean(!c.held && accountKey && accountKeys.indexOf(accountKey) === accountKeys.lastIndexOf(accountKey)
       && verifiedDisplayName(c.machine, c.machineId) && machineCounts.get(c.machine.toLocaleLowerCase()) === 1);
   }
 

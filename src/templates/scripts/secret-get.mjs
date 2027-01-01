@@ -6,6 +6,9 @@
  * Diagnostics contain key paths, lengths and fixed error text only.
  *
  * Usage:
+ *   node .instar/scripts/secret-get.mjs --check-owner < file-with-one-exact-name
+ *     Needs a signed session name and the local token. It does not prove that the session still runs. Returns {present,marked} or "unknown" (exit 1).
+ *     An audit failure gives no output (exit 3). Absence covers only this spelling.
  *   node .instar/scripts/secret-get.mjs --names
  *   node .instar/scripts/secret-get.mjs <keyPath> --run -- <cmd...>
  *   VALUE=$(node .instar/scripts/secret-get.mjs <keyPath> --pipe-fd3 3>&1 >/dev/null 2>/dev/null)
@@ -40,6 +43,9 @@
  *       entry of the owner without their message
  */
 
+import { createHash, randomUUID } from 'node:crypto';
+import { isatty } from 'node:tty';
+import { hostname } from 'node:os';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -47,7 +53,7 @@ import { createRequire } from 'node:module';
 
 const args = process.argv.slice(2);
 const boundary = args.indexOf('--');
-const own = boundary < 0 ? args : args.slice(0, boundary);
+const own = args.slice(0, boundary < 0 ? args.length : boundary);
 const ownerWord = {};
 for (const [flag, field] of [['--owner-message', 'message'], ['--purpose', 'purpose']]) {
   const at = own.indexOf(flag);
@@ -57,7 +63,8 @@ const keyPath = own[0];
 const namesOnly = boundary < 0 && own.length === 1 && keyPath === '--names';
 const runCmd = boundary > 0 && own.length === 2 && own[1] === '--run' && args.length > boundary + 1 ? args.slice(boundary + 1) : null;
 const privatePipe = boundary < 0 && own.length === 2 && own[1] === '--pipe-fd3';
-const matchesPath = typeof keyPath === 'string' && /^[A-Za-z0-9_-]+(?:\[[0-9]+\])*(?:\.[A-Za-z0-9_-]+(?:\[[0-9]+\])*)*$/.test(keyPath);
+const validPath = keyPath => typeof keyPath === 'string' && /^[A-Za-z0-9_-]+(?:\[[0-9]+\])*(?:\.[A-Za-z0-9_-]+(?:\[[0-9]+\])*)*$/.test(keyPath);
+const matchesPath = validPath(keyPath);
 
 // METERED keys bill real money per token (gemini-payg-metered-lane §4.2). They are
 // readable only by their door inside the agent server, never by a session. Refused
@@ -67,6 +74,14 @@ const matchesPath = typeof keyPath === 'string' && /^[A-Za-z0-9_-]+(?:\[[0-9]+\]
 // any future bench key.
 const METERED_SECRET_NAMES = ['gemini_api_key_payg', 'metered_gemini_bench', 'metered_openrouter_bench', 'metered_groq_bench'];
 const METERED_SECRET_PREFIX = 'metered_';
+// Resolve the instar dist: deployed agents run from the shadow-install; the dev
+// tree falls back to its own dist. Never print resolution paths on success.
+const require = createRequire(import.meta.url);
+const candidates = [
+  path.resolve('.instar/shadow-install/node_modules/instar/dist/core/SecretStore.js'),
+  path.resolve('dist/core/SecretStore.js'),
+];
+if (args[0] === '--check-owner') checkOwner();
 if (keyPath) {
   const first = keyPath.split(/[.\[]/, 1)[0];
   if (METERED_SECRET_NAMES.includes(first) || first.startsWith(METERED_SECRET_PREFIX)) {
@@ -93,13 +108,6 @@ if (privatePipe) {
   }
 }
 
-// Resolve the instar dist: deployed agents run from the shadow-install; the dev
-// tree falls back to its own dist. Never print resolution paths on success.
-const require = createRequire(import.meta.url);
-const candidates = [
-  path.resolve('.instar/shadow-install/node_modules/instar/dist/core/SecretStore.js'),
-  path.resolve('dist/core/SecretStore.js'),
-];
 let SecretStore = null;
 for (const c of candidates) {
   if (fs.existsSync(c)) {
@@ -125,14 +133,20 @@ const stateDir = path.resolve('.instar');
 // path in config.json. A `{ "secret": true }` placeholder is a vault
 // reference, never a value, and is not returned. Same containment contract:
 // the value goes to the selected consumer, and the note names the source only.
+function configLeaf(node, key) {
+  for (const part of key.match(/[^.\[\]]+/g) ?? []) {
+    if (!node || typeof node !== 'object' || !Object.hasOwn(node, part)) return undefined;
+    node = node[part];
+  }
+  return node;
+}
+function plainString(node) {
+  return typeof node === 'string' && node.length > 0 ? node : null;
+}
 function plainConfigValue(key) {
   try {
-    let node = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf-8'));
-    for (const part of key.match(/[^.\[\]]+/g) ?? []) {
-      if (!node || typeof node !== 'object' || !Object.hasOwn(node, part)) return null;
-      node = node[part];
-    }
-    return typeof node === 'string' && node.length > 0 ? node : null;
+    const config = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf-8'));
+    return plainString(configLeaf(config, key));
   } catch {
     return null;
   }
@@ -198,8 +212,13 @@ if (!hit) {
 function ownerMark(key) {
   let plainMarks;
   try { plainMarks = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf-8')).owner_only; } catch { /* @silent-fallback-ok: no plain entry can be read then either */ }
+  return findMark(key, [vaultMarks, plainMarks], false);
+}
+function findMark(key, sources, strict) {
+  let found = null;
   const parts = key.match(/[^.\[\]]+/g) ?? [];
-  for (const marks of [vaultMarks, plainMarks]) {
+  for (const marks of sources) {
+    if (strict && marks !== undefined) validateMarks(marks);
     for (const [account, group] of Object.entries(marks ?? {})) {
       for (const [part, tree] of Object.entries(group ?? {})) {
         let node = tree;
@@ -207,12 +226,138 @@ function ownerMark(key) {
           if (node === true || !node || typeof node !== 'object') break;
           node = Object.hasOwn(node, step) ? node[step] : undefined;
         }
-        if (node === true) return { account, part };
+        if (node === true) {
+          if (!strict) return { account, part };
+          if (found && (found.account !== account || found.part !== part)) throw new Error('conflicting marks');
+          found = { account, part };
+        }
       }
     }
   }
-  return null;
+  return found;
 }
+
+// This mode never enters the delivery parser. Read a single address through
+// stdin so it need not appear in process listings. Only the audit gets an id.
+function checkOwner() {
+  const state = path.resolve('.instar');
+  const id = text => createHash('sha256').update(text).digest('hex');
+  let session = 'unverified';
+  let outcome = 'denied';
+  let answer = null;
+  // The store reports a second key source on the console. In this mode only the answer below leaves.
+  process.stdout.write = process.stderr.write = () => true;
+  try {
+    const core = path.dirname(candidates.find(file => fs.existsSync(file)));
+    const { verifyBindToken } = require(path.join(core, 'conversationBindToken.js'));
+    // Do not use ensureBindTokenSecret here. A check must never create a key.
+    const secret = fs.readFileSync(path.join(state, 'state', 'conversation-bind-token.secret'));
+    const proof = secret.length >= 32 && verifyBindToken(secret, process.env.INSTAR_BIND_TOKEN);
+    if (!proof?.sessionName || proof.sessionName !== process.env.INSTAR_SESSION_NAME || !process.env.INSTAR_AUTH_TOKEN) {
+      throw new Error('denied');
+    }
+    session = id(proof.sessionName);
+    outcome = 'invalid';
+    const key = readAddress();
+    outcome = 'unknown';
+    const { vault, plain } = snapshots(core, state);
+    const token = Object.hasOwn(vault, 'authToken') ? vault.authToken : plain.authToken;
+    if (token !== process.env.INSTAR_AUTH_TOKEN) outcome = 'denied';
+    else {
+      answer = exactStatus(key, vault, plain);
+      outcome = answer.present ? (answer.marked ? 'marked' : 'unmarked') : 'absent';
+    }
+  } catch { // @silent-fallback-ok: no partial result or exception text leaves the helper
+    answer = null;
+  }
+
+  try {
+    const dir = path.join(state, 'logs');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const row = { session, machine: id(hostname()), at: new Date().toISOString(), correlation: randomUUID(), outcome };
+    const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+    const fd = fs.openSync(path.join(dir, 'owner-checks.jsonl'), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0o600);
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile() || stat.nlink !== 1) throw new Error('audit unavailable');
+      // The creation mode says nothing about a file that was there before. Windows has no such owner and mode.
+      if (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)) throw new Error('audit not private');
+      fs.writeFileSync(fd, JSON.stringify(row) + '\n');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch { // @silent-fallback-ok: an unaudited lookup gives no answer
+    process.exit(3);
+  }
+  fs.writeSync(1, JSON.stringify(answer ?? 'unknown') + '\n');
+  process.exit(answer ? 0 : 1);
+}
+
+function readAddress() {
+  if (args.length !== 1 || isatty(0)) throw new Error('expected one address on stdin');
+  const bytes = Buffer.alloc(203);
+  let used = 0;
+  while (used < bytes.length) {
+    const n = fs.readSync(0, bytes, used, bytes.length - used, null);
+    if (!n) break;
+    used += n;
+  }
+  const key = bytes.toString('utf8', 0, used).replace(/\r?\n$/, '');
+  const root = key.split(/[.\[]/, 1)[0];
+  if (key.length > 200 || !validPath(key) || root === 'owner_only' ||
+      METERED_SECRET_NAMES.includes(root) || root.startsWith(METERED_SECRET_PREFIX)) throw new Error('invalid');
+  return key;
+}
+
+function snapshots(core, state) {
+  const { SecretStore } = require(path.join(core, 'SecretStore.js'));
+  const file = path.join(state, 'secrets', 'config.secrets.enc');
+  const config = path.join(state, 'config.json');
+  const stamp = p => {
+    const s = fs.statSync(p, { bigint: true });
+    if (!s.isFile()) throw new Error('unavailable');
+    return [s.dev, s.ino, s.size, s.ctimeNs].join('/');
+  };
+  // read() alone treats a missing vault as empty. Require both snapshots.
+  const before = [stamp(file), stamp(config)];
+  const plain = JSON.parse(fs.readFileSync(config, 'utf8'));
+  const vault = new SecretStore({ stateDir: state }).read();
+  if (!record(vault) || !record(plain) || stamp(file) !== before[0] || stamp(config) !== before[1]) {
+    throw new Error('incomplete');
+  }
+  return { vault, plain };
+}
+
+function record(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function exactStatus(key, vault, plain) {
+  const { owner_only, ...view } = vault;
+  const matches = leaves(view).filter(([name]) => name === key);
+  const marked = !!findMark(key, [owner_only, plain.owner_only], true);
+  if (matches.length > 1) throw new Error('ambiguous');
+  if (matches.length === 1) {
+    if (matches[0][1] === null) throw new Error('incomplete');
+    return { present: true, marked };
+  }
+  const fallback = configLeaf(plain, key);
+  if (plainString(fallback) !== null) return { present: true, marked };
+  if (fallback !== undefined || configLeaf(view, key) !== undefined || marked) throw new Error('incomplete');
+  return { present: false, marked: false };
+}
+
+// secret-set writes account, part, then a nonempty path ending in true.
+function validateMarks(node, depth = 0) {
+  if (depth >= 3 && node === true) return;
+  if (!record(node) || (depth && !Object.keys(node).length)) throw new Error('invalid marks');
+  for (const [step, child] of Object.entries(node)) {
+    if (!/^[A-Za-z0-9_-]+$/.test(step) || (depth < 2 && step.length > 64)) throw new Error('invalid step');
+    validateMarks(child, depth + 1);
+  }
+}
+
 const OWNER_REFUSALS = {
   'no-such-message': 'this message is not in the record of the conversation',
   'not-the-owner': 'this message is not proven to be the owner\'s own',

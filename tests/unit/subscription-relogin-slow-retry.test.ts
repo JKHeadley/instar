@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 function harness(opts: { mode?: 'approval' | 'unattended'; failure?: SubscriptionReloginFailureClass;
-  terminal?: 'failed' | 'refused' | 'cancelled'; incidentOpen?: boolean; admissible?: boolean;
+  terminal?: 'failed' | 'refused' | 'cancelled' | 'waiting-operator-only'; incidentOpen?: boolean; admissible?: boolean;
   slowRetry?: { enabled?: boolean; delaysMs?: unknown; maxRetries?: number; quietHours?: { startHour: number; endHour: number } | null };
   startAt?: number; deviceLimitHold?: (episode: { accountId: string }) => boolean } = {}) {
   // Noon local time, so the default quiet window (23:00–08:00 local) never interferes unless a test wants it.
@@ -69,7 +69,8 @@ describe('slow-retry eligibility', () => {
     expect(isSlowRetryEligible({ state: 'failed', failureClass: 'attempt-budget-exhausted' })).toBe(true);
     expect(isSlowRetryEligible({ state: 'failed', failureClass: 'agent-sign-in-unfinished' })).toBe(true);
     expect(isSlowRetryEligible({ state: 'failed', failureClass: 'repair-time-budget-exhausted' })).toBe(true);
-    for (const cls of ['authority-degraded', 'provider-rejected', 'other', 'no-healthy-seat'] as const)
+    expect(isSlowRetryEligible({ state: 'waiting-operator-only', failureClass: 'no-healthy-seat' })).toBe(true);
+    for (const cls of ['authority-degraded', 'provider-rejected', 'other', 'agent-hard-line'] as const)
       expect(isSlowRetryEligible({ state: 'failed', failureClass: cls })).toBe(false); // explicit allowlist
     expect(isSlowRetryEligible({ state: 'failed', failureClass: 'attempt-budget-exhausted', slowRetryHeld: true })).toBe(false);
     for (const cls of ['wrong-identity', 'unexpected-origin', 'captcha', 'phone-confirmation', 'permission-expansion',
@@ -78,6 +79,162 @@ describe('slow-retry eligibility', () => {
     expect(isSlowRetryEligible({ state: 'refused', failureClass: 'unexpected-origin' })).toBe(false);
     expect(isSlowRetryEligible({ state: 'cancelled', failureClass: 'cancelled-by-operator' })).toBe(false);
     expect(isSlowRetryEligible({ state: 'succeeded', failureClass: null })).toBe(false);
+  });
+});
+
+describe('waiting repairs', () => {
+  it('keeps internal waits quiet and sends one phone notice', async () => {
+    for (const failure of ['no-healthy-seat', 'uncertain-external-outcome', 'phone-confirmation'] as const) {
+      const h = harness({ failure, terminal: 'waiting-operator-only' });
+      const notify = vi.fn();
+      const service = new SubscriptionReloginService({ store: h.store, orchestrator: h.orchestrator,
+        scanCandidates: async () => [], revalidate: h.revalidate, now: h.clock.now, onOperatorOnly: notify });
+      await service.tick();
+      await service.tick();
+      expect(notify).toHaveBeenCalledTimes(failure === 'phone-confirmation' ? 1 : 0);
+      h.store.close();
+    }
+  });
+
+  it('does not report recovery during a pending login even with a healthy reading', async () => {
+    for (const terminal of ['failed', 'refused'] as const) {
+      const h = harness({ terminal, failure: 'wrong-identity' });
+      const cleared = vi.fn();
+      let pending = true;
+      const service = new SubscriptionReloginService({ store: h.store, orchestrator: h.orchestrator,
+        scanCandidates: async () => [], revalidate: h.revalidate, now: h.clock.now,
+        pendingAttempt: () => pending, onConditionCleared: cleared, cellHealthy: () => true });
+      await service.tick();
+      expect(cleared).not.toHaveBeenCalled();
+      pending = false;
+      await service.tick();
+      expect(cleared).toHaveBeenCalledOnce();
+      h.store.close();
+    }
+  });
+
+  it('abandons a due retry when the incident closes during the last refusal check', async () => {
+    const h = harness({ failure: 'uncertain-external-outcome', terminal: 'waiting-operator-only' });
+    let open = true;
+    let reads = 0;
+    const service = new SubscriptionReloginService({ store: h.store, orchestrator: h.orchestrator,
+      scanCandidates: async () => [], revalidate: h.revalidate, now: h.clock.now,
+      pendingAttempt: () => false, sourceIncidentOpen: () => open,
+      confirmedRejection: async () => {
+        if (++reads === 3) open = false;
+        return true;
+      } });
+    await service.tick();
+    h.clock.advance(7 * HOUR);
+    await service.tick();
+    expect(reads).toBe(3);
+    expect(h.store.get(h.id)?.slowRetryCount).toBe(0);
+    expect(h.orchestrator.tick).not.toHaveBeenCalled();
+    h.store.close();
+  });
+
+  it('keeps a token closure and its challenge even when the inputs change', () => {
+    const h = harness();
+    const ep = h.store.slowRetry(h.id, { expectedVersion: h.store.get(h.id)!.version,
+      inputDigest: NEW_DIGEST, mode: 'unattended', maxRetries: 3 });
+    h.store.transition(h.id, { expectedVersion: ep.version, to: 'waiting-operator-only',
+      eventClass: 'operator-only-challenge', failureClass: 'agent-hard-line' });
+    const closed = h.store.resolveElsewhere(ep.id, undefined, true);
+    expect(h.store.suggest({ ...closed, inputDigest: DIGEST }).state).toBe('cancelled');
+    expect(h.store.get(ep.id)).toMatchObject({ state: 'cancelled', slowRetryCount: 1 });
+    expect(h.store.challengedSinceAdmission(ep.id)).toBe(true);
+    h.store.close();
+  });
+
+  it('still offers an ordinary resolved repair when the admitted inputs change', () => {
+    const h = harness({ terminal: 'waiting-operator-only', failure: 'no-healthy-seat' });
+    const closed = h.store.resolveElsewhere(h.id);
+    expect(h.store.suggest({ ...closed, inputDigest: NEW_DIGEST }).state).toBe('suggested');
+    h.store.close();
+  });
+
+  it('resumes a scheduled seat shortage after restart only on this machine', async () => {
+    const h = harness({ terminal: 'waiting-operator-only', failure: 'no-healthy-seat' });
+    await h.service.tick();
+    expect(h.store.get(h.id)?.nextAttemptAt).toBeTruthy();
+    h.store.close();
+    h.clock.advance(7 * HOUR);
+    const store = new SubscriptionReloginStore({ stateDir: dirs[dirs.length - 1]!, now: h.clock.now });
+    const resume = (machineId: string) => new SubscriptionReloginService({ machineId, store, orchestrator: h.orchestrator,
+      scanCandidates: async () => [], revalidate: h.revalidate, now: h.clock.now }).tick();
+    await resume('machine-2');
+    expect(h.revalidate).not.toHaveBeenCalled();
+    await resume('machine-1');
+    expect(h.revalidate).toHaveBeenCalledOnce();
+    expect(store.get(h.id)).toMatchObject({ state: 'approved', slowRetryCount: 1 });
+    expect(h.orchestrator.tick).toHaveBeenCalledOnce();
+    store.close();
+  });
+
+  it('requires a settled attempt and confirmed rejection at scheduling and again before retry', async () => {
+    const h = harness({ terminal: 'waiting-operator-only', failure: 'uncertain-external-outcome' });
+    let pending = true;
+    let rejected = false;
+    const confirm = vi.fn(async () => rejected);
+    const handOver = vi.fn();
+    const service = new SubscriptionReloginService({ store: h.store, orchestrator: h.orchestrator,
+      scanCandidates: async () => [], revalidate: h.revalidate, now: h.clock.now,
+      pendingAttempt: () => pending, confirmedRejection: confirm, handOver });
+    await service.tick();
+    expect(confirm).not.toHaveBeenCalled();
+    pending = false;
+    await service.tick();
+    expect(handOver).toHaveBeenCalled();
+    expect(h.store.get(h.id)?.nextAttemptAt).toBeNull();
+    rejected = true;
+    await service.tick();
+    expect(h.store.get(h.id)?.nextAttemptAt).toBeTruthy();
+    h.clock.advance(7 * HOUR);
+    pending = true;
+    await service.tick();
+    expect(h.revalidate).not.toHaveBeenCalled();
+    pending = false;
+    await service.tick();
+    h.clock.advance(8 * HOUR);
+    await service.tick();
+    expect(h.store.get(h.id)?.slowRetryCount).toBe(1);
+    h.store.close();
+  });
+
+  it('honors a higher configured cap and hands over only when it is spent', async () => {
+    const h = harness();
+    for (let i = 0; i < 3; i++) {
+      const ep = h.store.slowRetry(h.id, { expectedVersion: h.store.get(h.id)!.version,
+        inputDigest: NEW_DIGEST, mode: 'unattended', maxRetries: 3 });
+      h.store.transition(ep.id, { expectedVersion: ep.version, to: 'failed',
+        failureClass: 'attempt-budget-exhausted', eventClass: 'test-terminal' });
+    }
+    const handOver = vi.fn();
+    await new SubscriptionReloginService({ store: h.store, orchestrator: h.orchestrator,
+      scanCandidates: async () => [], revalidate: h.revalidate, now: h.clock.now,
+      slowRetry: { maxRetries: 5 }, handOver }).tick();
+    expect(h.store.get(h.id)?.nextAttemptAt).toBeTruthy();
+    expect(handOver).not.toHaveBeenCalled();
+    await new SubscriptionReloginService({ store: h.store, orchestrator: h.orchestrator,
+      scanCandidates: async () => [], revalidate: h.revalidate, now: h.clock.now, handOver }).tick();
+    expect(h.store.get(h.id)?.nextAttemptAt).toBeNull();
+    expect(handOver).toHaveBeenCalledOnce();
+    h.store.close();
+  });
+
+  it('hands unrepeatable stops to the agent even when retries are off', async () => {
+    for (const failure of ['authority-degraded', 'provider-rejected', 'agent-hard-line', 'automation-permission',
+      'vault-reference-missing', 'wrong-identity', 'unexpected-origin', 'permission-expansion', 'passkey-refused',
+      'phone-confirmation', 'captcha', 'other'] as const) {
+      const h = harness({ failure });
+      const handOver = vi.fn();
+      await new SubscriptionReloginService({ store: h.store, orchestrator: h.orchestrator,
+        scanCandidates: async () => [], revalidate: h.revalidate, now: h.clock.now,
+        slowRetry: { enabled: false }, handOver }).tick();
+      expect(handOver).toHaveBeenCalledWith(expect.objectContaining({ failureClass: failure }));
+      expect(h.revalidate).not.toHaveBeenCalled();
+      h.store.close();
+    }
   });
 });
 

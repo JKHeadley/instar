@@ -11,10 +11,12 @@ import { evaluateSubscriptionReloginAdmission, isReloginSupportedPath, type Pass
 import { SubscriptionReloginStore, type SubscriptionReloginEpisode } from './SubscriptionReloginStore.js';
 import { SubscriptionReloginOrchestrator } from './SubscriptionReloginOrchestrator.js';
 import { SubscriptionReloginService } from './SubscriptionReloginService.js';
+import { handOverRepair, type RepairHandover } from './SubscriptionReloginApprovalReminder.js';
 import { AnthropicReloginBrowserDriver, type ReloginBrowserAction, type AgentNavigationInput,
   type ReloginBrowserPort, type ReloginBrowserSnapshot } from './AnthropicReloginBrowserDriver.js';
 import { PlaywrightSeatLease } from './PlaywrightSeatLease.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
+import { CLAUDE_CODE_FRAMEWORK } from './frameworkFacts.js';
 import { validClaudePasteBackCode, type ClaudePasteBackController } from './ClaudePasteBackController.js';
 import { SubscriptionReloginHelper, type ReloginHelperBrowserDriver, type ReloginHelperSeat } from './SubscriptionReloginHelper.js';
 import { isWslHost } from './wslPlatform.js';
@@ -35,6 +37,12 @@ export interface ReloginLastResortPort {
 }
 
 export interface SubscriptionReloginRuntimeDeps {
+  ownTokenAnswerAt?: (accountId: string) => number | null;
+  ownTokenRefusalAt?: (accountId: string) => number | null;
+  cachedLoginVerdict?: (id: string) => import('./FreshProbeScheduler.js').CachedVerdict | null;
+  placementExcluded?: (accountId: string) => boolean;
+  repairHold?: (accountId: string) => 'hands-off' | 'exclusions-unreadable' | undefined;
+  handover?: RepairHandover;
   stateDir: string; projectDir: string; machineId: string;
   mode: 'observe' | 'approval' | 'unattended';
   pool: SubscriptionPool; ledger: SubscriptionLoginLedger; enrollment: EnrollmentWizard;
@@ -152,7 +160,7 @@ export interface SubscriptionReloginRuntime {
   lastResort: ReloginLastResortPort | null;
   /**
    * True only when THIS machine's server has verified the account×machine cell signed in: pool
-   * `active`, no identity drift, and a live login check of `ok`. Another machine's cell is
+   * no identity drift and either an active verified login or a fresh own-token answer. Another machine's cell is
    * never verifiable here ⇒ false.
    */
   cellVerifiedHealthy(accountId: string, machineId: string): boolean;
@@ -173,7 +181,7 @@ export interface SubscriptionReloginRuntime {
  */
 export interface SubscriptionReloginBlocker {
   accountId: string; machineId: string; framework: string;
-  reason: 'no-open-incident' | SubscriptionReloginRefusal;
+  reason: 'no-open-incident' | 'hands-off' | 'exclusions-unreadable' | SubscriptionReloginRefusal;
 }
 
 /** Production-shaped composition. All authority lookups are repeated at action boundaries. */
@@ -475,9 +483,12 @@ export function createSubscriptionReloginRuntime(deps: SubscriptionReloginRuntim
     if (!entryKey) return 'unknown';
     return deps.passkeyCellState?.({ accountId: acct.id, machineId: deps.machineId, entryKey }) ?? 'unknown';
   };
-  const admissionFor = async (acct: SubscriptionAccount, sourceEpisode: SubscriptionLoginEpisode,
+  const automaticBlocked = (acct: SubscriptionAccount) => acct.identityDrifted === true || deps.placementExcluded?.(acct.id) === true;
+  const admissionFor = (acct: SubscriptionAccount, sourceEpisode: SubscriptionLoginEpisode,
     current?: Pick<SubscriptionReloginEpisode, 'id' | 'loginCreatedAt' | 'startedAt' | 'finishedAt'>) => {
     const currentEpisodeId = current?.id;
+    const hold = deps.repairHold?.(acct.id);
+    if (hold) return { admitted: false, reason: hold } as const;
     if (acct.framework === 'codex-cli' && deps.codexLiveReadAvailable === false)
       return { admitted: false, reason: 'codex-live-read-disabled' } as const;
     const { resolved, detail, browserAccount } = profileContext(acct);
@@ -503,7 +514,17 @@ export function createSubscriptionReloginRuntime(deps: SubscriptionReloginRuntim
       try { store.recordAttemptLogin(current.id, livePending.createdAt); }
       catch { /* @silent-fallback-ok — without the pin a later approval refuses and the retry is deferred, never wrong */ }
     }
-    return evaluateSubscriptionReloginAdmission({ configuredMode: effectiveMode,
+    // An older release counted every retained warning. Compare with that rule for open offers.
+    const existing = currentEpisodeId ? store.get(currentEpisodeId) : null;
+    const offered = existing && (existing.state === 'suggested' || (existing.state === 'cancelled'
+      && existing.failureClass === 'resolved-elsewhere')) && existing.mode === 'approval' && effectiveMode === 'unattended';
+    const prior = offered ? store.getUnattendedEvidence(acct.id, deps.machineId, acct.provider, acct.framework,
+      browserAccount?.loginMethod ?? null, 0) : null;
+    const retainOffer = prior && (prior.identityMismatches > evidence.identityMismatches || prior.unexpectedOrigins > evidence.unexpectedOrigins);
+    const challenge = existing && (existing.state === 'suggested' || existing.state === 'cancelled')
+      && store.challengedSinceAdmission(existing.id);
+    const needsTap = automaticBlocked(acct) || retainOffer || challenge;
+    return evaluateSubscriptionReloginAdmission({ configuredMode: effectiveMode === 'unattended' && needsTap ? 'approval' : effectiveMode,
       poolAuthority: deps.pool.getAvailability().state, account: { id: acct.id, machineId: deps.machineId,
         status: acct.status, framework: acct.framework, provider: acct.provider, identityHash: identityHash(acct.email), statusCause: acct.statusCause ?? null },
       sourceEpisode, hasLiveRepair: store.list({ accountId: acct.id, limit: 10 }).some((item) =>
@@ -529,6 +550,7 @@ export function createSubscriptionReloginRuntime(deps: SubscriptionReloginRuntim
         backupCodesLow: backupBindingShared,
       } });
   };
+  const transient = ['repair-already-live', 'pending-login-already-live', 'breaker-open', 'device-limit-benched', 'source-episode-closed'];
   const scanCandidates = async () => {
     if (deps.pool.getAvailability().state !== 'ready') return [];
     const open = deps.ledger.listEpisodes({ limit: 500 }).filter((item) => item.closedAt === null && item.machineId === deps.machineId);
@@ -541,8 +563,40 @@ export function createSubscriptionReloginRuntime(deps: SubscriptionReloginRuntim
       const own = store.list({ accountId: acct.id, limit: 100 }).find((item) =>
         item.sourceEpisodeId === sourceEpisode.id && item.machineId === deps.machineId
         && (item.state === 'suggested' || item.state === 'cancelled'));
-      const verdict = await admissionFor(acct, sourceEpisode, own); if (!verdict.admitted) continue;
-      candidates.push({ sourceEpisodeId: sourceEpisode.id, accountId: acct.id, machineId: deps.machineId,
+      if (byOwnToken(acct)) continue;
+      const hold = deps.repairHold?.(acct.id);
+      if (hold === 'exclusions-unreadable') continue;
+      const closure = own?.state === 'cancelled' && own.failureClass === 'resolved-elsewhere'
+        ? store.listEvents(own.id).find(e => e.fromState !== e.toState) : null;
+      if (own && closure?.eventClass === 'account-works-by-own-token') {
+        if (deps.handover && !own.slowRetryHeld && acct.status === 'needs-reauth'
+            && acct.provider === own.provider && acct.framework === own.framework) {
+          const refused = deps.ownTokenRefusalAt?.(acct.id);
+          if (refused != null && refused > Date.parse(closure.at) && refused <= now()) {
+            await handOverRepair(deps.handover, acct.id, deps.machineId, `closure-${own.id}-${closure.id}`,
+              'token-refused-after-closure', hold === 'hands-off', now());
+          }
+        }
+        continue;
+      }
+      if (hold === 'hands-off') {
+        if (deps.handover && acct.status === 'needs-reauth' && !store.list({ accountId: acct.id, limit: 100 }).some(row =>
+          row.sourceEpisodeId === sourceEpisode.id && row.machineId === deps.machineId && (row.slowRetryHeld || row.state === 'cancelled'))) {
+          await handOverRepair(deps.handover, acct.id, deps.machineId, `incident-${sourceEpisode.id}`, 'hands-off', true, now());
+        }
+        continue;
+      }
+      const verdict = admissionFor(acct, sourceEpisode, own);
+      if (!verdict.admitted) {
+        if (deps.handover && acct.status === 'needs-reauth' && !transient.includes(verdict.reason)
+            && !store.list({ accountId: acct.id, limit: 100 }).some(row =>
+              row.sourceEpisodeId === sourceEpisode.id && row.machineId === deps.machineId)) {
+          await handOverRepair(deps.handover, acct.id, deps.machineId, `incident-${sourceEpisode.id}`, verdict.reason, false, now());
+        }
+        continue;
+      }
+      candidates.push({
+        sourceEpisodeId: sourceEpisode.id, accountId: acct.id, machineId: deps.machineId,
         mode: verdict.mode, inputDigest: verdict.inputDigest, profileId: verdict.profileId,
         framework: acct.framework, provider: acct.provider,
         loginMethod: profileContext(acct).browserAccount?.loginMethod ?? null });
@@ -552,11 +606,38 @@ export function createSubscriptionReloginRuntime(deps: SubscriptionReloginRuntim
   // Verified healthy by the server: pool `active`, no identity drift (the poller reconciles the
   // credential's identity), and this process's latest poll was an authenticated read. Only this
   // machine's own cells can be verified here.
+  const fresh = (at: number | null | undefined, after: number) => at != null && at > after
+    && at <= now() && now() - at <= 2 * deps.quotaPoller.pollInterval();
+  const stopTime = (ep: SubscriptionReloginEpisode) => Date.parse(
+    store.listEvents(ep.id).find(e => e.fromState !== e.toState)?.at ?? ep.updatedAt);
+  const byOwnToken = (acct: SubscriptionAccount, after = -Infinity): boolean => {
+    if (acct.provider !== 'anthropic' || acct.framework !== CLAUDE_CODE_FRAMEWORK || acct.identityDrifted
+        || !['active', 'rate-limited', 'needs-reauth'].includes(acct.status)) return false;
+    return fresh(deps.ownTokenAnswerAt?.(acct.id), after);
+  };
+  const enrolledForAttempt = (acct: SubscriptionAccount, ep: SubscriptionReloginEpisode): boolean =>
+    Date.parse(acct.enrolledAt) <= Date.parse(ep.createdAt);
+  const settledHealthy = (acct: SubscriptionAccount, ep: SubscriptionReloginEpisode): boolean => {
+    if (acct.identityDrifted || pending(acct.id)?.status === 'pending' || deps.pool.getAvailability().state !== 'ready') return false;
+    if (!enrolledForAttempt(acct, ep)) return false;
+    const stopped = stopTime(ep);
+    if (byOwnToken(acct, stopped)) return true;
+    // The scheduler invalidates its cache on a credential change. A replacement
+    // enrollment cannot supply evidence for an attempt in the previous one.
+    const cached = deps.cachedLoginVerdict?.(acct.id);
+    return cached?.verdict === 'ok' && cached.at > stopped && cached.at <= now()
+      && !!cached.fingerprint
+      && cached.fingerprint === deps.quotaPoller.lastCredentialFingerprint(acct.id);
+  };
   const cellVerifiedHealthy = (accountId: string, machineId: string): boolean => {
-    if (machineId !== deps.machineId) return false;
+    if (machineId !== deps.machineId || pending(accountId)?.status === 'pending') return false;
     const acct = deps.pool.get(accountId);
-    return !!acct && acct.status === 'active' && acct.identityDrifted !== true
-      && deps.quotaPoller.loginCheck?.(acct.id) === 'ok';
+    const uncertain = store.list({ accountId, state: 'waiting-operator-only', limit: 100 }).find(row =>
+      row.machineId === machineId && row.failureClass === 'uncertain-external-outcome');
+    if (uncertain) return !!acct && acct.id === accountId && acct.provider === uncertain.provider
+      && acct.framework === uncertain.framework && settledHealthy(acct, uncertain);
+    return !!acct && acct.id === accountId && acct.identityDrifted !== true
+      && ((acct.status === 'active' && deps.quotaPoller.loginCheck?.(acct.id) === 'ok') || byOwnToken(acct));
   };
   const blockers = async (): Promise<SubscriptionReloginBlocker[]> => {
     if (deps.pool.getAvailability().state !== 'ready') return [];
@@ -566,25 +647,75 @@ export function createSubscriptionReloginRuntime(deps: SubscriptionReloginRuntim
       if (acct.status !== 'needs-reauth' || !isReloginSupportedPath(acct.provider, acct.framework)) continue;
       const sourceEpisode = open.find((item) => item.accountId === acct.id);
       const base = { accountId: acct.id, machineId: deps.machineId, framework: acct.framework };
+      const hold = deps.repairHold?.(acct.id);
+      if (hold) { out.push({ ...base, reason: hold }); continue; }
       // A device-limit bench is the reason, with or without an open incident (spec codex-device-limit-tripwire §8).
       if (acct.statusCause === 'codex-device-limit') { out.push({ ...base, reason: 'device-limit-benched' }); continue; }
       if (!sourceEpisode) { out.push({ ...base, reason: 'no-open-incident' }); continue; }
       // A repair row for this incident is already visible as an episode; its state says the rest.
       if (store.list({ accountId: acct.id, limit: 100 }).some((item) => item.sourceEpisodeId === sourceEpisode.id
         && item.machineId === deps.machineId)) continue;
-      const verdict = await admissionFor(acct, sourceEpisode);
+      const verdict = admissionFor(acct, sourceEpisode);
       if (!verdict.admitted) out.push({ ...base, reason: verdict.reason });
     }
     return out;
   };
+  const currentAdmission = (episode: SubscriptionReloginEpisode) => {
+    const acct = account(episode); const sourceEpisode = source(episode);
+    if (!acct || !sourceEpisode || episode.machineId !== deps.machineId || acct.id !== episode.accountId
+        || acct.framework !== episode.framework || acct.provider !== episode.provider || byOwnToken(acct))
+      return { admissible: false, reason: 'authority-row-missing' } as const;
+    const verdict = admissionFor(acct, sourceEpisode, episode);
+    return verdict.admitted ? { admissible: true, inputDigest: verdict.inputDigest, mode: verdict.mode,
+      profileId: verdict.profileId, loginMethod: profileContext(acct).browserAccount?.loginMethod ?? null,
+      binding: JSON.stringify([acct.configHome, acct.enrolledAt, acct.email]) } as const
+      : { admissible: false, reason: verdict.reason } as const;
+  };
   const service = new SubscriptionReloginService({ store, orchestrator, scanCandidates,
-    revalidate: async (episode) => {
-      const acct = account(episode); const sourceEpisode = source(episode);
-      if (!acct || !sourceEpisode) return { admissible: false, reason: 'authority-row-missing' } as const;
-      const verdict = await admissionFor(acct, sourceEpisode, episode);
-      return verdict.admitted ? { admissible: true, inputDigest: verdict.inputDigest, mode: verdict.mode,
-        profileId: verdict.profileId, loginMethod: profileContext(acct).browserAccount?.loginMethod ?? null } as const
-        : { admissible: false, reason: verdict.reason } as const;
+    repairHeld: id => !!deps.repairHold?.(id),
+    machineId: deps.machineId,
+    pendingAttempt: ep => pending(ep.accountId)?.status === 'pending',
+    retryBlocked: ep => {
+      const acct = account(ep);
+      return !acct || !!deps.repairHold?.(ep.accountId) || automaticBlocked(acct);
+    },
+    byOwnToken: ep => {
+      const acct = account(ep);
+      return !!acct && byOwnToken(acct, ep.failureClass === 'uncertain-external-outcome' ? stopTime(ep) : -Infinity);
+    },
+    confirmedRejection: async ep => {
+      const acct = account(ep);
+      if (!acct || acct.id !== ep.accountId || acct.provider !== ep.provider || acct.framework !== ep.framework
+          || acct.status !== 'needs-reauth' || acct.identityDrifted || deps.pool.getAvailability().state !== 'ready'
+          || deps.quotaPoller.loginCheck(acct.id) !== 'signed-out') return false;
+      if (!enrolledForAttempt(acct, ep)) return false;
+      // Read only the current verdict for this exact credential. Never start a probe from the repair loop.
+      const home = acct.configHome;
+      const enrolledAt = acct.enrolledAt;
+      const refusal = await deps.quotaPoller.storedLoginRefusal(home, true);
+      const current = account(ep);
+      if (!current || current.enrolledAt !== enrolledAt || current.configHome !== home) return false;
+      const cached = deps.cachedLoginVerdict?.(acct.id);
+      return cached?.verdict === 'refused' && cached.at > stopTime(ep) && cached.at <= now()
+        && refusal === `${acct.id}|${cached.fingerprint}`
+        && !cellVerifiedHealthy(acct.id, ep.machineId)
+        && deps.quotaPoller.loginCheck(acct.id) === 'signed-out';
+    },
+    handOver: deps.handover ? (ep, reason) => {
+      if (reason && transient.includes(reason)) return;
+      const acct = account(ep);
+      if (!acct || deps.repairHold?.(acct.id) || acct.provider !== ep.provider || acct.framework !== ep.framework
+          || (acct.status !== 'needs-reauth' && ep.failureClass !== 'uncertain-external-outcome')
+          || deps.pool.getAvailability().state !== 'ready' || source(ep)?.closedAt !== null || store.get(ep.id)?.slowRetryHeld) return;
+      const stop = store.listEvents(ep.id).find(event => event.fromState !== event.toState);
+      if (!stop || stop.toState !== ep.state) return;
+      return handOverRepair(deps.handover!, ep.accountId, ep.machineId, `${ep.id}-${stop.id}`,
+        reason ?? ep.failureClass ?? 'other', false, now());
+    } : undefined,
+    revalidate: async episode => currentAdmission(episode),
+    retryStillAdmitted: (ep, digest, method, binding) => {
+      const current = currentAdmission(ep);
+      return current.admissible && current.inputDigest === digest && current.loginMethod === method && current.binding === binding;
     },
     sourceIncidentOpen: (episode) => source(episode)?.closedAt === null,
     slowRetry: deps.slowRetry,
@@ -594,7 +725,14 @@ export function createSubscriptionReloginRuntime(deps: SubscriptionReloginRuntim
     // Verified healthy by the server: pool `active`, no identity drift (the poller reconciles the
     // credential's identity), and this process's latest poll was an authenticated read.
     deviceLimitHold: deps.deviceLimitHold ? (episode) => deps.deviceLimitHold!(episode.accountId) : undefined,
-    cellHealthy: (episode) => cellVerifiedHealthy(episode.accountId, episode.machineId) });
+    cellHealthy: (episode) => {
+      if (episode.machineId !== deps.machineId) return false;
+      const acct = account(episode);
+      if (!acct || acct.id !== episode.accountId || acct.provider !== episode.provider || acct.framework !== episode.framework) return false;
+      if (episode.failureClass === 'uncertain-external-outcome')
+        return settledHealthy(acct, episode);
+      return cellVerifiedHealthy(episode.accountId, episode.machineId);
+    } });
   serviceRef = service;
   return { store, service, helper, lastResort: deps.lastResort ?? null, blockers, cellVerifiedHealthy,
     endForDeviceLimit: (accountId: string) => service.endForDeviceLimit(accountId, deps.machineId),

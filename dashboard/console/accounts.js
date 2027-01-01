@@ -430,6 +430,7 @@ function autoRepairSection(model, currentVisit) {
     if (row.finalList) lines.push(`Accounts: ${row.finalList.join(', ')}`);
     if (row.removals.length) lines.push(`Stops: ${row.removals.join(', ')}`);
     if (row.uncovered.length && row.mode === 'unattended') lines.push(`${row.uncovered.length} account${row.uncovered.length === 1 ? '' : 's'} on this machine ${row.uncovered.length === 1 ? 'isn’t' : 'aren’t'} covered yet`);
+    lines.push(...row.holdLines);
     if (row.stillAsk.length) lines.push(`${row.stillAsk.length} of ${row.stillAskTotal} will still ask: ${[...new Set(row.stillAsk)].join('; ')}`);
     if (row.waitsLine) lines.push(row.waitsLine);
     if (row.mode !== 'unattended' && row.canTurnOn) lines.push((row.mode === 'off' || row.mode === 'observe' ? 'Turning this on switches repair on here (it is ' + (row.mode === 'off' ? 'off' : 'only watching') + ' now). ' : '') + 'Repairs run without asking, including accounts never repaired on this machine.' + (row.minimums[0] || row.minimums[1] ? ` It also removes the wait of ${row.minimums[0]} repairs / ${row.minimums[1]} days.` : ''));

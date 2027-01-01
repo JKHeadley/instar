@@ -251,7 +251,7 @@ describe('the shared reader', () => {
     const block = src.slice(start, src.indexOf('const accountSwitcher = new AccountSwitcher()', start));
     expect(start).toBeGreaterThan(0);
     const fields = new Set([...block.matchAll(/\br\.([A-Za-z]+)/g)].map((m) => m[1]));
-    expect([...fields].sort()).toEqual(['badExpiry', 'error', 'excluded', 'malformed', 'state', 'unsourced', 'usingLastGood']);
+    expect([...fields].sort()).toEqual(['badExpiry', 'error', 'excluded', 'handsOff', 'malformed', 'state', 'unsourced', 'usingLastGood']);
   });
 
   it('maps email-only choices by provider, keeping the last good expiry during a bad edit', () => {
