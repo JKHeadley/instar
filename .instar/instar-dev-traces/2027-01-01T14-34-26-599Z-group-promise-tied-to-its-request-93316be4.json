@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-promise-tied-to-its-request",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T14:34:26.599Z",
+  "artifactPath": "upgrades/side-effects/group-promise-tied-to-its-request.md",
+  "artifactSha256": "7475471bee7a49175902ded5935da5ff5563530c5320a838ff886896460bd639",
+  "coveredFiles": [
+    "src/intentAlignment/IntentIntake.ts",
+    "src/intentAlignment/IntentJudges.ts",
+    "src/intentAlignment/IntentRecords.ts",
+    "src/intentAlignment/IntentStore.ts",
+    "src/intentAlignment/runtime.ts",
+    "src/intentAlignment/types.ts",
+    "tests/e2e/intent-alignment-alive.test.ts",
+    "tests/unit/intent-alignment-intake.test.ts",
+    "tests/unit/intent-alignment-records.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One background question gets better words, a stronger model and a deadline. No route, setting, permission or message changes, and the first verdict stays on record.",
+  "eli16Path": "upgrades/side-effects/promise-tied-to-its-request.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-promise-tied-to-its-request.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fd160d75aee7ae80530b165a5c73a49a42ba43ecf8b50ac2736af3a84a1b109d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T14:34:27.158Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

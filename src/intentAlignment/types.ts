@@ -106,6 +106,8 @@ export interface ReplyRecord {
   status: ReceiptStatus;
   attempts: number;
   promises: PromiseEntry[];
+  /** Absent on legacy replies, null on new captures, original sealed verdict after a second reading. */
+  firstPromises?: PromiseEntry[] | null;
   sealedText?: SealedBlob;
 }
 

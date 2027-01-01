@@ -156,7 +156,7 @@ describe('the owner without a team record, through the server start', () => {
     const sessionManager = createMockSessionManager();
     sessionManager._sessions.push({ id: 's1', name: 'devices', status: 'running', tmuxSession: 'devices', startedAt: at(1), telegramTopicId: 42 } as never);
     // Every message is one new request, in its own words; every other question gets no usable answer.
-    const intelligence = { evaluate: async (p: string) => { const m = /<<<MESSAGE\n([\s\S]*?)\n>>>MESSAGE/.exec(p); return m ? JSON.stringify({ asks: [{ kind: 'new-request', quotes: [m[1]], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] })
+    const intelligence = { singleSubscription: true, evaluate: async (p: string) => { const m = /<<<MESSAGE\n([\s\S]*?)\n>>>MESSAGE/.exec(p); return m ? JSON.stringify({ asks: [{ kind: 'new-request', quotes: [m[1]], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] })
       : /<<<REPLY\nIt is in PR 4321/.test(p) ? JSON.stringify({ items: [{ id: /(ir-[0-9a-f]+)[^\n]*Show the phone model/.exec(p)?.[1], quote: 'It is in PR 4321', claim: true, statedTime: null }] })
       : /<<<REQUEST\n[^\n]*tide table/.test(p) ? JSON.stringify({ state: 'open', cite: [], expectedHours: 24, reason: 'new', project: /^(\S+) \| Tide tables \| Every skipper/m.exec(p)?.[1] })
       : /release-pr4321 \[outcome\]/.test(p) ? '{"state":"done","cite":["release-pr4321"],"expectedHours":24,"reason":"live"}' : '{}'; } };
@@ -265,6 +265,8 @@ esac
       telegram.onMessageLogged!(row(9, 'It is in PR 4321', { fromUser: false, timestamp: new Date(Date.now() + 1000).toISOString() }));
       await waitFor(() => rt.store.fold(false).replies.find((r) => r.nativeId === '9') ?? null);
       await rt.intake.queue.drain();
+      const phone = [...rt.store.fold(false).requests.values()].find((r) => r.sources.some((s) => s.sourceKey.endsWith(':8')))!;
+      expect(rt.store.fold(false).replies.find((r) => r.nativeId === '9')).toMatchObject({ status: 'judged', promises: [{ requestId: phone.id }] });
       expect(await rt.review.run('full')).not.toHaveProperty('couldNotCheck');
       const asked = [...rt.store.fold(false).requests.values()].find((r) => r.sources.some((s) => s.sourceKey.endsWith(':8')))!;
       expect(asked.evidence.find((e) => e.readId === 'release-pr4321')).toMatchObject({ measured: true, summary: '[cited] PR 4321 is in published release 1.3.2216: Show the phone model' });

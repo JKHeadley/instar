@@ -172,7 +172,13 @@ export class IntentStore {
     this.load();
     if (refreshPeers || !this.peers) this.peers = this.readPeers();
     const best = new Map<string, { at: number; rec: IntentRecord }>();
-    const offer = (k: string, at: number, rec: IntentRecord) => { const b = best.get(k); if (!b || at >= b.at) best.set(k, { at, rec }); };
+    const verdict = (r: IntentRecord) => r.t !== 'reply' || r.firstPromises === undefined ? 0 : r.firstPromises === null ? 1 : 2;
+    const offer = (k: string, at: number, rec: IntentRecord) => {
+      const b = best.get(k);
+      // A peer can resend a pre-correction verdict with a later clock. Keep the archived first verdict.
+      const newerReading = b ? verdict(rec) - verdict(b.rec) : 0;
+      if (!b || newerReading > 0 || (newerReading === 0 && at >= b.at)) best.set(k, { at, rec });
+    };
     for (const r of this.own.values()) offer(r.k, r.at, r.rec);
     for (const r of this.coverage.values()) offer(r.k, r.at, r.rec);
     for (const r of this.peers.rows) offer(r.k, r.at, r.rec);
