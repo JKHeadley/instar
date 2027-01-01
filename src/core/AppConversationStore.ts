@@ -42,6 +42,7 @@ import { canonicalConversationKey, cleanConversationTitle, derivedEventId } from
 import { type AppAttachment, validateAttachments, MAX_PURGE_BATCH, mediaPreview } from './appMediaTypes.js';
 import { validConversationOwner, type ConversationOwner } from './MobilePeople.js';
 import type { AccessStamp } from './TeamAccessMerge.js';
+import { validateReplyReference, type StoredReplyReference } from './quotedReply.js';
 import { compareCreatedEvidence, creationBaseDigest, creationContextDigest, validateAppCreationContext, type AppCreationContext } from './AppCreationContext.js';
 
 export type AppEventKind = 'created' | 'label' | 'tombstone' | 'message' | 'delivery' | 'media-message' | 'purge' | 'platform-media' | 'transcript' | 'pin';
@@ -106,6 +107,8 @@ export interface MessageEvent extends AppEventBase {
   origin?: DeviceSignedOrigin;
   receivedAt?: string;
   receipt?: MachineReceipt;
+  /** The message this one answers: its address only, never its text (quotedReply.ts). */
+  replyTo?: StoredReplyReference;
   /**
    * People and roles §3.3: who sent an operator message, recorded at accept time. Absent on older
    * events, which were necessarily sent by an owner phone (no other kind existed).
@@ -239,6 +242,7 @@ export interface BrowsedMessage {
   origin?: DeviceSignedOrigin;
   receivedAt?: string;
   receipt?: MachineReceipt;
+  replyTo?: StoredReplyReference;
   attachments?: AppAttachment[];
   senderName?: string;
   senderRole?: 'owner' | 'msp' | 'team';
@@ -362,6 +366,8 @@ export function validateAppEvent(raw: unknown): AppEvent | null {
       if (receivedAt) out.receivedAt = receivedAt;
       const receipt = validateReceipt(r.receipt);
       if (receipt) out.receipt = receipt;
+      const replyTo = validateReplyReference(r.replyTo);
+      if (replyTo) out.replyTo = replyTo;
       const accessStamp = validateAccessStamp(r.accessStamp);
       if (accessStamp) out.accessStamp = accessStamp;
       const senderName = typeof r.senderName === 'string' && r.senderName.length > 0 && r.senderName.length <= 128 ? r.senderName : null;
@@ -1684,6 +1690,7 @@ export class AppConversationStore {
         deliveryState: this.deliveryState(ev.messageId) ?? 'pending',
         ...(ev.origin ? { origin: ev.origin } : {}), ...(ev.receivedAt ? { receivedAt: ev.receivedAt } : {}),
         ...(ev.receipt ? { receipt: ev.receipt } : {}),
+        ...(ev.replyTo ? { replyTo: ev.replyTo } : {}),
         ...(ev.kind === 'media-message' ? { attachments: ev.attachments } : {}),
         ...(ev.senderName ? { senderName: ev.senderName } : {}), ...(ev.senderRole ? { senderRole: ev.senderRole } : {}),
         ...(ev.senderPerson ? { senderPerson: ev.senderPerson } : {}),
