@@ -368,11 +368,79 @@ describe('an app that sends back the ETag of its last answer', () => {
     expect((await at.again(alone, first.tag)).status).toBe(304);
   });
 
+  it.each([['the topic list', LIST], ['the newest page of a chat', CHAT]])('%s is not sent again when a machine is only slow for a moment', async (_name, path) => {
+    // The first of two others is the slow one: its place in the order of answers moves.
+    const slow = await machine('m_a_slow', { topics: [topic(1234, 'Garden')], messages: { 1234: [message(1, 'first', 1)] } });
+    const quick = await machine('m_b_quick', { topics: [topic(1235, 'Kitchen')], messages: { 1234: [message(3, 'third', 3)] } });
+    const own = { topics: [topic(1236, 'Roof')], messages: [message(2, 'mine', 2)] };
+    const at = await here([slow, quick], own);
+    const all = await at.again(path);
+    expect(all.body!.pool).not.toHaveProperty('waiting');
+    slow.hold = true;
+    expect((await at.again(path)).body!.pool.waiting).toEqual([{ machineId: 'm_a_slow', state: 'answering', rowsAt: expect.any(String) }]);
+    expect(await at.again(path, all.tag)).toMatchObject({ status: 304, tag: all.tag });
+    // Something new comes whole, also while that machine is still answering.
+    own.topics.push(topic(1237, 'Cellar'));
+    own.messages.push(message(4, 'news', 4));
+    const news = await at.again(path, all.tag);
+    expect(news).toMatchObject({ status: 200, body: { pool: { waiting: [{ state: 'answering' }] } } });
+    expect(JSON.stringify(news.body)).toContain(path === LIST ? 'Cellar' : 'news');
+    slow.release();
+    await until(async () => !(await at.again(path)).body!.pool.waiting);
+    const back = await at.again(path);
+    // It drops out: whole, so the app can say so. It answers again without this reader, and is late at the next read: nothing new.
+    slow.status = 0;
+    const out = await at.again(path, back.tag);
+    expect(out).toMatchObject({ status: 200, body: { pool: { waiting: [{ machineId: 'm_a_slow', state: 'failed' }] } } });
+    slow.status = 200;
+    await until(async () => !(await at.again(path)).body!.pool.waiting);
+    slow.hold = true;
+    expect((await at.again(path)).body!.pool.waiting).toMatchObject([{ state: 'answering' }]);
+    expect((await at.again(path, out.tag)).status).toBe(304);
+  });
+
+  it('takes a late machine as nothing new only while its rows are there, and lends no ETag to a whole answer', async () => {
+    type Pool = Parameters<typeof sendWithSteadyTag>[1]['pool'];
+    const late = (machineId: string, state: 'answering' | 'failed' = 'answering', rowsAt: string | null = '2026-01-05T09:00:00.000Z') => ({ machineId, state, rowsAt });
+    let pool: Pool = {};
+    const app = express();
+    app.get('/', (_req, res) => sendWithSteadyTag(res, { messages: ['shared'], pool }));
+    const url = await listen(app);
+    const read = async (now: Pool, tag = '', cache = 'max-age=0') => {
+      pool = now;
+      const r = await fetch(url, { headers: { 'Cache-Control': cache, 'If-None-Match': tag } });
+      await r.text();
+      return { status: r.status, tag: r.headers.get('etag')! };
+    };
+    const ab = { failed: [], via: { a: 'signed', b: 'signed' }, asleepOrUnreachable: [] };
+    const ba = { ...ab, via: { b: 'signed', a: 'signed' } };
+    const deadline = (...ids: string[]) => ids.map((machineId) => ({ machineId, error: 'deadline' }));
+    const all = (await read(ab)).tag;
+    const aFailed = (await read({ ...ba, waiting: [late('a', 'failed')], failed: [{ machineId: 'a', error: 'HTTP 503' }], asleepOrUnreachable: [{ machineId: 'a' }] })).tag;
+    expect(aFailed).not.toBe(all);
+    // One late, and two at once: the answer that all of them are in, and the one in which they failed.
+    expect((await read({ ...ba, waiting: [late('a')], failed: deadline('a'), readAgainMs: 1000 }, all)).status).toBe(304);
+    expect((await read({ ...ba, waiting: [late('a')], failed: deadline('a'), readAgainMs: 1000 }, aFailed)).status).toBe(304);
+    const both = { ...ab, waiting: [late('a'), late('b')], failed: deadline('a', 'b'), readAgainMs: 1000 };
+    expect((await read(both, all)).status).toBe(304);
+    expect((await read(both, aFailed)).status).toBe(200);
+    // Its rows are missing, another machine failed, or it failed itself: the reader is told.
+    expect((await read({ ...ab, waiting: [late('a', 'answering', null)], failed: deadline('a') }, all)).status).toBe(200);
+    expect((await read({ ...ab, waiting: [late('a'), late('b', 'failed')], failed: deadline('a', 'b') }, all)).status).toBe(200);
+    expect((await read({ ...ab, waiting: [late('a', 'failed')], failed: deadline('a') }, all)).status).toBe(200);
+    // An app without the field `waiting` still reads `failed`.
+    expect((await read({ ...ab, failed: deadline('a') }, all)).status).toBe(200);
+    // A reader who wants the whole answer in any case gets it, with its own ETag.
+    const whole = await read({ ...ba, waiting: [late('a')], failed: deadline('a') }, all, 'no-cache');
+    expect(whole.status).toBe(200);
+    expect([all, aFailed]).not.toContain(whole.tag);
+  });
+
   it('never shares an ETag with a reader who may see other rows', async () => {
     const app = express();
     app.get('/:reader', (req, res) => sendWithSteadyTag(res, {
       messages: req.params.reader === 'owner' ? ['shared', 'private'] : ['shared'],
-      pool: { waiting: [{ machineId: 'm_quiet', state: 'failed', rowsAt: null }] },
+      pool: { waiting: [{ machineId: 'm_quiet', state: 'answering', rowsAt: '2026-01-05T09:00:00.000Z' }] },
     }));
     const url = await listen(app);
     const read = (reader: string, tag = '') => fetch(`${url}/${reader}`, { headers: { 'Cache-Control': 'max-age=0', 'If-None-Match': tag } });
