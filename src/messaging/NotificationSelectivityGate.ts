@@ -195,6 +195,7 @@ export class NotificationSelectivityGate {
     this.inbound.delete(topicId); this.inbound.set(topicId, clean.slice(-20));
     while (this.inbound.size > 1000) { const oldest = this.inbound.keys().next().value!; this.inbound.delete(oldest); this.unanswered.delete(oldest); }
   }
+  hasUnanswered(topicId: number): boolean { return this.unanswered.has(topicId); }
   markAnswered(topicId: number): void { this.unanswered.delete(topicId); }
   confirmsOperator(topicId: number, id: string): boolean {
     return this.inbound.get(topicId)?.some(row => row.id === id && row.operator && this.now() - row.at <= 900000) === true;
