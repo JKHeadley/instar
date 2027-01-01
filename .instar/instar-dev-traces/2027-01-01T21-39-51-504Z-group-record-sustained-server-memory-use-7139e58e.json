@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-record-sustained-server-memory-use",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T21:39:51.504Z",
+  "artifactPath": "upgrades/side-effects/group-record-sustained-server-memory-use.md",
+  "artifactSha256": "ff3ee04f2009fa09ba6a5a2711c8e8d80771b9f90fa3faab3b266cd2cecff32b",
+  "coveredFiles": [
+    "src/data/awareness/server-memory-pressure.md",
+    "src/monitoring/ResourceSampler.ts",
+    "tests/e2e/resources-summary-lifecycle.test.ts",
+    "tests/unit/ResourceSampler.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This uses the existing sampling schedule, health list and storage. It adds no setting or new authority.",
+  "eli16Path": "upgrades/side-effects/record-sustained-server-memory-use.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-record-sustained-server-memory-use.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bc287ed348c2b2a1e63e4a55319dba38ade5a55bf16b62ce0ea4e12cd5d7f202",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T21:39:51.743Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
