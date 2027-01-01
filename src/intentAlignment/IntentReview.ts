@@ -465,7 +465,8 @@ export class IntentReview {
     const mine = own ?? (!previousKey || followed || linked?.home === req.conversationKey ? chat : undefined);
     const joined = !mine || !byChat ? undefined : followed && !reconsider ? linked : reconsider && (followed || !byChat.pausedByOwner) ? successorOf(byChat) : undefined;
     const fixed = cardProject ?? joined ?? mine;
-    const project = fixed ?? successor;
+    // A partial list can give the same chat a different key. Older callers supply no status.
+    const project = previousKey && status && !listsRead ? undefined : fixed ?? successor;
     const stale = reconsider && !!previousKey && !project && (!linked?.active || !!linked.partOf);
     const projects = project || (previousKey && !stale) ? [] : this.choicesFor(req);
     if (prev && !(stale && projects.length) && prev.inputHash === inputHash && !expectedPassed && !duePassed && !(req.challengedAt && req.challengedAt > prev.checkedAt) && !(req.withdrawnAt && req.withdrawnAt > prev.checkedAt)) {

@@ -1167,6 +1167,42 @@ describe('IntentReview — a new request gets its owner and its project without 
     expect(judged).toHaveLength(2);
   });
 
+  it.each(['registry', 'work'])('keeps the recorded chat project while the %s list is unreadable', async (missing) => {
+    const registry = { items: [{ id: 'kiln', telegramTopicId: 42 }] };
+    const work = { projects: [{ key: 'telegram:42', conversationKey: 'telegram:42', actions: [] }] };
+    let status = { registry: 200, work: 200 };
+    review = new IntentReview({ ...reviewSeams, projectListStatus: () => status });
+    const id = await ask(3, 'Glaze the sample tiles');
+    const pass = async (r: number, w: number) => {
+      status = { registry: r, work: w };
+      projectList = projectViews(r === 200 ? registry : null, w === 200 ? work : null);
+      now += MINUTES;
+      await review.run('full');
+      return get(id).link.project;
+    };
+
+    // A first link can come from Work alone. The registry wins when both answer.
+    const initial = missing === 'registry' ? 'kiln' : 'telegram:42';
+    expect(await pass(missing === 'registry' ? 200 : 503, 200)).toBe(initial);
+    expect(await pass(503, 503)).toBe(initial);
+    expect(await pass(missing === 'registry' ? 503 : 200, missing === 'work' ? 503 : 200)).toBe(initial);
+    expect(await pass(200, 200)).toBe('kiln');
+    expect(await pass(200, 200)).toBe('kiln');
+    expect(judged).toHaveLength(1);
+  });
+
+  it('follows a chat move with Work sources off and with no list status provider', async () => {
+    const off = { projects: [], sources: [{ id: 'chiefOfStaff', state: 'off' }, { id: 'workBoard', state: 'off' }] };
+    const id = await ask(3, 'Sort the ceramic stamps');
+    for (const key of ['clay', 'glaze', 'tools']) {
+      if (key === 'tools') review = new IntentReview(reviewSeams);
+      projectList = projectViews({ items: [{ id: key, telegramTopicId: 42 }] }, off);
+      await review.run('full');
+      expect(get(id).link.project).toBe(key);
+    }
+    expect(judged).toHaveLength(1);
+  });
+
   it('keeps a named project through default card placements until the card is filed elsewhere', async () => {
     let placement = 'telegram:42';
     review = new IntentReview({ ...(review as unknown as { s: ReviewSeams }).s,

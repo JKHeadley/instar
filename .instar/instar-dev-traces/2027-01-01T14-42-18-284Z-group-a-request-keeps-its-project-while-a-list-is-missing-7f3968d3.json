@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-a-request-keeps-its-project-while-a-list-is-missing",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T14:42:18.284Z",
+  "artifactPath": "upgrades/side-effects/group-a-request-keeps-its-project-while-a-list-is-missing.md",
+  "artifactSha256": "d9abfbada16dacdacce3fc7b6f2b30a25fc3f61699ca8ac3931ebd2c03087fef",
+  "coveredFiles": [
+    "src/intentAlignment/IntentReview.ts",
+    "tests/unit/intent-alignment-review.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One condition in one place of the review. No stored form, permission, route, setting or model question changes, and a revert takes it away, so both parts of the paper are written at tier one.",
+  "eli16Path": "upgrades/side-effects/a-request-keeps-its-project-while-a-list-is-missing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-request-keeps-its-project-while-a-list-is-missing.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cfb6d594d3acc69a2ab87d0860fafb52ce1476561f329b8acdacb27d3ef0fcbb",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T14:42:18.512Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
