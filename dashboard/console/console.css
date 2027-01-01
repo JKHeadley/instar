@@ -1716,7 +1716,6 @@ a.machine-line-link:hover { border-color: var(--accent); color: var(--text); }
 .work-card { gap: var(--s-1); margin: var(--s-2) 0; }
 .work-card p, .work-card .need-sub { margin: 0; }
 .work-card .work-open { text-align: left; align-self: flex-start; font-size: 15.5px; color: var(--text-strong); min-height: 32px; }
-.work-card .work-open-answer { align-self: flex-start; text-align: left; min-height: 44px; }
 .work-card .work-note { color: var(--attn, var(--text-muted)); }
 .work-actions, .work-answer { justify-content: flex-start; margin-top: var(--s-2); }
 .work-answer .reason-input { flex: 1 1 200px; min-width: 0; }
