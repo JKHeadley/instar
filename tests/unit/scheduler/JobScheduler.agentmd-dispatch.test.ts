@@ -26,6 +26,8 @@ import os from 'node:os';
 import { StateManager } from '../../../src/core/StateManager.js';
 import { SessionManager } from '../../../src/core/SessionManager.js';
 import { JobScheduler } from '../../../src/scheduler/JobScheduler.js';
+import * as agyModels from '../../../src/providers/adapters/antigravity-cli/models.js';
+import { AgyJobWalledError } from '../../../src/core/agyCapacityWait.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import type {
   JobDefinition,
@@ -273,5 +275,137 @@ describe('JobScheduler agentmd dispatch (Phase 1b)', () => {
     await fireAndCapturePrompt(job);
     expect(evidence).not.toHaveBeenCalled();
     expect(spawnSpy.mock.calls[0]?.[0]).toMatchObject({ model: 'haiku', framework: undefined });
+  });
+
+  const geminiJob = (): JobDefinition => ({ ...pinnedJob(), framework: 'antigravity-cli', frameworkModel: 'gemini-4-neon' });
+  const enable = (...enabledFrameworks: string[]) =>
+    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ enabledFrameworks }));
+  const lastRun = () => scheduler.getRunHistory().query({ slug: 'route-fixture', limit: 1 }).runs[0];
+
+  it('reads a missing model list once before launch and still starts when the probe fails', async () => {
+    enable('claude-code', 'antigravity-cli');
+    const probe = vi.fn().mockRejectedValue(new Error('fixture unavailable'));
+    agyModels.configureAgyModelSnapshot({ probe });
+    try {
+      await fireAndCapturePrompt(geminiJob());
+      expect(probe).toHaveBeenCalledTimes(1);
+      expect(probe.mock.invocationCallOrder[0]).toBeLessThan(spawnSpy.mock.invocationCallOrder[0]);
+      expect(spawnSpy.mock.calls[0][0].framework).toBe('antigravity-cli');
+    } finally {
+      agyModels.configureAgyModelSnapshot(null);
+    }
+  });
+
+  it.each(['empty', 'denied-actions', 'unparseable'])('records a zero exit as failure when Gemini reports %s', async kind => {
+    enable('claude-code', 'antigravity-cli');
+    spawnSpy.mockResolvedValueOnce({ id: 'fixture-run', framework: 'antigravity-cli' });
+    await fireAndCapturePrompt(geminiJob());
+    const launch = spawnSpy.mock.calls[0][0];
+    const scratch = fs.mkdtempSync(path.join(stateDir, 'agy-scratch-'));
+    const outputFile = path.join(scratch, 'job.out');
+    fs.writeFileSync(outputFile, kind === 'unparseable' ? '{' : JSON.stringify({ event: 'result', result: {
+      status: 'SUCCESS', response: kind === 'empty' ? '' : 'Partial report.',
+      denied_actions: kind === 'denied-actions' ? [{ action: 'fixture' }] : [],
+    } }));
+    fs.writeFileSync(path.join(scratch, 'job.rc'), '0');
+    const session = { id: 'fixture-run', name: launch.name, tmuxSession: 'fixture-pane',
+      jobSlug: launch.jobSlug, status: 'completed' as const, startedAt: new Date().toISOString() };
+    state.saveSession(session);
+    vi.spyOn(sessionManager, 'captureOutput').mockReturnValue('');
+    const runs = (sessionManager as unknown as { agyJobRuns: Map<string, unknown> }).agyJobRuns;
+    runs.set(session.tmuxSession, { outputFile, accountId: null, reservationId: null, onEvidence: launch.onAgyJobEvidence });
+    sessionManager.emit('sessionComplete', session);
+    await scheduler.notifyJobComplete(session.id, session.tmuxSession);
+    expect(lastRun()).toMatchObject({ result: 'failure', error: expect.stringContaining(kind) });
+    expect(spawnSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts a job on Gemini when its file names it by hand, and records what was asked for', async () => {
+    enable('claude-code', 'antigravity-cli');
+    spawnSpy.mockResolvedValueOnce({ id: 'stub', framework: 'antigravity-cli', model: 'gemini-4-neon' });
+    await fireAndCapturePrompt(geminiJob());
+    expect(spawnSpy).toHaveBeenCalledTimes(1);
+    expect(spawnSpy.mock.calls[0]?.[0]).toMatchObject({ framework: 'antigravity-cli', model: 'gemini-4-neon', noEngineFallback: true });
+    expect(lastRun()).toMatchObject({ framework: 'antigravity-cli', routeBasis: 'manual',
+      requestedFramework: 'antigravity-cli', requestedModel: 'gemini-4-neon' });
+  });
+
+  it.each([
+    ['no quota left', new AgyJobWalledError('week used up', null), 'antigravity-accounts-walled: week used up'],
+    ['signed out', Object.assign(new Error('x'), { code: 'antigravity-work-home-not-signed-in' }), 'antigravity-work-home-not-signed-in'],
+    ['missing', new Error('No binary path available for framework "antigravity-cli"'), 'antigravity-binary-missing'],
+  ])('runs once on the usual engine and model when Gemini is refused before its start: %s', async (_name, refusal, reason) => {
+    enable('claude-code', 'antigravity-cli');
+    spawnSpy.mockRejectedValueOnce(refusal).mockResolvedValueOnce({ id: 'stub', framework: 'claude-code', model: 'haiku' });
+    await fireAndCapturePrompt(geminiJob());
+    expect(spawnSpy).toHaveBeenCalledTimes(2);
+    expect(spawnSpy.mock.calls[1]?.[0]).toMatchObject({ framework: undefined, model: 'haiku' });
+    expect(spawnSpy.mock.calls[1]?.[0]).not.toHaveProperty('noEngineFallback');
+    expect(lastRun()).toMatchObject({ framework: 'claude-code', routeBasis: 'fallback', reason, requestedFramework: 'antigravity-cli' });
+  });
+
+  it('never starts a second engine after an error that may have left the first one running', async () => {
+    enable('claude-code', 'antigravity-cli');
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spawnSpy.mockRejectedValueOnce(new Error('tmux answered late'));
+    await fireAndCapturePrompt(geminiJob());
+    consoleSpy.mockRestore();
+    expect(spawnSpy).toHaveBeenCalledTimes(1);
+    expect(spawnSpy.mock.calls[0]?.[0]).toMatchObject({ framework: 'antigravity-cli' });
+  });
+
+  it('keeps the usual engine when Antigravity is switched off', async () => {
+    enable('claude-code');
+    await fireAndCapturePrompt(geminiJob());
+    expect(spawnSpy.mock.calls[0]?.[0]).toMatchObject({ framework: undefined, model: 'haiku' });
+    expect(lastRun()).toMatchObject({ routeBasis: 'fallback', reason: 'framework-disabled' });
+  });
+
+  it('keeps the usual engine for a restricted tool list even with Gemini enabled', async () => {
+    enable('claude-code', 'antigravity-cli');
+    await fireAndCapturePrompt({ ...geminiJob(), frontmatter: { toolAllowlist: ['Read'] }, unrestrictedTools: false });
+    expect(spawnSpy.mock.calls[0]?.[0]).toMatchObject({ framework: undefined, model: 'haiku' });
+    expect(lastRun()).toMatchObject({ reason: 'antigravity-tool-allowlist' });
+  });
+
+  it.each([
+    ['measured', 'gemini-fixture', 317],
+    ['ambiguous', 'unknown', 'unknown'],
+    ['unmeasured', 'unknown', 'unknown'],
+  ] as const)('keeps the full answer and only observed Gemini usage after scratch cleanup: %s', async (kind, model, tokens) => {
+    enable('claude-code', 'antigravity-cli');
+    spawnSpy.mockResolvedValueOnce({ id: 'fixture-run', framework: 'antigravity-cli', model: 'gemini-4-neon' });
+    await fireAndCapturePrompt(geminiJob());
+    const launch = spawnSpy.mock.calls[0][0];
+    const scratch = fs.mkdtempSync(path.join(stateDir, 'agy-scratch-'));
+    const outputFile = path.join(scratch, 'job.out');
+    const logFile = path.join(stateDir, 'fixture.log');
+    const answer = 'A complete report. '.repeat(300);
+    fs.writeFileSync(outputFile, JSON.stringify({ event: 'result', result: {
+      status: 'SUCCESS', response: answer, usage: { total_tokens: kind === 'measured' ? 317 : 0 },
+    } }));
+    fs.writeFileSync(path.join(scratch, 'job.rc'), '0');
+    const selection = 'Propagating selected model override to backend: label="Fixture"';
+    fs.writeFileSync(logFile, kind !== 'unmeasured' ? 'I1201 20:58:44.1 1 model_config_manager.go:375] ' + selection : selection);
+    const snapshot = vi.spyOn(agyModels, 'agyModelSnapshot').mockReturnValue({
+      ids: ['gemini-fixture', 'other'], labels: { 'gemini-fixture': 'Fixture', other: kind === 'ambiguous' ? 'Fixture' : 'Other' },
+      takenAt: new Date().toISOString(),
+    });
+    try {
+      const runs = (sessionManager as unknown as { agyJobRuns: Map<string, unknown> }).agyJobRuns;
+      runs.set('fixture-pane', { outputFile, logFile, accountId: null, reservationId: null,
+        model: launch.model, onEvidence: launch.onAgyJobEvidence });
+      sessionManager.emit('sessionComplete', { id: 'fixture-run', name: launch.name, tmuxSession: 'fixture-pane' });
+      const history = scheduler.getRunHistory();
+      history.recordCompletion({ runId: lastRun().runId, result: 'success', outputSummary: answer });
+      const row = lastRun();
+      expect(row.modelLabel).toBe(kind === 'unmeasured' ? undefined : 'Fixture');
+      expect(row).toMatchObject({ model, tokens, grade: 'ungraded', requestedModel: 'gemini-4-neon',
+        answerPath: expect.stringContaining(path.join('ledger', 'job-answers')), truncated: true });
+      expect(fs.existsSync(scratch)).toBe(false);
+      expect(fs.readFileSync(path.join(stateDir, row.answerPath!), 'utf8')).toBe(answer);
+    } finally {
+      snapshot.mockRestore();
+    }
   });
 });
