@@ -19,6 +19,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 const message = (p: string): string => /<<<MESSAGE\n([\s\S]*?)\n>>>MESSAGE/.exec(p)?.[1] ?? '';
 
 let dir: string; let rt: IntentAlignmentRuntime; let enabled = true;
+const readings: Array<{ model?: string; timeoutMs?: number }> = [];
 const app = express();
 app.use(express.json());
 
@@ -30,7 +31,9 @@ beforeAll(async () => {
     machineId: 'm1',
     identity: { machineId: 'm1', ownerPersonKey: () => 'owner-p', deviceRecord: () => null, telegramOwnerId: () => 111, teamPersonForTelegramId: (id) => (id === 222 ? 'member-p' : null), slackOwnerId: () => null, teamPersonForSlackId: () => null },
     isConfined: (ck) => ck === 'telegram:99',
-    intelligence: { evaluate: async (p: string) => { const t = message(p); return /thanks/i.test(t) ? '{"asks":[{"kind":"conversation","quotes":[]}]}' : JSON.stringify({ asks: [{ kind: 'new-request', quotes: [t.split('.')[0]], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] }); } } as never,
+    intelligence: { evaluate: async (p: string, options: { model?: string; timeoutMs?: number }) => {
+      readings.push(options);
+      const t = message(p); return /thanks/i.test(t) ? '{"asks":[{"kind":"conversation","quotes":[]}]}' : JSON.stringify({ asks: [{ kind: 'new-request', quotes: [t.split('.')[0]], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] }); } } as never,
     sessions: () => [], timers: false,
   });
   const tg = (id: number, topic: number, user: number, text: string) => fromTelegram({ messageId: id, topicId: topic, text, fromUser: true, timestamp: new Date(Date.now() - 60_000 + id).toISOString(), telegramUserId: user, forwarded: false } as never)!;
@@ -55,6 +58,10 @@ afterAll(() => { rt.stop(); SafeFsExecutor.safeRmSync(dir, { recursive: true, fo
 const ids = (body: { requests: Array<{ id: string; conversationKey: string }> }) => body.requests.map((r) => r.conversationKey).sort();
 
 describe('/intent routes', () => {
+  it('gives the first reading a full minute on the capable tier for owners and members', () => {
+    expect(readings.slice(0, 4)).toEqual(Array(4).fill(expect.objectContaining({ model: 'capable', timeoutMs: 60_000 })));
+  });
+
   it('the owner (agent-wide) sees both people\'s requests but never the confined room', async () => {
     const r = await request(app).get('/intent/requests');
     expect(r.status).toBe(200);

@@ -225,6 +225,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
             onModel: (info: { framework?: string; fastPaused?: true }) => {
               if (info.fastPaused || (pinnedFramework && info.framework && info.framework !== pinnedFramework)) substituted = true;
             } } : {}),
+          ...(component === 'intent-intake' ? { timeoutMs: 60_000 } : {}),
           ...(remaining === undefined ? {} : { timeoutMs: remaining }),
           model: tier === 'frontier' ? 'capable' : 'fast', temperature: 0, maxTokens: 800,
           signal: deadline === undefined ? signal : AbortSignal.any([signal, controller.signal]),

@@ -343,6 +343,54 @@ describe('the page', () => {
     question: { id: 'paper', text: question, options },
   });
 
+  const paperAnswer = { ...printCard().question, state: 'answered', answer: 'Linen' };
+  async function openHistory(questions, over = {}) {
+    const { main } = await render({ ...printCard(), question: null, questions, ...over });
+    main.querySelector('.work-open').click();
+    return document.querySelector('.sheet .wc-decide');
+  }
+
+  it('shows the recorded answer as plain text under its question with Details folded', async () => {
+    const answer = '<b>Matte</b>' + 'x'.repeat(240);
+    const decide = await openHistory([{ ...paperAnswer, options: null, answer }]);
+    expect([...decide.querySelectorAll('.wc-ask')].map(p => p.textContent)).toEqual([question, `Answered: ${answer}`]);
+    expect(decide.querySelector('b, .work-answer')).toBeNull();
+    const details = document.querySelector('.sheet .wc-details');
+    expect(details.open).toBe(false);
+    expect(details.textContent).toContain(`Answered: ${answer}`);
+  });
+
+  it('shows only the newest answered question on a closed card', async () => {
+    const last = { id: 'ink', text: 'Which ink?', state: 'answered', answer: 'Indigo' };
+    const decide = await openHistory([paperAnswer, last], {
+      done: true, status: 'done', lane: 'done', turn: 'nobody', approved: true,
+    });
+    expect(decide.textContent).toContain('Which ink?Answered: Indigo');
+    expect(decide.textContent).not.toContain('Linen');
+    expect(decide.querySelector('.work-answer')).toBeNull();
+  });
+
+  it.each([
+    ['a different question', { id: 'ink', text: 'Which ink?', state: 'open', options: ['Blue', 'Red'] }],
+    ['the same question asked again', { ...printCard().question, state: 'open' }],
+  ])('leaves the old answer in Details while %s is open', async (_name, next) => {
+    for (const ask of [printCard().brief.ask, next.text]) {
+      const decide = await openHistory([paperAnswer, next], { question: next, brief: { ...printCard().brief, ask } });
+      expect(decide.textContent).not.toContain('Answered:');
+      expect([...decide.querySelectorAll('.work-answer button')].map(b => b.textContent)).toEqual(next.options);
+      expect(document.querySelector('.sheet .wc-details').textContent).toContain('Answered: Linen');
+    }
+  });
+
+  it('drops the recorded line after replacement and never presents a draft or blank as an answer', async () => {
+    for (const state of ['replaced', 'rejected', 'pending', 'answered']) {
+      const entry = { ...paperAnswer, state, reason: 'New edition', answer: state === 'answered' ? '   ' : 'Linen' };
+      const decide = await openHistory([entry]);
+      expect(decide.textContent).not.toMatch(/Answered:|Your answer:|Linen/);
+      if (state === 'replaced') expect(document.querySelector('.wc-details').textContent).toContain('Replaced: New edition');
+    }
+  });
+
   it('shows the open question once before the approval button on the tile', async () => {
     for (const c of [printCard(), printCard(question)]) {
       const { main } = await render(c);

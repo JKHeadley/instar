@@ -89,7 +89,7 @@ export function intakePrompt(i: IntakeInput): string {
     '- challenges-done(id): says an existing request is not actually done / still not right',
     '- confirmed-done(id): the person confirms an existing request is done',
     '- withdrawal(id): the person no longer wants an existing request',
-    '- standing-rule: a lasting rule for how to behave from now on ("from now on...", "always...", "never...")',
+    '- standing-rule: a lasting rule for how to behave from now on ("from now on...", "always...", "never..."), or a yes to a whole kind of thing from now on ("the workshop may always take what it uses up", "such orders no longer have to come to me"), also when a candidate is about the same person; a yes to one single thing is go-ahead or answer-or-approval as below',
     '- go-ahead: says yes to, or picks, something an agent line in EARLIER offered or asked leave to do, also with only the reply word the agent asked for, so that the agent now has work to do; a candidate that already asks for exactly that work is more-of(id) instead',
     '- answer-or-approval(id?): gives a fact, a code or a sign-in, says the person is ready for, wants again or has done a step of their own, or chooses that all stays as it is; id only if it concerns a candidate',
     '- conversation: none of the above (use this explicitly; it is never assumed)',
