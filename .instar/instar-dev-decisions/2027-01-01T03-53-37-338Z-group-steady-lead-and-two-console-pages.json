@@ -1,0 +1,125 @@
+{
+  "ts": "2027-01-01T03:53:37.338Z",
+  "slug": "group-steady-lead-and-two-console-pages",
+  "headCommit": "7f816cf3aaebcdd05ab3df7faa213771f32c4d28",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 352,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats.js",
+      "dashboard/console/development.js",
+      "src/core/seamlessnessConfig.ts",
+      "src/core/types.ts",
+      "src/data/awareness/web-chat-read-aloud.md",
+      "src/server/throughputRoutes.ts"
+    ],
+    "addedLines": 310,
+    "deletedLines": 42
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a891d65df1f2618ea251093385a710ccc0f230fca81b6cd75c4663e46ca81721",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The lead lasts longer without a setting; the pages start no timer on the server."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections and one small ability. The length of the lead changes only without a setting, and who may lead is decided by the same signed record. The two pages only show or speak what the person may already see. No secret store is touched, nothing is deleted, and nobody gets a new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T03-53-14-692Z-group-steady-lead-and-two-console-pages-d07e0da1.json",
+      "hash": "c221df25b84d013bdee2ca5d9ff75bcd598ff6c9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-steady-lead-and-two-console-pages.md",
+      "hash": "ae2a8988d7fe2059afcbddeb0ba6331d2fa0dc25",
+      "stagedHash": "ae2a8988d7fe2059afcbddeb0ba6331d2fa0dc25"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 186
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1353
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1721
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 101,
+        "deleted": 3,
+        "baseBlob": "6c39611579bf6b6257db70f45ea06b4b3704e2da",
+        "stagedBlob": "73ebc0043548f9e47fe08cd09942b9501da44417"
+      },
+      {
+        "path": "dashboard/console/development.js",
+        "added": 58,
+        "deleted": 17,
+        "baseBlob": "d72ce11f6523c797cab978ab5c9160a521aa36db",
+        "stagedBlob": "4f6c0376501e3b35f7b9e7a516655012fc617b46"
+      },
+      {
+        "path": "src/core/seamlessnessConfig.ts",
+        "added": 11,
+        "deleted": 7,
+        "baseBlob": "114c237bf2d97c479fa50fd7a43dc1f07b5ef0f3",
+        "stagedBlob": "3cf1063320544af7af09b58bf79b623d0e679087"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "07df738f401a035ef36485c1d2a6e339f8fa61e7",
+        "stagedBlob": "68b3876970a45ea0f134129f55513f803a84792d"
+      },
+      {
+        "path": "src/data/awareness/web-chat-read-aloud.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8a82c670b1dc29a5d84d106b9fd7e388454aa513"
+      },
+      {
+        "path": "src/server/throughputRoutes.ts",
+        "added": 134,
+        "deleted": 13,
+        "baseBlob": "a144ba058301584cca49a271d27d3696d9ac0aa8",
+        "stagedBlob": "fa79e9f3d544cb443dd1703b422afa877ac5cbcf"
+      }
+    ]
+  }
+}

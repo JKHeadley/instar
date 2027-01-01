@@ -11,6 +11,7 @@ import {
   SeamlessnessConfigError,
   SEAMLESSNESS_PROTOCOL_VERSION,
 } from '../../src/core/seamlessnessConfig.js';
+import { FencedLease, type LeaseRecord } from '../../src/core/FencedLease.js';
 import type { MultiMachineConfig } from '../../src/core/types.js';
 
 const baseMM = (over?: Partial<MultiMachineConfig>): MultiMachineConfig => ({
@@ -25,7 +26,7 @@ describe('resolveSeamlessnessConfig', () => {
   it('applies sane defaults', () => {
     const c = resolveSeamlessnessConfig(baseMM());
     expect(c.ingressHeartbeatMs).toBe(30_000);
-    expect(c.leaseTtlMs).toBe(60_000); // 2 × ingressHeartbeatMs
+    expect(c.leaseTtlMs).toBe(180_000);
     expect(c.registrySyncDebounceMs).toBe(10_000);
     expect(c.liveTailTransport).toBe('tunnel');
     expect(c.liveTailMaxStalenessMs).toBe(5_000);
@@ -43,18 +44,35 @@ describe('resolveSeamlessnessConfig', () => {
   it('auto-derives standbyPullIntervalMs under BOTH bounds (min of fo/4 and leaseTtl/2)', () => {
     const c = resolveSeamlessnessConfig(baseMM());
     expect(c.failoverThresholdMs).toBe(15 * 60_000);
-    // At default ratios leaseTtl/2 (30s) is the binding bound, not failover/4 (225s).
-    expect(c.standbyPullIntervalMs).toBe(Math.min((15 * 60_000) / 4, c.leaseTtlMs / 2));
+    // Two heartbeats halved (30s) is the binding bound, not failover/4 (225s).
     expect(c.standbyPullIntervalMs).toBe(30_000);
     // And it actually satisfies the validated invariants:
     expect(c.standbyPullIntervalMs).toBeLessThan(c.leaseTtlMs);
     expect(c.standbyPullIntervalMs).toBeLessThan(c.failoverThresholdMs / 3);
   });
 
-  it('leaseTtlMs follows a widened ingressHeartbeatMs', () => {
-    const c = resolveSeamlessnessConfig(baseMM({ ingressHeartbeatMs: 45_000 }));
-    expect(c.leaseTtlMs).toBe(90_000);
+  it('leaseTtlMs follows an ingressHeartbeatMs widened past the default', () => {
+    const c = resolveSeamlessnessConfig(baseMM({ ingressHeartbeatMs: 120_000 }));
+    expect(c.leaseTtlMs).toBe(240_000);
   });
+
+  it('a longer default lease moves no other cadence', () => {
+    const c = resolveSeamlessnessConfig(baseMM());
+    expect(c.standbyPullIntervalMs).toBe(30_000);
+    expect(c.liveTailOutOfOrderTimeoutMs).toBe(60_000);
+  });
+
+  it('a lease somebody set stays, and the cadences still follow it', () => {
+    const c = resolveSeamlessnessConfig(baseMM({ leaseTtlMs: 40_000 }));
+    expect(c.leaseTtlMs).toBe(40_000);
+    expect(c.standbyPullIntervalMs).toBe(20_000);
+    expect(c.liveTailOutOfOrderTimeoutMs).toBe(40_000);
+  });
+
+  it.each([[1, 60_000], [2, 60_000], [4, 120_000], [6, 180_000], [60, 180_000]])(
+    'with a failover after %i minutes the lease lasts %i ms', (failoverTimeoutMinutes, lease) => {
+      expect(resolveSeamlessnessConfig(baseMM({ failoverTimeoutMinutes })).leaseTtlMs).toBe(lease);
+    });
 
   it('leasePullIntervalMs defaults to 5s and honors an explicit override', () => {
     expect(resolveSeamlessnessConfig(baseMM()).leasePullIntervalMs).toBe(5_000);
@@ -66,6 +84,34 @@ describe('resolveSeamlessnessConfig', () => {
     expect(c.liveTailTransport).toBe('git');
     expect(c.liveTailMaxBytesPerTopic).toBe(1024);
   });
+});
+
+describe('who leads while a renewal is late', () => {
+  const MISSED = 6; // the default of staleHolderTakeover
+  const machine = (self: string, leaseTtlMs?: number) => {
+    const { leaseTtlMs: ttl, failoverThresholdMs } = resolveSeamlessnessConfig(baseMM({ leaseTtlMs }));
+    return new FencedLease({ selfMachineId: self, sign: () => `by-${self}`, verify: (_c, sig, holder) => sig === `by-${holder}` }, { leaseTtlMs: ttl, failoverThresholdMs });
+  };
+  /** Second by second after the last renewal: does the leader still lead, may the standby take the lead? */
+  const silence = (leader: FencedLease, standby: FencedLease, seconds: number) => {
+    const lease: LeaseRecord = leader.buildAcquisition(null, 0, 1);
+    return Array.from({ length: seconds + 1 }, (_, s) => ({
+      leads: leader.holdsValidLease(lease, lease.epoch, s * 1000),
+      taken: standby.canAcquire(lease, new Set(), s * 1000, { monotonicNowMs: s * 1000, freshObservedMonoMs: 0, nonRenewalThresholdMs: standby.ttlMs * MISSED }).can,
+    }));
+  };
+
+  it('a computer that is busy for two minutes costs nobody the lead', () => {
+    const t = silence(machine('oak'), machine('pine'), 150);
+    expect(t.every((x) => x.leads && !x.taken)).toBe(true);
+  });
+
+  it.each([['the new default leads, 60 s waits', undefined, 60_000, 180], ['60 s leads, the new default waits', 60_000, undefined, 60]])(
+    '%s: never two leaders, and the lead is free right at its end', (_name, leading, waiting, end) => {
+      const t = silence(machine('oak', leading), machine('pine', waiting), 400);
+      expect(t.some((x) => x.leads && x.taken)).toBe(false);
+      expect(t.findIndex((x) => x.taken)).toBe(end);
+    });
 });
 
 describe('validateSeamlessnessInvariants', () => {
@@ -81,9 +127,8 @@ describe('validateSeamlessnessInvariants', () => {
   });
 
   it('rejects standbyPullIntervalMs >= leaseTtlMs', () => {
-    // Make leaseTtlMs small (via ingressHeartbeatMs) but keep pull large within the /3 bound.
-    // ingressHeartbeatMs=20_000 → leaseTtl=40_000. pull must be < 40_000 AND < 300_000.
-    const c = resolveSeamlessnessConfig(baseMM({ ingressHeartbeatMs: 20_000, standbyPullIntervalMs: 50_000 }));
+    // pull must be < 40_000 AND < 300_000.
+    const c = resolveSeamlessnessConfig(baseMM({ leaseTtlMs: 40_000, standbyPullIntervalMs: 50_000 }));
     const errs = validateSeamlessnessInvariants(c);
     expect(errs.some((e) => e.includes('leaseTtlMs'))).toBe(true);
   });
@@ -101,15 +146,15 @@ describe('validateSeamlessnessInvariants', () => {
   });
 
   it('rejects leasePullIntervalMs >= leaseTtlMs (anti-blinding bound)', () => {
-    // leaseTtl default 60_000. A pull cadence at/over the TTL means a standby could
+    // leaseTtl default 180_000. A pull cadence at/over the TTL means a standby could
     // go a whole lease lifetime without actively pulling — defeats the purpose.
-    const c = resolveSeamlessnessConfig(baseMM({ leasePullIntervalMs: 60_000 }));
+    const c = resolveSeamlessnessConfig(baseMM({ leasePullIntervalMs: 180_000 }));
     const errs = validateSeamlessnessInvariants(c);
     expect(errs.some((e) => e.includes('leasePullIntervalMs'))).toBe(true);
   });
 
   it('accepts a leasePullIntervalMs just under leaseTtlMs', () => {
-    const c = resolveSeamlessnessConfig(baseMM({ leasePullIntervalMs: 59_999 }));
+    const c = resolveSeamlessnessConfig(baseMM({ leasePullIntervalMs: 179_999 }));
     expect(validateSeamlessnessInvariants(c)).toEqual([]);
   });
 

@@ -25,6 +25,7 @@ const PROBE_FRESH_MS = 5 * 60000;
 const view = { open: null, scrollTo: null, days: 14, person: 'team', metric: 'merges', day: null, envelope: { readiness: null, triage: null } };
 let last = null;
 let paceRun = 0; // moves with every newer Pace choice or answer; an older read never writes the figures
+let paceOpen = 0; // the choice whose read has not ended; a refresh waits for it, so its time limit is reached
 let probe = null; // { at, promise } — the maintainer-mode reads, once per page load
 
 function bearer() { try { return localStorage.getItem('instar_token') || ''; } catch { return ''; } }
@@ -100,30 +101,65 @@ export async function renderDevelopment(main, ctx) {
     const want = foldFromHash(location.hash);
     if (want) { view.open = want; view.scrollTo = want; }
   }
-  const run = paceRun;
-  const [watcher, verify, release, readiness, triageSummary, triageProposal, execute, queue, drain, consumerPromotion, pace, helper] = await Promise.all([
+  const run = paceRun; // a choice made before this read keeps its answer until this page has drawn
+  const [watcher, verify, release, readiness, triageSummary, triageProposal, execute, queue, drain, consumerPromotion, helper] = await Promise.all([
     read('/green-pr-automerge'), read('/local-verify'), read('/release-readiness'),
     read('/feedback-factory/readiness-authorities/proposal'), read('/feedback-factory/triage/summary'), read('/feedback-factory/triage/authority/proposal'),
     read('/feedback-factory/execute/status'), read('/feedback-factory/triage/queue'), read('/feedback-factory/drain/status'), read('/feedback-factory/consumer/promotion/proposal'),
-    readPace(view.days),
     // Borrowed-machine helper role (docs/specs/local-verify-borrowed-unit-slices.md, G): 404 while off, so no card.
     read('/local-verify/helper-status'),
   ]);
   if (!main.isConnected) return;
-  // A choice made or an answer shown since this read began is newer and stays. Otherwise this answer is the newest.
-  const newer = last && run !== paceRun;
-  if (!newer) paceRun += 1;
-  last = { res: { watcher, verify, release, readiness, triageSummary, triageProposal, execute, queue, drain, consumerPromotion, pace: newer ? last.res.pace : pace, helper }, main, ctx };
+  const same = last?.main === main;
+  const pace = same ? last.res.pace : { ok: false };
+  last = { res: { watcher, verify, release, readiness, triageSummary, triageProposal, execute, queue, drain, consumerPromotion, pace, helper }, main, ctx };
   paint();
+  if (run === paceRun && !(same && paceOpen === run)) void fillPace(main, ++paceRun, view.days);
 }
 
-function paint() {
-  const { res, main, ctx } = last;
+async function fillPace(main, run, days) {
+  paceOpen = run;
+  const answer = await readPace(days);
+  if (paceOpen === run) paceOpen = 0;
+  if (run !== paceRun || !main.isConnected || main !== last.main) return;
+  last.res.pace = answer;
+  const { pace, head } = models();
+  // Only what this answer changes: somebody may be typing in a form elsewhere on the page.
+  main.querySelector('.page-hero').replaceWith(head());
+  swapPace(main.querySelector('#sec-pace'), paceFold(pace));
+}
+
+/** The new Pace section takes over focus. */
+function swapPace(old, fresh) {
+  const controls = (n) => [...n.querySelectorAll('button, summary')];
+  const at = controls(old).indexOf(document.activeElement);
+  const key = at < 0 ? null : document.activeElement.dataset.focusKey;
+  old.replaceWith(fresh);
+  if (at >= 0) (controls(fresh).find((n) => key && n.dataset.focusKey === key) || controls(fresh)[at])?.focus({ preventScroll: true });
+}
+
+function models() {
+  const { res } = last;
   const now = Date.now();
   const pace = paceModel(res.pace, now);
   const shipping = buildShipping({ watcher: res.watcher, verify: res.verify, release: res.release }, now, { repo: (res.pace.ok && res.pace.data && res.pace.data.repo) || null });
   const feedback = buildFeedback({ readiness: res.readiness, triageSummary: res.triageSummary, triageProposal: res.triageProposal, execute: res.execute, queue: res.queue, drain: res.drain, consumerPromotion: res.consumerPromotion }, now);
   const h = developmentHeadline({ shipping, feedback, pace });
+  return { pace, shipping, feedback, head: () => pageHead({ eyebrow: EYEBROW, headline: h.text, sub: h.sub, tone: h.tone }) };
+}
+
+/** The new section keeps an opened "More": the page itself only remembers folds from its last whole drawing. */
+function paceFold(pace) {
+  const open = last.main.querySelector('#sec-pace .more-detail')?.open;
+  const fresh = fold({ id: 'pace', title: 'Pace', line: pace.line, tone: pace.state === 'ok' ? 'ok' : 'muted', body: () => paceBody(pace) });
+  const more = fresh.querySelector('.more-detail');
+  if (open && more) more.open = true;
+  return fresh;
+}
+
+function paint() {
+  const { res, main, ctx } = last;
+  const { pace, shipping, feedback, head } = models();
   const refresh = () => renderDevelopment(main, ctx);
   const deps = { refresh, shipping, feedback, pace, isCurrent: () => main.isConnected };
 
@@ -143,12 +179,12 @@ function paint() {
   // First arrival opens the section with the worst news (Shipping otherwise); 'none' is the operator's own collapse.
   if (!view.open) view.open = feedback.tone === 'attn' || feedback.state === 'cant-tell' ? 'feedback' : 'shipping';
   setKids(main, el('div', { class: 'dev-page' },
-    pageHead({ eyebrow: EYEBROW, headline: h.text, sub: h.sub, tone: h.tone }),
+    head(),
     stopped, ...keptOff, helperLend, lead, approvalsLine, moreLine, borrowedRun,
     el('div', { class: 'page-sections' },
       fold({ id: 'shipping', title: 'Shipping', line: shipping.line, tone: shipping.tone, body: () => shippingBody(shipping, deps) }),
       fold({ id: 'feedback', title: 'Feedback', line: feedback.line, tone: feedback.tone, body: () => feedbackBody(feedback, deps) }),
-      fold({ id: 'pace', title: 'Pace', line: pace.line, tone: pace.state === 'ok' ? 'ok' : 'muted', body: () => paceBody(pace, deps) }),
+      paceFold(pace),
     ),
     el('p', { class: 'foot-note' }, el('a', { href: legacyHref('pr-pipeline'), text: 'Legacy PR pipeline' }), document.createTextNode(' · '), el('a', { href: legacyHref('feedback-drain'), text: 'feedback drain' }), document.createTextNode(' · '), el('a', { href: legacyHref('throughput'), text: 'throughput' })),
   ));
@@ -632,11 +668,18 @@ function collapsible(id, title, body) {
 
 // ── Pace ─────────────────────────────────────────────────────────────────────
 /** The answer keeps the window it was asked for, so its figures are never shown under another one. */
-async function readPace(days) { return { ...(await read(`/throughput/series?days=${days}`, 15000)), days }; }
+async function readPace(days) { return { ...(await read(`/throughput/series?days=${days}`, 45000)), days }; }
 
 function paceModel(res, now) {
   const pace = buildPace(res, { days: view.days, person: view.person }, now);
-  if (res.days === view.days) return pace;
+  if (res.days === view.days) {
+    const missing = res.ok && res.data?.missingDays;
+    if (!Array.isArray(missing) || !missing.length) return pace;
+    const count = pace.numbers.find(n => n.key === 'merges');
+    if (count) count.note = 'on days with data';
+    return { ...pace, line: `Pace: ${view.days - missing.length} of ${view.days} days reported`,
+      headline: `GitHub could not report these dates (${missing.join(', ')}). The chart and totals cover only the other days.` };
+  }
   return { ...pace, state: 'loading', reason: `Reading the last ${view.days} days…`, fix: null, line: `Pace: reading the last ${view.days} days…` };
 }
 
@@ -646,9 +689,7 @@ async function changePace(patch) {
     const run = ++paceRun;
     view.day = null;
     paint();
-    const answer = await readPace(patch.days);
-    if (run !== paceRun || !last.main.isConnected) return;
-    last.res.pace = answer;
+    return fillPace(last.main, run, patch.days);
   }
   paint();
 }
@@ -693,5 +734,5 @@ function chart(p, metric) {
   const axis = el('div', { class: 'pace-axis', 'aria-hidden': 'true' }, el('span', { text: String(max) }), el('span', { text: String(Math.round(max / 2 * 10) / 10) }), el('span', { text: '0' }));
   const picked = p.days.find((d) => d.day === view.day);
   const dayLine = picked ? el('p', { class: 'card-line', text: `${picked.day}${picked.isToday ? ' (so far today)' : ''}: ${PACE_METRICS.filter((m) => !m.teamOnly || p.person === 'team').map((m) => `${m.label.toLowerCase()} ${picked.values[m.key]}${m.unit ? ' ' + m.unit : ''}`).join(', ')}.` }) : el('p', { class: 'card-note', text: `${metric.explain}${p.hasToday ? ' Today is drawn hollow: it is not over yet.' : ''} Tap a bar for that day’s numbers.` });
-  return el('div', { class: 'pace-chart' }, el('div', { class: 'pace-plot' }, axis, p.days.length ? bars : el('p', { class: 'empty-line', text: 'No merges in this window.' })), dayLine);
+  return el('div', { class: 'pace-chart' }, el('div', { class: 'pace-plot' }, axis, p.days.length ? bars : el('p', { class: 'empty-line', text: 'No merges on the days shown.' })), dayLine);
 }

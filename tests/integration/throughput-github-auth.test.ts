@@ -28,18 +28,20 @@ describe('Throughput explicit GitHub identity integration', () => {
     let authorization: string | null = null;
     const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
       authorization = new Headers(init?.headers).get('authorization');
+      if (JSON.parse(String(init?.body)).variables.ids) {
+        return new Response(JSON.stringify({ data: { nodes: [{ id: 'PR_77', additions: 4, deletions: 1 }] } }), { status: 200 });
+      }
       return new Response(JSON.stringify({
         data: {
           search: {
             issueCount: 1,
             nodes: [{
+              id: 'PR_77',
               number: 77,
               title: 'Fix',
               author: { login: 'EchoOfDawn' },
               createdAt: new Date(Date.now() - 3_600_000).toISOString(),
               mergedAt: new Date(Date.now() - 1_000).toISOString(),
-              additions: 4,
-              deletions: 1,
               reviews: { nodes: [] },
               commits: { totalCount: 1 },
             }],
