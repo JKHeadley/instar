@@ -1,0 +1,101 @@
+{
+  "ts": "2027-01-01T17:24:32.025Z",
+  "slug": "group-a-second-try-and-a-first-message",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 155,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/install-windows-desktop-companion.mjs",
+      "src/core/SessionManager.ts",
+      "src/core/preparedDeliveryOrder.ts"
+    ],
+    "addedLines": 134,
+    "deletedLines": 21
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "78537867589c07334765290a7abcb6c8199fb0c685379e48cc45006d088d416d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The installer pauses two and then six seconds between its tries and ends after the third."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections at a start. The first lets the installer of the Windows desktop helper try again, three times at most, under the lock it already holds. It cannot grant a look at the screen. The second ties the first message of a Codex conversation to its transcript in time. Neither reads a sign-in nor opens a secret store, no right is given, and nothing is typed over a text that stands in the input line.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T17-24-09-328Z-group-a-second-try-and-a-first-message-6f2554f6.json",
+      "hash": "02cc730302f6139d8e649879422f939dd3314729",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-a-second-try-and-a-first-message.md",
+      "hash": "628a3285051244d4cb54d64e4893c0edb01cc2f1",
+      "stagedHash": "628a3285051244d4cb54d64e4893c0edb01cc2f1"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 57
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/install-windows-desktop-companion.mjs",
+        "added": 93,
+        "deleted": 1,
+        "baseBlob": "caa563769b6cbeaf3396bcbcfca84ced9735686a",
+        "stagedBlob": "1310dd1ef355aa7eaa9ece1dc74126265de92549"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 38,
+        "deleted": 20,
+        "baseBlob": "f2c152af318d05796c203f8bfc9b3113dd4322ea",
+        "stagedBlob": "82f292f4287f0ff5f8e7185a241ab2928ac6f7ba"
+      },
+      {
+        "path": "src/core/preparedDeliveryOrder.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "1d283028b385f043ee39322b46d0a407921bd5fc",
+        "stagedBlob": "32039769188f623643c1312b21c7af2e7fba517b"
+      }
+    ]
+  }
+}

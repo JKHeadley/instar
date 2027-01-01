@@ -42,6 +42,9 @@ export const PLACES_KEPT_FOR_PEOPLE = 3;
 /** So long after the typing, an empty input line means that Codex took the text. */
 export const SETTLED_AFTER_MS = 2_000;
 
+/** A typed row's `observationDeadline` lies this long after its typing (`OBSERVATION_WINDOW_MS` of the store). */
+export const TIME_TO_BE_SEEN_MS = 15 * 60_000;
+
 /**
  * True for a message a person wrote. The server itself puts the mark of the channel in front of it
  * (`buildInjectionTag`, `appInjectionTag`, the Slack prefix), so only the very first characters count:
