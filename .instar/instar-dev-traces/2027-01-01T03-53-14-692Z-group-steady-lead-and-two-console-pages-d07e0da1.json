@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-steady-lead-and-two-console-pages",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T03:53:14.692Z",
+  "artifactPath": "upgrades/side-effects/group-steady-lead-and-two-console-pages.md",
+  "artifactSha256": "aaa3c3e8393e14dddb66c58d297c668d8f5337408a265a227414d9585396cbfd",
+  "coveredFiles": [
+    "dashboard/console/chats.js",
+    "dashboard/console/development.js",
+    "src/core/seamlessnessConfig.ts",
+    "src/core/types.ts",
+    "src/data/awareness/web-chat-read-aloud.md",
+    "src/server/throughputRoutes.ts",
+    "tests/e2e/throughput-series-live.test.ts",
+    "tests/integration/console-project-list-first-screen.test.ts",
+    "tests/integration/throughput-github-auth.test.ts",
+    "tests/unit/console-pace-window.test.ts",
+    "tests/unit/seamlessnessConfig.test.ts",
+    "tests/unit/throughput-routes.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections and one small ability. The length of the lead changes only without a setting, and who may lead is decided by the same signed record. The two pages only show or speak what the person may already see. No secret store is touched, nothing is deleted, and nobody gets a new authority.",
+  "eli16Path": "upgrades/side-effects/steady-lead-and-two-console-pages.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-steady-lead-and-two-console-pages.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a891d65df1f2618ea251093385a710ccc0f230fca81b6cd75c4663e46ca81721",
+    "excludedPaths": [],
+    "withheldPathCount": 13,
+    "checkedAt": "2027-01-01T03:53:15.746Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The lead lasts longer without a setting; the pages start no timer on the server."
+  }
+}

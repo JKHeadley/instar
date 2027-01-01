@@ -3153,7 +3153,7 @@ export interface MultiMachineConfig {
    * Default 5000ms. Jittered ±20% to de-synchronize peers.
    */
   leasePullIntervalMs?: number;
-  /** Lease expiry; bounds worst-case transfer overlap. Default 2 × ingressHeartbeatMs. */
+  /** Lease expiry; bounds worst-case transfer overlap. Default 180s, at most half of failoverTimeoutMinutes, at least 2 × ingressHeartbeatMs. */
   leaseTtlMs?: number;
   /** Live-tail transport: 'tunnel' (low-latency) | 'git' (durable-only, cheaper N>3). Default 'tunnel'. */
   liveTailTransport?: 'tunnel' | 'git';
@@ -3161,7 +3161,7 @@ export interface MultiMachineConfig {
   liveTailMaxStalenessMs?: number;
   /** How often the holder pushes a tail flush. Invariant: ≤ liveTailMaxStalenessMs. */
   liveTailPushRateMs?: number;
-  /** How long the standby holds an out-of-order flush before declaring the gap unfillable. Default = leaseTtlMs. */
+  /** How long the standby holds an out-of-order flush before declaring the gap unfillable. Default = leaseTtlMs if set, else 2 × ingressHeartbeatMs. */
   liveTailOutOfOrderTimeoutMs?: number;
   /** Memory/bandwidth cap per topic; drop-oldest on overflow. Default 256KB. */
   liveTailMaxBytesPerTopic?: number;
