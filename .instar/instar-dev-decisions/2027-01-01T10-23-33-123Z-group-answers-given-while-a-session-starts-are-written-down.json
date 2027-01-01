@@ -1,0 +1,135 @@
+{
+  "ts": "2027-01-01T10:23:33.123Z",
+  "slug": "group-answers-given-while-a-session-starts-are-written-down",
+  "headCommit": "3a6a638a2b09e4dc817571a3b21a570509db50b9",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 236,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/core/codexHookArm.ts",
+      "src/data/awareness/startup-answers.md",
+      "src/monitoring/PermissionPromptAutoResolver.ts",
+      "src/server/fileRoutes.ts"
+    ],
+    "addedLines": 222,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "04a01eb6ef8573add529e957c00ec7ebfc5e724907d60fe2b4302adb6392dcd8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "No decision, key or setting changes. The change adds a local note beside four existing answers, and a write that fails is ignored.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T10-23-11-819Z-group-answers-given-while-a-session-starts-are-written-down-cd6b07f1.json",
+      "hash": "5116b0ed8affff1e31d95368ecb4fdccd6a6b600",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-answers-given-while-a-session-starts-are-written-down.md",
+      "hash": "96b6d9a9896d4434f54df3f078153c2e97f77595",
+      "stagedHash": "96b6d9a9896d4434f54df3f078153c2e97f77595"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 134
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 295
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 117
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 178
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 113
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 161
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 237
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 744
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 28,
+        "deleted": 9,
+        "baseBlob": "76fbc29b7bff888db7601acf36efcd294196b98e",
+        "stagedBlob": "f2c152af318d05796c203f8bfc9b3113dd4322ea"
+      },
+      {
+        "path": "src/core/codexHookArm.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "e94ad0c4c8075c8c73808b618aae8c53b3e4da12",
+        "stagedBlob": "cd7adceb09a6df7f0b59e0c3a31b70b2bedf48e7"
+      },
+      {
+        "path": "src/data/awareness/startup-answers.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "71ec5aacd2691ea39240ed51d746f1d3b1b93bad"
+      },
+      {
+        "path": "src/monitoring/PermissionPromptAutoResolver.ts",
+        "added": 181,
+        "deleted": 2,
+        "baseBlob": "95e4a45f511307e69a6987edc8a0bef934c588a8",
+        "stagedBlob": "a95d4d5b9e2f835d2d62eaca541ffe3c429f06e2"
+      },
+      {
+        "path": "src/server/fileRoutes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "48b4d8facad1e215b49cbb7ae659dab4100bc6fb",
+        "stagedBlob": "be77e73978b3fe8d2b36e9636268bbb34bfbe50f"
+      }
+    ]
+  }
+}

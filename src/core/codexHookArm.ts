@@ -22,6 +22,7 @@
  */
 
 import fs from 'node:fs';
+import { StartupAudit } from '../monitoring/PermissionPromptAutoResolver.js';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { paidSessionKeyTmuxArgs } from './credentialEnvNames.js';
@@ -257,6 +258,7 @@ export function makeTmuxTrustDriver(deps: TrustDriverDeps) {
       deps.log?.(`[codexHookArm] ${session}: refusing to create an arm session without a self-destruct (unsafe tmux path) — not armed`);
       return;
     }
+    const audit = new StartupAudit(ctx.projectDir, session, ctx.projectDir);
     try {
       tmux(createArgv);
       // Launch interactive codex — NO --dangerously-bypass-* flags (F1).
@@ -272,11 +274,12 @@ export function makeTmuxTrustDriver(deps: TrustDriverDeps) {
       const deadline = Date.now() + 50_000;
       while (Date.now() < deadline && !handledHookTrust) {
         const pane = capture();
+        audit.observe(pane);
         if (!handledHookTrust && /Trust all and continue|Hooks need review|hook is new or changed/i.test(pane)) {
           // Hook-trust prompt: cursor on "1. Review hooks"; Down → "Trust all and continue", Enter.
-          tmux(['send-keys', '-t', `=${session}:`, 'Down']);
+          audit.send('hooks', pane, 'Down', () => tmux(['send-keys', '-t', `=${session}:`, 'Down']));
           withSyncOp(() => execFileSync('sleep', ['1'], { timeout: SLEEP_TIMEOUT_MS }));
-          tmux(['send-keys', '-t', `=${session}:`, 'Enter']);
+          audit.send('hooks', pane, 'Enter', () => tmux(['send-keys', '-t', `=${session}:`, 'Enter']));
           handledHookTrust = true;
           withSyncOp(() => execFileSync('sleep', ['3'], { timeout: SLEEP_TIMEOUT_MS }));
           break;
@@ -284,7 +287,7 @@ export function makeTmuxTrustDriver(deps: TrustDriverDeps) {
         if (!handledDirTrust && /trust the contents of this directory|Do you trust/i.test(pane)) {
           // Dir-trust prompt: cursor on "1. Yes, continue" → Enter accepts (do NOT move down,
           // which would select "No, quit").
-          tmux(['send-keys', '-t', `=${session}:`, 'Enter']);
+          audit.send('directory', pane, 'Enter', () => tmux(['send-keys', '-t', `=${session}:`, 'Enter']));
           handledDirTrust = true;
           withSyncOp(() => execFileSync('sleep', ['2'], { timeout: SLEEP_TIMEOUT_MS }));
           continue;
@@ -296,6 +299,7 @@ export function makeTmuxTrustDriver(deps: TrustDriverDeps) {
       // Exit codex + tear down the pane (best-effort). `=session` — exact target, never prefix.
       try { tmux(['send-keys', '-t', `=${session}:`, 'C-c']); } catch { /* noop */ }
       try { tmux(['kill-session', '-t', `=${session}`]); } catch { /* noop */ }
+      audit.finish();
       deps.log?.(`[codexHookArm] ${session}: created with self-destruct scheduled (one request)`);
     }
   };

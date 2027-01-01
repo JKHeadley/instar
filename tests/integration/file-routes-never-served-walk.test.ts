@@ -295,6 +295,23 @@ describe('§5.4 behavioural walk — every key-bearing file a real init + pair p
     expect(syncable, 'key-bearing files git-sync would replicate').toEqual([]);
   });
 
+  it('refuses current and rotated startup answers under both log roots', async () => {
+    for (const root of ['.instar/logs', 'logs']) {
+      fs.mkdirSync(path.join(agentDir, root), { recursive: true });
+      for (const name of ['startup-answers.jsonl', 'startup-answers.jsonl.1']) {
+        const relative = root + '/' + name;
+        fs.writeFileSync(path.join(agentDir, relative), '{"step":"start"}\n', { mode: 0o600 });
+        for (const route of ['read', 'download', 'link']) {
+          const res = await request(app).get('/api/files/' + route).query({ path: relative });
+          expect(res.status, route + ' ' + relative).toBe(403);
+        }
+      }
+      const list = await request(app).get('/api/files/list').query({ path: root });
+      expect(list.status).toBe(200);
+      expect(JSON.stringify(list.body)).not.toContain('startup-answers');
+    }
+  });
+
   it('the operator audit surface next to the keys still serves (no over-block)', async () => {
     const res = await request(app).get('/api/files/read').query({ path: '.instar/threadline/conversations.json' });
     expect(res.status).toBe(200);

@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-answers-given-while-a-session-starts-are-written-down",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T10:23:11.819Z",
+  "artifactPath": "upgrades/side-effects/group-answers-given-while-a-session-starts-are-written-down.md",
+  "artifactSha256": "8561f2f00bb5e03960cf48270d4a67d6b24282e206f848c1c1766a2634caa416",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/core/codexHookArm.ts",
+    "src/data/awareness/startup-answers.md",
+    "src/monitoring/PermissionPromptAutoResolver.ts",
+    "src/server/fileRoutes.ts",
+    "tests/e2e/permission-prompt-floor-alive.test.ts",
+    "tests/integration/file-routes-never-served-walk.test.ts",
+    "tests/unit/session-manager-account-owner-dialog.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "No decision, key or setting changes. The change adds a local note beside four existing answers, and a write that fails is ignored.",
+  "eli16Path": "upgrades/side-effects/answers-given-while-a-session-starts-are-written-down.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-answers-given-while-a-session-starts-are-written-down.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "04a01eb6ef8573add529e957c00ec7ebfc5e724907d60fe2b4302adb6392dcd8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T10:23:12.217Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

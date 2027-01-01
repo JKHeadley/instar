@@ -18,7 +18,7 @@
  * is gone, with the seconds it stood, also across a server restart. While it stands, the session's record says so
  * (`openQuestion`), and the next run of a job learns that the last one ended there (JobScheduler). No entry for the owner.
  *
- * Privacy: the log holds fixed names and one-way fingerprints, never words of the screen.
+ * Privacy: watcher rows contain no screen text. Only startup answers include bounded, cleaned dialog lines.
  *
  * Spec: docs/specs/framework-permission-prompt-robustness.md
  */
@@ -26,7 +26,10 @@
 import { createHash } from 'node:crypto';
 import { leadGlyphsOf, stripLineLead } from '../core/paneTail.js';
 import { AGY_APPROVAL_SIGNATURE } from '../providers/adapters/antigravity-cli/control/agyPatterns.js';
-import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { scrubForStore } from '../core/durableSecretScrub.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 
 // ─── Constants ───────────────────────────────────────────────────────────────────
 
@@ -489,6 +492,182 @@ export interface ResolverAuditRow {
    */
   choices?: string;
   reason?: string;
+}
+
+interface StartupRow extends Omit<ResolverAuditRow, 'outcome'> {
+  outcome: 'key-sent' | 'send-failed';
+  step: 'start';
+  question: string;
+  choice: string;
+  keyAttempted: string;
+  shown: string;
+  after: 'gone' | 'still there' | 'unknown';
+}
+
+/** Startup drivers share this private writer, including standalone init and update. */
+function appendResolverAudit(file: string, row: StartupRow): void {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const open = () => fs.openSync(file, 'a', 0o600);
+    let fd = open();
+    try {
+      fs.fchmodSync(fd, 0o600);
+      if (fs.fstatSync(fd).size > 8 * 1024 * 1024) {
+        fs.renameSync(file, `${file}.1`); // already private, even if the old log was created with the default mode
+        fs.closeSync(fd);
+        fd = -1;
+        fd = open();
+        fs.fchmodSync(fd, 0o600);
+      }
+      fs.writeSync(fd, JSON.stringify(row) + '\n');
+    } finally {
+      if (fd >= 0) fs.closeSync(fd);
+    }
+  } catch { // @silent-fallback-ok — a local audit failure must never change a key or abort startup
+    return;
+  }
+}
+
+// These labels describe the existing rules. They never decide whether to send a key.
+const startup = {
+  consent: ['Accept? (any screen with both labels)', 'No, exit / Yes, I accept', 'Yes, I accept', 'Both consent labels appeared in an idle, unconfined pane.', /Yes, I accept|No, exit/],
+  owner: ['Resume under another account?', 'Exit / Change login / Copy and continue', 'Copy and continue', 'The copy row names the current login.', /^This session belongs to another account$/i],
+  confirm: ['Copy this session?', 'Continue / Go Back', 'Continue', 'The confirmation names the same login and offers Continue and Go Back.', /^Copy this session to /],
+  folder: ['Trust this folder?', 'No, exit / Yes, I trust this folder', 'Yes, I trust this folder', 'The trust dialog names the exact confined workspace. Enter requires focus on Yes.', /Is this a project you created or one you trust/],
+  browser: ['Enable browser tools?', 'Enable / Keep off', 'Keep off', 'The browser offer has focus on the safe default.', /Claude in Chrome extension detected/],
+  directory: ['Trust this directory?', 'Yes, continue / No, quit', 'Yes, continue', 'The directory trust marker appeared. The driver assumes the first choice is focused.', /trust the contents of this directory|Do you trust/i],
+  hooks: ['Trust the hooks?', 'Review / Trust all and continue / Continue without', 'Trust all and continue', 'The hook review marker appeared. The driver assumes Review is focused.', /Trust all and continue|Hooks need review|hook is new or changed/i],
+} as const;
+type StartupQuestion = keyof typeof startup;
+
+const omitted = 'shown text left out';
+function shownDialog(id: StartupQuestion, pane: string, workspace?: string): string {
+  try {
+    const lines = pane.split('\n').map(l => l.trim()).filter(Boolean);
+    const marker = startup[id][4];
+    // Scrollback may hold a previous exchange. Ambiguous repeated headings are unsafe to quote.
+    const at = lines.findIndex(l => marker.test(l));
+    if (at < 0) return omitted;
+    if (id !== 'hooks' && id !== 'consent' && lines.slice(at + 1).some(l => marker.test(l))) return omitted;
+    const selected = [lines[at]];
+    if (id === 'consent') {
+      const label = /^(?:[❯›>]\s*)?(?:[12][.)]\s*)?(No, exit|Yes, I accept)$/;
+      const first = lines[at].match(label);
+      const second = lines[at + 1]?.match(label);
+      if (!first || !second || first[1] === second[1]) return omitted;
+      // The screen above may be private history: keep only the two known warning sentences, or a question that touches the labels.
+      const above = lines.slice(Math.max(0, at - 12), at);
+      const warning = ['WARNING: Claude Code running in Bypass Permissions mode',
+        'By proceeding, you accept all responsibility for actions taken while running in Bypass Permissions mode.'];
+      const end = above.lastIndexOf(warning[1]);
+      const known = end >= 0 && above.slice(0, end).includes(warning[0])
+        && (end === above.length - 1 || (end === above.length - 2 && /^https:\/\/\S+$/.test(above[end + 1])));
+      const raw = pane.split('\n').map(l => l.trim());
+      const touching = raw[raw.findIndex(l => marker.test(l)) - 1] ?? '';
+      if (known) selected.unshift(...warning);
+      else if (touching.endsWith('?')) selected.unshift(touching);
+      selected.push(lines[at + 1]);
+    } else if (id === 'owner' || id === 'confirm') {
+      // Both parsers require a footer at the bottom. Do not retain account details or warning prose.
+      if (id === 'owner') {
+        const logged = lines.findIndex((l, i) => i > at && /^Logged in as /.test(l));
+        if (logged < 0) return omitted;
+        selected.push(...lines.slice(logged + 1, -1));
+      } else selected.push(...lines.slice(-3, -1));
+    } else {
+      // Keep only the question and adjacent choices. The hook marker may itself be the second option.
+      const option = /^(?:[❯›>]\s*)?(?:[1-4][.)]\s+|Yes, |No, |Review hooks|Trust all and continue|Continue without)/i;
+      let first = at;
+      if (option.test(lines[at])) {
+        for (let n = 0; n < 4 && first > 0 && option.test(lines[first - 1]); n++) {
+          selected.unshift(lines[--first]);
+        }
+        if (first > 0 && /\?$/.test(lines[first - 1])) selected.unshift(lines[first - 1]);
+      }
+      if (id === 'folder' && workspace && lines.includes(workspace)) selected.unshift(workspace);
+
+      const following = lines.slice(at + 1, at + 9);
+      if ((id === 'directory' || id === 'hooks') && !option.test(lines[at])) {
+        const start = following.findIndex(l => option.test(l));
+        if (start < 0) return omitted;
+        following.splice(0, start);
+      } else if (id === 'folder' || id === 'browser') {
+        const start = following.findIndex(l => /^(?:❯\s*)?(?:Yes, |No, )/.test(l));
+        if (start < 0) return omitted;
+        following.splice(0, start);
+      }
+      for (const l of following) {
+        if (id === 'folder' && l === workspace) continue;
+        if (l !== workspace && !option.test(l)) break;
+        selected.push(l);
+      }
+    }
+    const raw = selected.join('\n');
+    if (selected.length > 7 || /[\x00-\x09\x0b-\x1f\x7f]/.test(raw)) return omitted;
+    const clean = scrubForStore(raw, { maxBytes: 768 });
+    if (clean.error || clean.truncated || !clean.text || clean.text.length > 768) return omitted;
+    const masked = clean.text.replace(/[^\s@]+@[^\s@?]+/g, '<login>');
+    if (masked.includes('@')) return omitted;
+    if (id !== 'owner' && id !== 'confirm') return masked.length > 768 ? omitted : masked;
+    // The login and the optional name, with the spacing the dialog's own parser accepts (accountOwnerDialog.ts).
+    const named = masked.replace(/^((?:❯ *)?Copy (?:this session )?to )\S+(?: +\([^()\n]*\))?( and continue|\?)$/gm, '$1<login>$2');
+    // A copy line in any other form could still name somebody: then nothing is kept.
+    if (named.length > 768 || named.split('\n').some(l => /Copy|\(/.test(l) && !/^(?:❯ *)?Copy (?:this session )?to <login>(?: and continue|\?)$/.test(l))) return omitted;
+    return named;
+  } catch { // @silent-fallback-ok — retain the decision but no screen text on any cleaning error
+    return omitted;
+  }
+}
+
+/** One per startup exchange. Observe only the driver's own captures. No extra polls or sleeps. */
+export class StartupAudit {
+  private pending: { id: StartupQuestion; pane: string; key: string; ts: number; sent: boolean }[] = [];
+
+  private rows: StartupRow[] = [];
+
+  constructor(private projectDir: string, private sessionName: string, private workspace?: string) {}
+
+  send<T>(id: StartupQuestion, pane: string, key: string, press: () => T): T {
+    const attempt = { id, pane, key, ts: Date.now(), sent: false };
+    this.pending.push(attempt);
+    const result = press();
+    attempt.sent = result !== false;
+    return result;
+  }
+
+  // Keep disk operations out of the gap between a focus check and its key.
+  finish(): void {
+    this.observe(null);
+    for (const row of this.rows) {
+      try {
+        appendResolverAudit(path.join(this.projectDir, '.instar', 'logs', 'startup-answers.jsonl'), row);
+      } catch { // @silent-fallback-ok — startup proceeds even when the audit destination fails
+        continue;
+      }
+    }
+  }
+
+  observe(next: string | null): void {
+    if (!this.pending.length) return;
+    const pending = this.pending;
+    this.pending = [];
+    for (const [i, attempt] of pending.entries()) {
+      try {
+        const { id, key, ts, pane, sent } = attempt;
+        const [question, choices, choice, reason, marker] = startup[id];
+        const after = !next?.trim() || i !== pending.length - 1 ? 'unknown'
+          : next.split('\n').some(l => marker.test(l.trim())) ? 'still there' : 'gone';
+        this.rows.push({
+          ts, sessionName: this.sessionName, step: 'start', kind: 'menu', fingerprint: sha256(id),
+          framework: id === 'directory' || id === 'hooks' ? CODEX_CLI_FRAMEWORK : CLAUDE_CODE_FRAMEWORK,
+          question, choices, choice, reason, keySent: sent ? key : undefined, keyAttempted: key,
+          outcome: sent ? 'key-sent' : 'send-failed', shown: shownDialog(id, pane, this.workspace), after,
+        });
+      } catch { // @silent-fallback-ok — observation is best effort, including outside the server
+        continue;
+      }
+    }
+  }
 }
 
 export interface PermissionPromptResolverDeps {

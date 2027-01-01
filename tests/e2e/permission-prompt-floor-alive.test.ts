@@ -13,9 +13,21 @@
  * trap that could leave a deployed agent silently unprotected.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { makeTmuxTrustDriver } from '../../src/core/codexHookArm.js';
 import { extractGuardPosture } from '../../src/monitoring/guardPosture.js';
 import { PermissionPromptAutoResolver } from '../../src/monitoring/PermissionPromptAutoResolver.js';
+
+// Run the standalone startup driver without creating a session or invoking a real CLI.
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...await importOriginal<typeof import('node:child_process')>(),
+  execFileSync: (_command: string, args: string[]) => args[0] === 'capture-pane'
+    ? 'Hooks need review\n1. Review hooks\n2. Trust all and continue\n3. Continue without' : '',
+}));
 
 const KEY = 'monitoring.permissionPromptAutoResolver.enabled';
 
@@ -55,5 +67,27 @@ describe('E2E — permission-prompt floor is alive by default', () => {
     ).toBe(false);
     const resolver = new PermissionPromptAutoResolver(noopDeps(true));
     expect(resolver.guardStatus().enabled).toBe(false);
+  });
+
+  it('writes startup answers to the private project log and leaves the watcher log unchanged', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'start-record-'));
+    try {
+      const watcher = path.join(home, 'logs', 'permission-prompt-resolver.jsonl');
+      fs.mkdirSync(path.dirname(watcher));
+      const previous = '{"outcome":"menu-gone"}\n';
+      fs.writeFileSync(watcher, previous);
+      makeTmuxTrustDriver({ tmuxPath: '/fixture/tmux', codexBinary: 'fixture' })({
+        projectDir: home, codexHome: home, hooksJsonPath: path.join(home, 'hooks.json'),
+      });
+      const log = path.join(home, '.instar', 'logs', 'startup-answers.jsonl');
+      const rows = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
+      expect(rows.map(r => [r.step, r.keySent, r.choice])).toEqual([
+        ['start', 'Down', 'Trust all and continue'],
+        ['start', 'Enter', 'Trust all and continue'],
+      ]);
+      expect(fs.readFileSync(watcher, 'utf8')).toBe(previous);
+    } finally {
+      SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'tests/e2e/permission-prompt-floor-alive.test.ts:cleanup' });
+    }
   });
 });

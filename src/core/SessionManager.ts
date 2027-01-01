@@ -134,7 +134,7 @@ import type { InteractiveLoginExpiredSignal } from './InteractiveLoginExpiredRec
 import { InputGuard, type TopicBinding } from './InputGuard.js';
 import { resolveIdleSinceSeed } from './idleSincePersistence.js';
 import type { InputDetector } from '../monitoring/PromptGate.js';
-import { toPaneTailLines, type PermissionPromptAutoResolver, RESOLVER_PREGATE_RE } from '../monitoring/PermissionPromptAutoResolver.js';
+import { StartupAudit, toPaneTailLines, type PermissionPromptAutoResolver, RESOLVER_PREGATE_RE } from '../monitoring/PermissionPromptAutoResolver.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -8069,6 +8069,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Bounded twice: the state machine's wall-clock budget, and an iteration cap that holds even if
     // the clock or the sleep misbehaves (No Unbounded Loops).
     const maxIterations = Math.ceil(CONFINED_STARTUP_BUDGET_MS / 500) + 20;
+    const audit = new StartupAudit(this.config.projectDir, tmuxSession, workspace);
     this.confinedStartupHolders.add(tmuxSession);
     try {
     for (let iteration = 0; ; iteration++) {
@@ -8077,10 +8078,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
       if (!this.tmuxSessionExists(tmuxSession)) { failNow('session-exited-during-startup', 'starting'); break; }
       const pane = capture();
       const step = stepConfinedStartup(state, pane, workspace, Date.now());
+      audit.observe(pane);
       const before = state.phase;
       state = step.state;
       if (step.action.kind === 'keys') {
-        for (const key of step.action.keys) this.sendKey(tmuxSession, key);
+        const dialog = state.phase === 'awaiting-browser-dismissal' ? 'browser' : 'folder';
+        for (const key of step.action.keys) audit.send(dialog, pane, key, () => this.sendKey(tmuxSession, key));
       } else if (step.action.kind === 'type-line') {
         // Type the fixed line WITHOUT submitting, confirm it is echoed at a ready prompt with no
         // dialog on screen, and only then press Enter: a dialog that appeared in between must never
@@ -8138,6 +8141,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
     } finally {
       this.confinedStartupHolders.delete(tmuxSession);
+      audit.finish();
     }
     this.reportConfinedDialog(tmuxSession, `startup ${state.failure?.rule ?? 'unknown'} (observed ${state.failure?.observation ?? 'unknown'})`, capture());
     try { this.killSession(session.id); } catch { /* @silent-fallback-ok — the lifetime cap still ends it */ }
@@ -15352,12 +15356,24 @@ rm()  { "${shimRunner}" rm  "$@"; }
     state.attempts = (state.attempts ?? 0) + 1;
     const attempt = state.attempts;
     console.log(`[SessionManager] Account-owner dialog in "${tmuxSession}" (resumed under another login) — selecting "Copy to … and continue"`);
+    const audit = new StartupAudit(this.config.projectDir, tmuxSession);
+    let pane = '';
+    let confirming = false;
     const outcome = await answerAccountOwnerDialog({
-      capture: () => this.captureOutput(tmuxSession, 20),
-      sendKey: (key) => this.sendKey(tmuxSession, key),
+      capture: () => {
+        const frame = this.captureOutput(tmuxSession, 20);
+        audit.observe(frame);
+        pane = frame ?? '';
+        return frame;
+      },
+      sendKey: (key) => {
+        const sent = audit.send(confirming ? 'confirm' : 'owner', pane, key, () => this.sendKey(tmuxSession, key));
+        if (key === 'Enter') confirming = true;
+        return sent;
+      },
       sleep: (ms) => new Promise(r => setTimeout(r, ms)),
       expectedLogin: state.login ?? null,
-    });
+    }).finally(() => audit.finish());
     // Bind the login the answer acted on, before any key it sent, and keep it: a retry must find the
     // same login or send nothing. Never bound from a frame that did not parse (that would store null
     // and let a later retry act on another login; Identity bad8d525).
@@ -15426,16 +15442,19 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // Never press keys into a pane mid-submit (CMT-2537); the next readiness poll retries.
       if (this.injectionSequencer().isBusy(tmuxSession)) return false;
       console.log(`[SessionManager] Consent dialog detected in "${tmuxSession}" — auto-accepting`);
+      const audit = new StartupAudit(this.config.projectDir, tmuxSession);
       try {
         // Press Down to select "Yes, I accept", then Enter to confirm
-        withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', `=${tmuxSession}:`, 'Down'], {
+        audit.send('consent', output, 'Down', () => withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', `=${tmuxSession}:`, 'Down'], {
           encoding: 'utf-8', timeout: 5000,
-        }));
-        withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', `=${tmuxSession}:`, 'Enter'], {
+        })));
+        audit.send('consent', output, 'Enter', () => withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', `=${tmuxSession}:`, 'Enter'], {
           encoding: 'utf-8', timeout: 5000,
-        }));
+        })));
       } catch { // @silent-fallback-ok: legacy consent helper is best-effort and readiness remains false
         // Best-effort — if this fails, the session will be stuck but not crashed
+      } finally {
+        audit.finish();
       }
       return false; // Not ready yet — will be ready on next poll
     }
