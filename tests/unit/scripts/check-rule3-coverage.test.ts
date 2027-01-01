@@ -439,6 +439,61 @@ export const _x = OpenAI;`,
     const result = runCheck(repo);
     expect(result.exitCode).toBe(0);
   });
+
+  it('checks a staged source file larger than one megabyte', () => {
+    const padding = `// ${'a'.repeat(Math.ceil(1.2 * 1024 * 1024))}\n`;
+    stage(
+      repo,
+      'src/core/large.ts',
+      `${padding}export async function evil() {
+  return fetch('https://api.anthropic.com/v1/messages').then((r) => r.json());
+}`,
+    );
+    const result = runCheck(repo);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('src/core/large.ts');
+    expect(result.stderr).toContain('fetch() to Anthropic');
+  });
+
+  it('lets a commit to the server entry file of this tree through', () => {
+    const root = path.resolve(__dirname, '../../..');
+    const registry = path.join('specs', 'provider-portability', '06-state-detector-registry.md');
+    fs.copyFileSync(path.join(root, registry), path.join(repo, registry));
+    stage(repo, 'src/commands/server.ts', fs.readFileSync(path.join(root, 'src', 'commands', 'server.ts'), 'utf-8'));
+    expect(runCheck(repo)).toEqual({ exitCode: 0, stderr: '' });
+  });
+
+  it('checks a source file behind a list of names larger than one megabyte', () => {
+    stage(
+      repo,
+      'src/core/last.ts',
+      `export async function evil() {
+  return fetch('https://api.anthropic.com/v1/messages').then((r) => r.json());
+}`,
+    );
+    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: repo,
+      input: 'x\n',
+      encoding: 'utf-8',
+      stdio: 'pipe',
+      env: childEnv,
+    }).trim();
+    const indexInfo =
+      Array.from({ length: 6000 }, (_, i) => {
+        const name = `${String(i).padStart(5, '0')}-${'a'.repeat(194)}`;
+        return `100644 ${blob}\tdocs/${name}`;
+      }).join('\n') + '\n';
+    execFileSync('git', ['update-index', '--index-info'], {
+      cwd: repo,
+      input: indexInfo,
+      stdio: 'pipe',
+      env: childEnv,
+    });
+    const result = runCheck(repo);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('src/core/last.ts');
+    expect(result.stderr).toContain('fetch() to Anthropic');
+  });
 });
 
 /**

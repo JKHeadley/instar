@@ -38,6 +38,9 @@ const { execSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
+// Raised above Node's 1 MB default maxBuffer so large staged file lists and source files do not fail with ENOBUFS.
+const GIT_READ_LIMIT = 32 * 1024 * 1024;
+
 const STATE_DETECTION_PATTERNS = [
   {
     name: 'fetch() to Anthropic',
@@ -149,7 +152,7 @@ function getStagedFiles() {
     try {
       const out = execSync(
         `git diff --cached --name-only --diff-filter=ACMR ${mergeHead}`,
-        { encoding: 'utf-8' },
+        { encoding: 'utf-8', maxBuffer: GIT_READ_LIMIT },
       );
       return out.split('\n').filter((l) => l.trim().length > 0);
     } catch {
@@ -160,19 +163,27 @@ function getStagedFiles() {
   try {
     const out = execSync('git diff --cached --name-only --diff-filter=ACMR', {
       encoding: 'utf-8',
+      maxBuffer: GIT_READ_LIMIT,
     });
     return out.split('\n').filter((l) => l.trim().length > 0);
   } catch {
-    return [];
+    // eslint-disable-next-line no-console
+    console.error('Rule 3 coverage gate: the list of staged files could not be read');
+    process.exit(1);
   }
 }
 
 function getStagedContent(filepath) {
   try {
-    return execSync(`git show :"${filepath}"`, { encoding: 'utf-8' });
+    return execSync(`git show :"${filepath}"`, {
+      encoding: 'utf-8',
+      maxBuffer: GIT_READ_LIMIT,
+    });
   } catch {
-    // File staged for deletion or unreadable — skip.
-    return null;
+    // Deleted files cannot arrive here (--diff-filter=ACMR); fail closed if unreadable.
+    // eslint-disable-next-line no-console
+    console.error(`Rule 3 coverage gate: ${filepath} could not be read`);
+    process.exit(1);
   }
 }
 
@@ -263,7 +274,6 @@ function main() {
 
   for (const file of sourceFiles) {
     const content = getStagedContent(file);
-    if (content === null) continue;
 
     // Skip if file is explicitly marked exempt.
     if (RULE3_EXEMPT_COMMENT_RE.test(content)) continue;
