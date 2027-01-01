@@ -10,7 +10,8 @@
  *     view link. Anyone in the group can read those, which would defeat
  *     the owner-only consent gate.
  *   - OWNER DM (private bot chat with the owner principal): the actual
- *     URL + PIN + signed view links. The only credential-bearing channel.
+ *     URL + signed view links, and the PIN when no paired phone can show it.
+ *     The only credential-bearing channel.
  *
  * Class-based throttling (verification finding V2 + GPT finding #5):
  *   - action-required: NEVER throttled within an episode. Cross-episode
@@ -65,8 +66,8 @@ export interface NotifierClock {
 export interface CredentialSnapshot {
   /** Current public URL (null when no tunnel is active). */
   url: string | null;
-  /** Current dashboard PIN (undefined when not configured). */
-  pin?: string;
+  /** The line with the dashboard PIN (dashboardPinDelivery.ts); empty where the owner's phone can show it. */
+  pinLine?: string;
 }
 
 export interface TunnelNotifierOptions {
@@ -335,9 +336,9 @@ export class TunnelNotifier {
   }
 
   private renderLink(): string {
-    const { url, pin } = this.creds();
+    const { url, pinLine } = this.creds();
     if (!url) return `(link not available yet — I'll send it as soon as the tunnel is up)`;
-    if (pin) return `Link: ${url}\nPIN: ${pin}`;
+    if (pinLine) return `Link: ${url}\n${pinLine}`;
     return `Link: ${url}`;
   }
 

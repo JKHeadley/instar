@@ -605,7 +605,7 @@ export class WorkBoardService {
 
   lane(v: CardView, viewer: { isOwner: boolean; personKey: string | null }, ownerStartDecision?: 'current' | 'absent'): Lane {
     // A stopped project app's serve card has nothing left to do in this build: it is settled, not waiting.
-    if (!v.card.redacted && v.card.archives.length === 0 && this.isStoppedAppCard(v.card.cardId)) return 'done';
+    if (!v.card.redacted && v.card.archives.length === 0 && (this.isStoppedAppCard(v.card.cardId) || this.isAutomaticPage(v.card.cardId, v.card.materialHash))) return 'done';
     return laneFor(v.status, viewer.isOwner, v.card, viewer.personKey, v.capacityWaitSurfaced, ownerStartDecision);
   }
 
@@ -673,6 +673,13 @@ export class WorkBoardService {
     for (const [id, v] of this.views) if (v.card.stopAsking && !v.card.redacted) out.push({ ...v.card.stopAsking, cardId: id, title: v.card.title });
     out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
     return out.slice(0, Math.max(0, limit));
+  }
+
+  private automaticPage?: (id: string, hash: string) => boolean;
+  setAutomaticPageCheck(check: (id: string, hash: string) => boolean): void { this.automaticPage = check; }
+  isAutomaticPage(id: string, hash: string): boolean {
+    try { return this.automaticPage?.(id, hash) === true; }
+    catch { return false; } // @silent-fallback-ok — an unreadable page leaves its question visible.
   }
 
   private stoppedAppCheck: ((cardId: string) => boolean) | null = null;
@@ -1368,7 +1375,8 @@ export class WorkBoardService {
     switch (action) {
       case 'approve':
         if (input.materialHash !== card.materialHash) return stale({ materialHash: card.materialHash });
-        // An app's version starts only on a yes with Face ID (ProjectAppCustomFold), so an earlier yes of another kind does not stand in its way.
+        if (this.isAutomaticPage(cardId, card.materialHash)) return decided();
+        // An earlier decision without presence cannot prevent the phone from approving a page that still needs it.
         if (card.done || (card.approvalValid && !(p.proof === 'presence' && (card.approvedBy?.by as { proof?: string } | undefined)?.proof !== 'presence' && this.isPhoneOnlyCard(cardId)))) return decided();
         if (input.stopAskingAbout !== undefined || input.askKindShown !== undefined) {
           if (p.proof !== 'pin') return refuse(400, 'ask-kind-console-only', { message: 'Asking not to be asked again works on the Work page, with the dashboard PIN. Nothing was recorded.' });

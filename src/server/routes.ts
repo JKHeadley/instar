@@ -4185,6 +4185,7 @@ export function createRoutes(ctx: RouteContext): Router {
   });
   // Project apps part 2 (docs/specs/project-apps-sandbox.md §3.6-3.7): ticket, key, sealed frame, app api.
   mountProjectAppSandboxRoutes(router, {
+    ownerSession: req => isOwnerAppDevice(req) || pageGate.signedIn(req, 'project.page'),
     sandbox: () => ctx.projectAppSandbox?.() ?? null,
     enabled: () => projectAppsEnabled(ctx.config) && customProjectAppsEnabled(ctx.config),
     origin: ctx.projectAppOrigin ?? { knownHttpsHosts: () => [] },

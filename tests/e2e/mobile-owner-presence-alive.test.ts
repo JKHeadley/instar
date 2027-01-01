@@ -5,7 +5,7 @@
  * key enrolled through the real route. Unlock answers 200 with a desktop session (routes mounted, on the
  * production device allowlist, live); the phone's signed desktop call carrying it passes the allowlist and
  * the caller binding, while the bearer carrying the same session is refused; the reveal returns the PIN
- * after a confirmed private notice that does not contain it. On a fleet config the routes answer 503.
+ * after a confirmed private notice that does not contain it. On a fleet config Remote Desktop answers 503 and the PIN page is alive.
  */
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
@@ -23,7 +23,9 @@ import { ownerPresenceMessage, DESKTOP_UNLOCK_VERSION, PIN_REVEAL_VERSION } from
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { allowTestIdentities } from '../helpers/allow-test-identities.js';
-import { markApproverForTest } from '../../src/server/mobileApprover.js';
+import { markApproverForTest, resetApproverStateCacheForTests } from '../../src/server/mobileApprover.js';
+import { resetApproverClaimForTests } from '../../src/server/mobileApproverClaim.js';
+import * as ownerRecordWiring from '../../src/core/ownerRecordWiring.js';
 
 const HOST = 'echo-owner-presence-e2e.example.dev';
 const PIN = '424242';
@@ -35,14 +37,15 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/mobile-owner-presence-alive.test.ts' });
 });
 
-async function boot(developmentAgent: boolean) {
+/** `firstPhone`: a lone agent with its owner record, whose phone is not made an approver by the fixture. */
+async function boot(developmentAgent: boolean, firstPhone = false) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'owner-presence-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
   for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
   fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
   allowTestIdentities(stateDir);
-  await new MachineIdentityManager(stateDir).generateIdentity({ name: 'e2e machine' });
+  if (!firstPhone) await new MachineIdentityManager(stateDir).generateIdentity({ name: 'e2e machine' });
   const config = {
     projectName: 'owner-presence-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent, dashboardPin: PIN,
     // A fleet agent opts into pairing itself, so only this feature's own switch is left at its default.
@@ -54,7 +57,8 @@ async function boot(developmentAgent: boolean) {
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), tunnel } as never);
+  if (firstPhone) ownerRecordWiring.wireOwnerRecordStore(config as never, new MachineIdentityManager(stateDir));
+  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), tunnel, ...(firstPhone ? { ownerRecord: ownerRecordWiring.ownerRecordRouteDeps } : {}) } as never);
   servers.push(server);
   const app = server.getApp();
   const bearer = (r: request.Test) => r.set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'owner-presence-e2e');
@@ -85,6 +89,7 @@ async function boot(developmentAgent: boolean) {
     return raw ? r.send(raw.toString()) : r;
   };
   expect((await signed('POST', '/mobile/device/confirm', { code })).body.status).toBe('active');
+  if (firstPhone) return { app, bearer, signed, presence, deviceId, dms };
   markApproverForTest(server.mobilePairing!, deviceId, presence.publicKey); // piece 3a: the route stores a key only for an approver
   expect((await signed('POST', '/mobile/device/presence-key', { publicKey: presence.publicKey, proof: presence.sign(presenceEnrollMessage(deviceId, HOST, presence.publicKey)) })).status).toBe(200);
   return { app, bearer, signed, presence, deviceId, dms };
@@ -113,10 +118,44 @@ describe('owner presence — production wiring', () => {
     expect(dms[dms.length - 1]).not.toContain(PIN);
   });
 
-  it('is dark on a fleet agent', async () => {
-    const { signed } = await boot(false);
+  it('the first phone of a fleet agent: paired, made the approver and shown the PIN through the real routes, never asked for the PIN', async () => {
+    try {
+      const { signed, presence, deviceId, dms } = await boot(false, true);
+      const sent: unknown[] = [];
+      const post = (p: string, body: unknown) => { sent.push(body); return signed('POST', p, body); };
+      expect((await post('/mobile/dashboard-pin/challenge', {})).status).toBe(403); // paired only: it may not approve yet
+      const first = await post('/mobile/approver/first', { presenceKey: presence.publicKey, presenceProof: presence.sign(presenceEnrollMessage(deviceId, HOST, presence.publicKey)) });
+      expect(first.body, JSON.stringify(first.body)).toMatchObject({ eligible: true });
+      const code = /type this code on it: ([A-Z]+-\d{4})/.exec(dms.at(-1)!)![1]!;
+      const conf = await post('/mobile/approver/first/confirm', { code });
+      expect(conf.status, JSON.stringify(conf.body)).toBe(200);
+      const done = await post('/mobile/approver/first/sign', { entry: conf.body.entry, sig: presence.sign(conf.body.sign) });
+      expect(done.status, JSON.stringify(done.body)).toBe(200);
+      const pc = await post('/mobile/dashboard-pin/challenge', {});
+      const rv = await post('/mobile/dashboard-pin/reveal', { challenge: pc.body.challenge, presenceSig: presence.sign(ownerPresenceMessage(PIN_REVEAL_VERSION, deviceId, HOST, pc.body.challenge)) });
+      expect(rv.status, JSON.stringify(rv.body)).toBe(200);
+      expect(rv.body.pin).toBe(PIN);
+      expect(JSON.stringify(sent)).not.toContain(PIN);
+      expect(dms.join('\n')).not.toContain(PIN);
+    } finally { ownerRecordWiring.resetOwnerRecordWiringForTests(); resetApproverClaimForTests(); resetApproverStateCacheForTests(); }
+  });
+
+  it('on a fleet agent Remote Desktop is dark and the PIN page is alive', async () => {
+    const { signed, presence, deviceId, dms } = await boot(false);
     const r = await signed('POST', '/mobile/desktop-unlock/challenge', {});
     expect(r.status).toBe(503);
     expect(r.body.error).toBe('owner-presence-off');
+    // A failed check shows nothing and sends the owner nothing.
+    const before = dms.length;
+    const bad = await signed('POST', '/mobile/dashboard-pin/challenge', {});
+    const no = await signed('POST', '/mobile/dashboard-pin/reveal', { challenge: bad.body.challenge, presenceSig: makeDevice().sign(ownerPresenceMessage(PIN_REVEAL_VERSION, deviceId, HOST, bad.body.challenge)) });
+    expect(no.status).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(no.body)).not.toContain(PIN);
+    expect(dms).toHaveLength(before);
+    const pc = await signed('POST', '/mobile/dashboard-pin/challenge', {});
+    const rv = await signed('POST', '/mobile/dashboard-pin/reveal', { challenge: pc.body.challenge, presenceSig: presence.sign(ownerPresenceMessage(PIN_REVEAL_VERSION, deviceId, HOST, pc.body.challenge)) });
+    expect(rv.status, JSON.stringify(rv.body)).toBe(200);
+    expect(rv.body.pin).toBe(PIN);
+    expect(dms.at(-1)).not.toContain(PIN);
   });
 });

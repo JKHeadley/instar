@@ -581,3 +581,271 @@ describe('ProjectAppCustomSource — index warm-up for outbound reviews (waiting
     expect(h.source.foldCounts.index - before).toBe(1);
   });
 });
+
+describe('Personal project pages', () => {
+  it('runs the first page and its replacement without recording a decision or asking the owner', () => {
+    const { h, appId } = created();
+    h.source = h.rebuild({ sandboxScope: () => 'personal' });
+    expect(h.source.writeSource(appId, HTML1, 'First').ok).toBe(true);
+    expect(h.source.servedVersion(appId)).toMatchObject({ state: 'served', html: HTML1 });
+    const epoch = h.source.epoch(appId);
+    expect(h.source.writeSource(appId, HTML2, 'Second').ok).toBe(true);
+    expect(h.source.epoch(appId)).toBeGreaterThan(epoch);
+    expect(h.source.servedVersion(appId)).toMatchObject({ state: 'served', html: HTML2 });
+    expect(h.board).toHaveLength(0);
+    expect(h.notices).toHaveLength(0);
+  });
+
+  it.each(['shared', 'sends', 'spends', 'unknown'] as const)('keeps approval for %s pages', scope => {
+    const { h, appId } = created();
+    h.source = h.rebuild({ sandboxScope: () => scope });
+    expect(h.source.writeSource(appId, HTML1, '')).toMatchObject({ card: { state: 'opened' } });
+    expect(h.source.servedVersion(appId).state).toBe('none');
+  });
+
+  it('returns a new finding to the agent before changing the running page', () => {
+    const { h, appId } = created();
+    h.source = h.rebuild({ sandboxScope: () => 'personal' });
+    h.source.writeSource(appId, HTML1, '');
+    for (const html of ['<input type="password">', '<a href="https://example.org">link</a>']) {
+      expect(h.source.writeSource(appId, html, '')).toMatchObject({ error: 'review-version' });
+    }
+    expect(h.source.servedVersion(appId)).toMatchObject({ html: HTML1 });
+    expect(h.notices).toHaveLength(0);
+  });
+
+  it('only retires a matching pending card after the eligible page starts', () => {
+    const { h, appId } = created();
+    h.source.writeSource(appId, HTML1, '');
+    const id = versionCardId(appId, 'serve');
+    const hash = h.svc.view(id)!.card.materialHash;
+    h.source = h.rebuild({ sandboxScope: () => 'personal' });
+    h.source.settleApprovedCards();
+    expect(h.source.servedVersion(appId)).toMatchObject({ state: 'served', html: HTML1 });
+    expect(h.svc.lane(h.svc.view(id)!, { isOwner: true, personKey: OWNER })).toBe('done');
+    expect(h.source.automaticCard(id, 'other')).toBe(false);
+    expect(h.source.automaticCard(id, hash)).toBe(true);
+    h.source.writeSource(appId, HTML2, '');
+    h.source = h.rebuild({ sandboxScope: () => 'personal' });
+    expect(h.source.automaticCard(id, hash)).toBe(true);
+    expect(h.svc.lane(h.svc.view(id)!, { isOwner: true, personKey: OWNER })).toBe('done');
+    h.source = h.rebuild({ sandboxScope: () => 'shared' });
+    expect(h.source.writeSource(appId, HTML1, '')).toMatchObject({ card: { state: 'rewritten' } });
+    expect(h.source.automaticCard(id, h.svc.view(id)!.card.materialHash)).toBe(false);
+    expect(h.svc.view(id)!.card.approvalValid).toBe(false);
+  });
+});
+
+it('keeps a refusal on that version and a stop on all versions without creating an approval', () => {
+  const { h, appId } = created();
+  h.source = h.rebuild({ sandboxScope: () => 'personal' });
+  h.source.writeSource(appId, HTML1, '');
+  h.source.writeSource(appId, HTML2, '');
+  expect(h.source.servedVersion(appId)).toMatchObject({ html: HTML2 });
+  const saved = h.source.pageDecision(appId, h.source.epoch(appId), h.source.servedRevision(appId), 'reject');
+  expect(saved).toEqual({ ok: true, revision: h.blobs.at(-1)!.data.recordKey });
+  expect(h.blobs.at(-1)!.data).toMatchObject({ kind: 'data', switchPage: { reject: sha(HTML2) } });
+  expect(h.source.servedVersion(appId)).toMatchObject({ html: HTML1 });
+  h.source.writeSource(appId, HTML2, '');
+  expect(h.source.servedVersion(appId)).toMatchObject({ html: HTML1 });
+  expect(h.source.pageDecision(appId, h.source.epoch(appId), h.source.servedRevision(appId), 'disable')).toEqual({ ok: true });
+  expect(h.source.servedVersion(appId).state).toBe('disabled');
+  expect(h.records.some(e => e.data.recordType === 'tap')).toBe(false);
+});
+
+it('does not start a page automatically if its design review is missing', () => {
+  const { h, appId } = created();
+  h.source = h.rebuild({ sandboxScope: () => 'personal' });
+  fs.writeFileSync(path.join(h.dir, CONVERGED_SPEC), '# Unreviewed change');
+  expect(h.source.writeSource(appId, HTML1, '')).toMatchObject({ card: { state: 'opened' } });
+  expect(h.source.servedVersion(appId).state).toBe('none');
+});
+
+it('does not reject the page that finishes copying after the owner opened the prior revision', () => {
+  const { h, appId } = created();
+  const s = h.rebuild({ sandboxScope: () => 'personal' });
+  s.writeSource(appId, HTML1, '');
+  s.writeSource(appId, HTML2, '');
+  const file = path.join(h.stateDir, 'state', 'project-app-blobs', appId, 'source', '1', sha(HTML2));
+  fs.renameSync(file, file + '.pending');
+  let copying = true;
+  const peer = h.rebuild({ sandboxScope: () => 'personal', loadBlobs: () =>
+    h.blobs.filter(e => !copying || e.data.sha !== sha(HTML2)) });
+  expect(peer.servedVersion(appId)).toMatchObject({ html: HTML1 });
+  const epoch = peer.epoch(appId), revision = peer.servedRevision(appId);
+  copying = false;
+  fs.renameSync(file + '.pending', file);
+  const ready = h.rebuild({ sandboxScope: () => 'personal' });
+  expect(ready.epoch(appId)).not.toBe(epoch);
+  expect(ready.pageDecision(appId, epoch, revision, 'reject').ok).toBe(false);
+  expect(ready.pageDecision(appId, ready.epoch(appId), revision, 'reject').ok).toBe(false);
+  expect(ready.servedVersion(appId)).toMatchObject({ html: HTML2 });
+});
+
+it('restores one page and data pair, preserves later writes, and can reverse the restore', () => {
+  const { h, appId } = created();
+  const s = h.source = h.rebuild({ sandboxScope: () => 'personal' });
+  s.writeSource(appId, HTML1, '');
+  s.writeData(appId, { n: 1 }, null);
+  s.writeSource(appId, HTML2, '');
+  expect(s.servedVersion(appId)).toMatchObject({ html: HTML2 });
+  const old = s.recovery(appId)!;
+  s.writeData(appId, { n: 2 }, old.data);
+  expect(s.restorePage(appId, old.change, old.data).ok).toBe(false);
+  const current = s.recovery(appId)!;
+  expect(s.restorePage(appId, current.change, current.data).ok).toBe(true);
+  expect(s.servedVersion(appId)).toMatchObject({ html: HTML1 });
+  expect(s.readData(appId).body).toEqual({ n: 1 });
+  const reverse = s.recovery(appId)!;
+  expect(s.restorePage(appId, reverse.change, reverse.data).ok).toBe(true);
+  expect(s.servedVersion(appId)).toMatchObject({ html: HTML2 });
+  expect(s.readData(appId).body).toEqual({ n: 2 });
+});
+
+it('restores an initially empty page without renewing its first frame', () => {
+  const { h, appId } = created();
+  const s = h.source = h.rebuild({ sandboxScope: () => 'personal' });
+  s.writeSource(appId, HTML1, '');
+  const first = s.epoch(appId);
+  s.writeSource(appId, HTML2, '');
+  s.writeData(appId, ['later'], null);
+  expect(s.servedVersion(appId)).toMatchObject({ html: HTML2 });
+  const pair = s.recovery(appId)!;
+  h.lease.holds = false;
+  expect(s.restorePage(appId, pair.change, pair.data).ok).toBe(false);
+  h.lease.holds = true;
+  expect(s.restorePage(appId, pair.change, pair.data).ok).toBe(true);
+  expect(s.readData(appId).body).toBeNull();
+  expect(s.epoch(appId)).not.toBe(first);
+});
+
+it.each(['source', 'data'] as const)('leaves the current pair unchanged when prior %s is unavailable', kind => {
+  const { h, appId } = created();
+  const s = h.source = h.rebuild({ sandboxScope: () => 'personal' });
+  s.writeSource(appId, HTML1, '');
+  s.writeData(appId, { n: 1 }, null);
+  s.writeSource(appId, HTML2, '');
+  expect(s.servedVersion(appId)).toMatchObject({ html: HTML2 });
+  const pair = s.recovery(appId)!;
+  const before = h.blobs.length;
+  const revoked = buildKeyRevoked({ appId, keyKind: kind, gen: 1, at: new Date(h.now()).toISOString() })(
+    { physical: h.now() + 1, logical: 0, node: 'm_peer' }, 'm_peer')!;
+  h.records.push({ data: revoked, origin: 'm_peer' });
+  s.invalidate();
+  expect(s.restorePage(appId, pair.change, pair.data).ok).toBe(false);
+  expect(h.blobs).toHaveLength(before);
+});
+
+it('rejects C back to restored A and keeps incompatible C saves separately, even across restart', () => {
+  const { h, appId } = created();
+  const s = h.rebuild({ sandboxScope: () => 'personal' });
+  s.writeSource(appId, HTML1, '');
+  s.writeData(appId, { a: 1 }, null);
+  s.writeSource(appId, HTML2, '');
+  s.writeData(appId, ['B'], s.readData(appId).revision);
+  expect(s.servedVersion(appId)).toMatchObject({ html: HTML2 });
+  const pair = s.recovery(appId)!;
+  expect(s.restorePage(appId, pair.change, pair.data).ok).toBe(true);
+  const third = HTML2 + '<p>C</p>';
+  s.writeSource(appId, third, '');
+  s.writeData(appId, 'C', s.readData(appId).revision);
+  expect(s.servedVersion(appId)).toMatchObject({ state: 'served' });
+  expect(s.pageDecision(appId, s.epoch(appId), s.servedRevision(appId), 'reject').ok).toBe(true);
+  const booted = h.rebuild({ sandboxScope: () => 'personal' });
+  expect(booted.servedVersion(appId)).toMatchObject({ html: HTML1 });
+  expect(booted.readData(appId).body).toEqual({ a: 1 });
+  const saved = booted.recovery(appId)!;
+  expect(saved.dataOnly).toBe(true);
+  expect(booted.restorePage(appId, saved.change, saved.data).ok).toBe(true);
+  expect(booted.readData(appId).body).toEqual('C');
+  expect(booted.servedVersion(appId)).toMatchObject({ html: HTML1 });
+  expect(booted.writeSource(appId, third, '')).toMatchObject({ error: 'version-rejected' });
+});
+
+it('never serves restored code while only the encrypted data is present', () => {
+  const { h, appId } = created();
+  const s = h.rebuild({ sandboxScope: () => 'personal' });
+  s.writeSource(appId, HTML1, '');
+  s.writeData(appId, { a: 1 }, null);
+  s.writeSource(appId, HTML2, '');
+  s.writeData(appId, ['B'], s.readData(appId).revision);
+  expect(s.servedVersion(appId)).toMatchObject({ state: 'served' });
+  expect(s.pageDecision(appId, s.epoch(appId), s.servedRevision(appId), 'reject').ok).toBe(true);
+  expect(s.readData(appId).body).toEqual({ a: 1 });
+  expect(s.recovery(appId)?.dataOnly).toBe(true);
+  const file = path.join(h.stateDir, 'state', 'project-app-keys.json');
+  const copy = JSON.parse(fs.readFileSync(file, 'utf8'));
+  copy.apps[appId].keys.data = {};
+  const replica = path.join(h.dir, 'replica.json');
+  fs.writeFileSync(replica, JSON.stringify(copy));
+  const peer = h.rebuild({ sandboxScope: () => 'personal', keyStore: new ProjectAppKeyStore({ filePath: replica }) });
+  expect(peer.servedVersion(appId)).toEqual({ state: 'copying' });
+});
+
+it('keeps the last distinct checkpoint on an identical save and rejects twice without mixing data', () => {
+  const { h, appId } = created();
+  const s = h.rebuild({ sandboxScope: () => 'personal' });
+  const save = (html: string, name: string) => {
+    expect(s.writeSource(appId, html, '').ok).toBe(true);
+    expect(s.writeData(appId, { name }, s.readData(appId).revision).ok).toBe(true);
+  };
+  save(HTML1, 'A');
+  save(HTML2, 'B');
+  expect(s.servedVersion(appId)).toMatchObject({ html: HTML2 });
+  const checkpoint = s.recovery(appId);
+  expect(s.writeSource(appId, HTML2, 'Repeated').ok).toBe(true);
+  expect(s.recovery(appId)).toEqual(checkpoint);
+  const c = HTML2 + '<p>C</p>';
+  save(c, 'C');
+  const reject = () => s.pageDecision(appId, s.epoch(appId), s.servedRevision(appId), 'reject');
+  expect(reject().ok).toBe(true);
+  expect(s.servedVersion(appId)).toMatchObject({ html: HTML2 });
+  expect(s.readData(appId).body).toEqual({ name: 'B' });
+  expect(reject().ok).toBe(true);
+  expect(s.servedVersion(appId)).toMatchObject({ html: HTML1 });
+  expect(s.readData(appId).body).toEqual({ name: 'A' });
+  for (const [index, name] of ['B', 'C'].entries()) {
+    const r = s.recovery(appId)!;
+    expect(s.restorePage(appId, r.change, r.data, r.saves[index].id).ok).toBe(true);
+    expect(s.servedVersion(appId)).toMatchObject({ html: HTML1 });
+    expect(s.readData(appId).body).toEqual({ name });
+  }
+});
+
+it('keeps the restored source available after an intentional erase without bringing the data back', () => {
+  const { h, appId } = created();
+  const s = h.rebuild({ sandboxScope: () => 'personal' });
+  s.writeSource(appId, HTML1, '');
+  s.writeData(appId, { a: 1 }, null);
+  s.writeSource(appId, HTML2, '');
+  expect(s.servedVersion(appId)).toMatchObject({ html: HTML2 });
+  const pair = s.recovery(appId)!;
+  expect(s.restorePage(appId, pair.change, pair.data).ok).toBe(true);
+  const reverse = s.recovery(appId)!;
+  const revoked = buildKeyRevoked({ appId, keyKind: 'data', gen: 1, at: new Date(h.now()).toISOString() })(
+    { physical: h.now() + 1, logical: 0, node: 'm_peer' }, 'm_peer')!;
+  h.records.push({ data: revoked, origin: 'm_peer' });
+  s.invalidate();
+  expect(s.servedVersion(appId)).toMatchObject({ html: HTML1 });
+  expect(s.readData(appId).body).toBeNull();
+  expect(s.recovery(appId)).toBeNull();
+  expect(s.restorePage(appId, reverse.change, reverse.data).ok).toBe(false);
+});
+
+it('restores a reviewed page only under its original scope and unchanged findings', () => {
+  const { h, appId } = created();
+  const s = h.rebuild({ sandboxScope: () => 'personal' });
+  const html = HTML1 + '<p>https://example.org</p>';
+  const pending = s.writeSource(appId, html, '');
+  expect(pending).toMatchObject({ error: 'review-version' });
+  if (pending.ok) throw Error('Missing review');
+  const review = { ...(pending.review as object), reason: 'The address is plain text.' };
+  expect(s.writeSource(appId, html, 'First', review).ok).toBe(true);
+  s.writeSource(appId, HTML2, '');
+  const pair = s.recovery(appId)!;
+  const shared = h.rebuild({ sandboxScope: () => 'shared' });
+  expect(shared.restorePage(appId, pair.change, pair.data).ok).toBe(false);
+  const restarted = h.rebuild({ sandboxScope: () => 'personal' });
+  expect(restarted.restorePage(appId, pair.change, pair.data).ok).toBe(true);
+  expect(restarted.servedVersion(appId)).toMatchObject({ html });
+});

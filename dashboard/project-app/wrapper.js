@@ -3,6 +3,9 @@
 // it renews on its OWN timer for the version it loaded, never because the frame asked.
 import { backoffDelay, renewDelay, acceptMessage, classifyKeyAnswer, safeConversationHref } from './wrapper-model.js';
 
+import { cardProofHeaders } from '../console/ui.js';
+import { sendAsOwner, PAGE_SIGNED_IN_WORDS } from '../console/owner-send.js';
+
 const $ = (id) => document.getElementById(id);
 const frame = $('app-frame');
 const appId = new URLSearchParams(location.search).get('app') || '';
@@ -10,11 +13,11 @@ const KEY_MESSAGE = 'instar-project-app-key';
 
 function bearer() { try { return localStorage.getItem('instar_token') || ''; } catch { return ''; } }
 
-async function post(path, body) {
+async function post(path, body, proof = cardProofHeaders()) {
   try {
     const r = await fetch(path, {
       method: 'POST', cache: 'no-store', credentials: 'same-origin',
-      headers: { Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json' },
+      headers: { ...proof, Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body ?? {}),
     });
     let json = null;
@@ -28,6 +31,8 @@ async function post(path, body) {
 const state = {
   meta: null,
   loadedSha: null,   // the version this frame load runs; renewal is bound to it
+  recovery: null,
+  activation: null,
   key: null,
   exp: 0,
   readySeen: false,  // the key is handed once per frame load, after the frame's ready
@@ -56,6 +61,11 @@ function drawBar(meta) {
 function stop(text) {
   state.stopped = true; clearTimer();
   state.key = null; state.loadedSha = null;
+  state.activation = null;
+  state.recovery = null;
+  $('saved-data').hidden = true;
+  $('btn-restore').hidden = true;
+  $('btn-disable').hidden = $('btn-reject').hidden = true;
   frame.removeAttribute('src');
   setStatus('');
   note(text);
@@ -73,7 +83,17 @@ async function load() {
   state.loading = true; clearTimer();
   try {
     if (!/^pa_[0-9a-f]{16}$/.test(appId)) { stop('There is no such app.'); return; }
-    const t = await post(`/project-apps/${appId}/ticket`, {});
+    const target = '/project-apps/' + appId + '/ticket';
+    let t = await post(target, {});
+    if (t.status === 403 && t.body?.error === 'owner-session-required') {
+      const signed = await sendAsOwner(async (_body, proof) => {
+        const r = await post(target, {}, proof);
+        return { status: r.status, data: r.body };
+      }, { signInFirst: true, title: 'Open this personal page', signedInWords: PAGE_SIGNED_IN_WORDS,
+        explain: 'This page can open only on your signed-in screen.' });
+      if (!signed) { stop('Open this page on your paired phone or a signed-in computer.'); return; }
+      t = { status: signed.status, body: signed.data };
+    }
     if (t.body?.meta) { state.meta = t.body.meta; drawBar(state.meta); }
     if (t.status === 401 || t.status === 403) { stop('Unlock the dashboard first, then open this app again from your project.'); return; }
     if (t.status === 409 && t.body?.error === 'not-served') {
@@ -82,12 +102,24 @@ async function load() {
     }
     if (t.status === 404) { stop('There is no such app.'); return; }
     if (t.status !== 200 || !t.body?.frameUrl) { failed(); return; }
-    const k = await post(`/project-apps/${appId}/key`, { contentSha: t.body.contentSha });
+    const k = await post(`/project-apps/${appId}/key`, { contentSha: t.body.contentSha, activation: t.body.activation });
     const verdict = classifyKeyAnswer(k.status, k.body);
     if (verdict === 'reload') { state.loading = false; schedule(0, load); return; }
     if (verdict === 'stopped') { stop('This app has nothing to run right now.'); return; }
     if (verdict !== 'ok') { failed(); return; }
     state.loadedSha = t.body.contentSha;
+    state.revision = t.body.revision;
+    state.recovery = t.body.recovery;
+    const picker = $('saved-data');
+    picker.replaceChildren(new Option('Previous save', ''));
+    for (const [index, item] of (state.recovery?.saves || []).entries()) {
+      picker.add(new Option('Before rejection ' + (index + 1) + ' · ' + new Date(item.at).toLocaleString(), item.id));
+    }
+    picker.hidden = picker.options.length < 2;
+    $('btn-restore').textContent = state.recovery?.dataOnly ? 'Recover saved data' : 'Restore page and data';
+    $('btn-restore').hidden = !state.recovery;
+    state.activation = t.body.activation;
+    $('btn-reject').hidden = $('btn-disable').hidden = !state.activation;
     state.key = k.body.key; state.exp = k.body.exp;
     state.readySeen = false; state.failures = 0; state.stopped = false;
     setStatus(''); note('');
@@ -109,7 +141,7 @@ async function renew() {
   state.timer = null;
   if (document.hidden || state.stopped) return;
   if (!state.loadedSha) { load(); return; }
-  const k = await post(`/project-apps/${appId}/key`, { contentSha: state.loadedSha });
+  const k = await post(`/project-apps/${appId}/key`, { contentSha: state.loadedSha, activation: state.activation });
   const verdict = classifyKeyAnswer(k.status, k.body);
   if (verdict === 'ok') {
     state.key = k.body.key; state.exp = k.body.exp; state.failures = 0;
@@ -118,7 +150,7 @@ async function renew() {
     schedule(renewDelay(state.exp, Date.now()), renew);
     return;
   }
-  if (verdict === 'reload') { state.key = null; load(); return; }
+  if (verdict === 'reload') { state.key = null; frame.removeAttribute('src'); load(); return; }
   if (verdict === 'stopped') { stop('This app has nothing to run right now.'); return; }
   failed();
 }
@@ -156,5 +188,22 @@ $('btn-conversation').addEventListener('click', () => {
   const href = safeConversationHref(state.meta?.conversationHref);
   if (href) location.href = href;
 });
+
+$('btn-restore').addEventListener('click', async () => {
+  const pair = state.recovery;
+  if (!pair || !confirm(pair.dataOnly ? 'Use the selected saved data with this page? The rejected version stays blocked.' : 'Restore the previous page and its saved data? You can reverse this change.')) return;
+  const result = await post('/project-apps/' + appId + '/restore', { change: pair.change, data: pair.data, save: $('saved-data').value || undefined });
+  if (result.status !== 200) { setStatus(result.body?.detail || 'The earlier page could not be restored.'); return; }
+  location.reload();
+});
+
+for (const answer of ['reject', 'disable']) {
+  $('btn-' + answer).addEventListener('click', async () => {
+    if (!state.activation || !confirm(answer === 'reject' ? (state.recovery && !state.recovery.dataOnly ? 'Block this version and restore the previous page and its data? You can recover later saves separately.' : 'Block this version? Its saved data will be kept.') : 'Stop this page?')) return;
+    const result = await post('/project-apps/' + appId + '/decision', { answer, activation: state.activation, revision: state.revision });
+    if (result.status !== 200) { setStatus(result.body?.detail || 'The decision could not be confirmed.'); return; }
+    location.reload();
+  });
+}
 
 load();

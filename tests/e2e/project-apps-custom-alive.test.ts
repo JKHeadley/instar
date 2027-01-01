@@ -35,8 +35,9 @@ const TOKEN = 'e2e-custom-token';
 const PIN = '246810';
 const HTML = '<!doctype html><title>Pipeline</title><p>ten made-up deals</p>';
 
-function boot(customOn: boolean) {
+function boot(customOn: boolean, personal = false) {
   const h = makeHarness({ dirs });
+  if (personal) h.source = h.rebuild({ sandboxScope: () => 'personal' });
   const sandbox = new ProjectAppSandbox({ source: h.source, hmacSecret: () => h.source.hmacSecret() });
   const stateDir = h.stateDir;
   for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
@@ -137,4 +138,17 @@ describe('custom project apps — production wiring', () => {
     expect((await request(app).get(`/project-apps/${id}/frame?t=x`).set('Sec-Fetch-Dest', 'iframe')).status).toBe(503);
     expect((await request(app).get(`/project-apps/${id}/api/data`)).status).toBe(503);
   });
+});
+
+it('runs a personal page while refusing the agent key at the owner ticket and key endpoints', async () => {
+  const { app, h } = boot(true, true);
+  const page = await agent(request(app).post('/project-apps')).send({ conversationKey: PROJECT, title: 'Example', specPath: CONVERGED_SPEC });
+  expect(page.status).toBe(201);
+  const url = '/project-apps/' + page.body.appId;
+  const write = await agent(request(app).put(url + '/source')).send({ html: HTML });
+  expect(write.status).toBe(200);
+  expect(h.source.servedVersion(page.body.appId)).toMatchObject({ state: 'served', html: HTML });
+  for (const action of ['ticket', 'key', 'decision', 'restore']) {
+    expect((await agent(request(app).post(url + '/' + action)).send({ contentSha: write.body.contentSha })).status).toBe(403);
+  }
 });

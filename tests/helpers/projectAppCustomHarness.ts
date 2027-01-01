@@ -86,6 +86,7 @@ export function makeHarness(opts: { limits?: ConstructorParameters<typeof Projec
   };
   // As server.ts wires it: which cards only the phone decides, and a stopped app's serve card reads as settled.
   svc.setPhoneOnlyCardCheck((cardId) => h.source.isVersionCard(cardId) === true);
+  svc.setAutomaticPageCheck?.((id, hash) => h.source.automaticCard(id, hash));
   svc.setStoppedAppCardCheck((cardId) => h.source.stoppedServeCard(cardId));
   return h;
 }

@@ -9,7 +9,7 @@
  *   - the on-disk ciphertext store `state/project-app-blobs/<appId>/<kind>/<keyGen>/<sha>`
  *     (12-byte nonce ‖ ciphertext ‖ tag), written on emit and read before the journal;
  *   - the Work Board's replicated cards: the owner's phone-presence approve on a server-written
- *     version card is the ONLY thing that makes a version run (foldServedVersion).
+ *     version card is required outside the checked personal frame (foldServedVersion).
  *
  * Writes (app creation, source and data revisions, summaries, version cards) happen ONLY on the
  * lease holder. Elsewhere a write answers 409 `not-lease-holder` naming the holder.
@@ -26,16 +26,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { HlcTimestamp } from '../core/HybridLogicalClock.js';
+import { createHash } from 'node:crypto';
 import type { CustomAppSource, CustomAppMeta, ServedVersion, SourceWriteResult } from './ProjectAppSandbox.js';
 import { ProjectAppKeyStore, type AppKeyKind } from '../core/ProjectAppKeys.js';
 import {
-  type UnionEntry, type BlobKind, type ChunkFields, type Revision,
+  type UnionEntry, type BlobKind, type PageSwitch, type ChunkFields, type Revision,
   PROJECT_APP_BLOB_STORE_KEY, chunkKey, prepareDocument, openChunk, reassemble, docHashes, decodeDocument, validateChunk,
   foldRevisions, isComplete, headRevision, newestCompleteRevision, checkWriteBase, checkWriteSize, admitBudget, budgetUsage,
   buildChunk, buildRevision, serializedLineBytes, sealText, openText, noteAad, summaryAad, utcDay, NOTE_MAX_CHARS, DAILY_BUDGET_DEFAULT,
 } from '../core/ProjectAppBlobStore.js';
 import {
-  foldServedVersion, foldRevokedKeys, foldSummary, foldAppDefs, matchApprovals, buildAppDef, buildVersionCard, buildSummary,
+  buildVersionAnswer, foldServedVersion, foldRevokedKeys, foldSummary, foldAppDefs, matchApprovals, buildAppDef, buildVersionCard, buildSummary,
   versionCardId, versionCardSupportLine, appDefKey, versionCardKey, summaryKey, CARD_PURPOSES, APP_TITLE_MAX,
   type AppDef, type SourceCandidate,
 } from '../core/ProjectAppCustomFold.js';
@@ -62,13 +63,22 @@ const BASE64_BLOB = 50 * 1024;
 
 /**
  * Plain-word findings on a new source version. Names patterns only, never quotes the code, and
- * never blocks: the owner reads them on the card and decides (Signal vs Authority).
+ * returns them for review before activation. The wider scope still uses the phone card.
  */
+function canSendDirectly(html: string): boolean {
+  return /\bRTCPeerConnection\b|\bwebkitRTCPeerConnection\b/.test(html);
+}
+
+function reviewId(appId: string, html: string, findings: string[]): string {
+  const sha = createHash('sha256').update(html).digest('hex');
+  return createHash('sha256').update(JSON.stringify([appId, sha, findings])).digest('hex');
+}
+
 export function checkAppVersion(html: string): string[] {
   const out: string[] = [];
   const urls = html.match(/\b(?:https?|wss?):\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi)?.filter((u) => !/^https?:\/\/www\.w3\.org$/i.test(u)) ?? [];
   if (urls.length) out.push(`This version mentions ${urls.length === 1 ? 'an outside web address' : `${urls.length} outside web addresses`}. The frame blocks outside requests, but ask your agent why they are there.`);
-  if (/\bRTCPeerConnection\b|\bwebkitRTCPeerConnection\b/.test(html)) out.push('This version opens a direct peer-to-peer connection (WebRTC), which can send data around the frame\'s limits.');
+  if (canSendDirectly(html)) out.push('This version opens a direct peer-to-peer connection (WebRTC), which can send data around the frame\'s limits.');
   const passwordInput = /<input\b[^>]*\btype\s*=\s*["']?password\b/i.test(html);
   const pinField = /\b(?:placeholder|name|id|aria-label|autocomplete)\s*=\s*["'][^"']*\b(?:password|passcode|pin|one-time-code|security code)\b/i.test(html)
     || /<label\b[^>]*>[^<]*\b(?:password|passcode|PIN)\b/i.test(html);
@@ -158,6 +168,8 @@ export interface ProjectAppCustomSourceDeps {
   holdsLease: () => boolean;
   leaseHolder: () => string | null;
   leaseEpoch: () => number;
+  /** Only the owner-gated, data-only frame qualifies. Other hosts retain the card. */
+  sandboxScope?: (appId: string) => 'personal' | 'shared' | 'sends' | 'spends' | 'unknown';
   /** The bound Chief of Staff projects (conversation key + title), null when it is off. */
   projects: () => Array<{ conversationKey: string; title: string }> | null;
   /** One message in the project conversation (a version card first opened). */
@@ -478,7 +490,7 @@ export class ProjectAppCustomSource implements CustomAppSource {
 
   private candidates(ix: Indexed, appId: string): Array<SourceCandidate & { rev: Revision }> {
     return ix.revisions.filter((r) => r.appId === appId && r.kind === 'source')
-      .map((r) => ({ id: r.id, contentSha: r.contentSha, hlc: r.hlc, complete: isComplete(r, ix.available), rev: r }));
+      .map((r) => ({ personal: r.personal === true && this.d.sandboxScope?.(appId) === 'personal', id: r.id, contentSha: r.contentSha, hlc: r.hlc, complete: isComplete(r, ix.available), rev: r }));
   }
 
   private servedView(appId: string) {
@@ -487,7 +499,27 @@ export class ProjectAppCustomSource implements CustomAppSource {
     if (!m) {
       this.foldCounts.served++;
       const cands = this.candidates(ix, appId);
-      m = { cands, view: foldServedVersion({ appId, records: ix.records, workBoard: ix.workBoard, isOwner: this.isOwner, candidates: cands }) };
+      m = { cands, view: foldServedVersion({ appId, records: ix.records, workBoard: ix.workBoard, isOwner: this.isOwner, candidates: cands,
+        pairedRejections: ix.revisions.flatMap(r => r.appId === appId && r.switchPage?.reject
+          ? [{ contentSha: r.switchPage.reject, hlc: r.hlc }] : []), }) };
+      const active = this.lastSwitch(ix, appId);
+      const selected = active?.switchPage?.select;
+      if (active && selected && !m.view.disabled && !m.view.deleted && this.d.sandboxScope?.(appId) === 'personal') {
+        const restored = cands.find(c => c.id === selected);
+        // A later ordinary approved source supersedes an undo. Never pair an
+        // incompletely copied selection with a different page.
+        const runningId = m.view.served?.id;
+        const newer = ix.revisions.findIndex(r => r.id === runningId) > ix.revisions.indexOf(active);
+        if (!newer && !restored) {
+          m.view.served = null;
+          m.view.newerApprovedCopying = true;
+        } else if (!newer && restored && !m.view.contents.get(restored.contentSha)?.rejected) {
+          m.view.served = restored.complete && (this.revokedView(ix).isRevoked(appId, 'data', active.keyGen)
+            || (isComplete(active, ix.available) && !!this.openRevision(ix, active)))
+            ? { ...restored, personal: true } : null;
+          m.view.newerApprovedCopying = !m.view.served;
+        }
+      }
       ix.memo.served.set(appId, m);
     }
     return { ix, cands: m.cands, view: m.view };
@@ -521,16 +553,18 @@ export class ProjectAppCustomSource implements CustomAppSource {
     if (memo !== undefined) return memo;
     this.foldCounts.epoch++;
     const { ix, cands, view } = this.servedView(appId);
+    // A partially copied personal source does not identify the page on screen.
     let ordinal = 0;
     for (let i = cands.length - 1; i >= 0; i--) {
       const d = view.contents.get(cands[i].contentSha);
-      if (d && d.approved && !d.rejected) { ordinal = i + 1; break; }
+      if ((cands[i].personal ? cands[i].id === view.served?.id : d?.approved) && !d?.rejected) { ordinal = i + 1; break; }
     }
     const ids = new Set(CARD_PURPOSES.map((p) => versionCardId(appId, p)));
     const answers = ix.records.filter((e) => e.data.recordType === 'project-app-version-answer' && e.data.appId === appId).length;
     const withdraws = ix.workBoard.filter((e) => e.data.recordType === 'tap' && e.data.action === 'withdraw-approval' && ids.has(String(e.data.cardId))).length;
     const approvals = this.approvals(ix, appId).length;
-    const e = 1 + ordinal + 1_000_000 * (answers + withdraws + approvals);
+    const restores = ix.revisions.filter(r => r.appId === appId && r.switchPage?.select).length;
+    const e = 1 + ordinal + 1_000_000 * (answers + withdraws + approvals + restores);
     ix.memo.epoch.set(appId, e);
     return e;
   }
@@ -539,6 +573,7 @@ export class ProjectAppCustomSource implements CustomAppSource {
     const ix = this.index();
     const head = headRevision(ix.revisions, appId, 'data');
     if (!head) return { body: null, revision: null };
+    if (this.revokedView(ix).isRevoked(appId, 'data', head.keyGen)) return { body: null, revision: head.id };
     const r = newestCompleteRevision(ix.revisions, appId, 'data', ix.available);
     const bytes = r ? this.openRevision(ix, r) : null;
     let body: unknown = null;
@@ -599,7 +634,7 @@ export class ProjectAppCustomSource implements CustomAppSource {
 
   // ── revisions ─────────────────────────────────────────────────────────────
 
-  private writeRevision(appId: string, kind: BlobKind, text: string, base: string | null, by: 'agent' | 'app', note?: string): { ok: true; revision: string; contentSha: string; bytes: number } | Refusal {
+  private writeRevision(appId: string, kind: BlobKind, text: string, base: string | null, by: 'agent' | 'app', note?: string, adoptedGen?: number, personal = false, switchPage?: PageSwitch): { ok: true; revision: string; contentSha: string; bytes: number } | Refusal {
     const bytes = Buffer.byteLength(text, 'utf8');
     const lim = { source: this.d.limits?.sourceBytes, data: this.d.limits?.dataBytes };
     const size = checkWriteSize(kind, bytes, { ...(lim.source ? { source: lim.source } : {}), ...(lim.data ? { data: lim.data } : {}) });
@@ -618,7 +653,7 @@ export class ProjectAppCustomSource implements CustomAppSource {
     }
     let sealedNote: { nonce: string; ct: string } | undefined;
     if (kind === 'source' && note) sealedNote = sealText(k.key, note.slice(0, NOTE_MAX_CHARS), noteAad(appId, k.gen));
-    const revFields = { appId, kind, keyGen: k.gen, contentSha: doc.contentSha, chunks: doc.chunks, bytes: doc.bytes, base, by, ...(sealedNote ? { note: sealedNote } : {}), epoch: this.d.leaseEpoch(), at };
+    const revFields = { ...(switchPage ? { switchPage } : {}), ...(adoptedGen ? { adoptedGen } : {}), ...(personal ? { personal: true as const } : {}), appId, kind, keyGen: k.gen, contentSha: doc.contentSha, chunks: doc.chunks, bytes: doc.bytes, base, by, ...(sealedNote ? { note: sealedNote } : {}), epoch: this.d.leaseEpoch(), at };
     const revBuild = buildRevision(revFields);
     const budget = this.d.limits?.dailyBudget ?? DAILY_BUDGET_DEFAULT;
     const incoming = builds.reduce((n, x) => n + this.probeBytes(x.build), 0) + this.probeBytes(revBuild);
@@ -638,8 +673,158 @@ export class ProjectAppCustomSource implements CustomAppSource {
 
   // ── source + the version card (§3.4) ──────────────────────────────────────
 
+  private personal(a: AppDef): boolean {
+    if (!this.d.ownerPersonKey() || this.d.sandboxScope?.(a.appId) !== 'personal'
+        || !this.d.projects()?.some(p => p.conversationKey === a.conversationKey) || !this.specOk(a.appId)) return false;
+    const { view } = this.servedView(a.appId);
+    return !view.deleted && !view.disabled;
+  }
+
+  /** Upgrade only an unchanged outstanding request, never a held, refused or superseded version. */
+  private adoptPending(a: AppDef, cardId: string, materialHash: string): void {
+    if (!this.personal(a)) return;
+    const { ix, view } = this.servedView(a.appId);
+    const rev = headRevision(ix.revisions, a.appId, 'source');
+    if (!rev || rev.personal || view.contents.get(rev.contentSha)?.rejected || view.served?.id === rev.id) return;
+    const binding = this.latestBinding(ix, cardId);
+    if (!binding || binding.materialHash !== materialHash || binding.contentSha !== rev.contentSha) return;
+    const bytes = this.openRevision(ix, rev);
+    if (!bytes) return;
+    const html = decodeDocument(bytes);
+    if (!checkAppVersion(html).length) this.saveSource(a.appId, html, 'Started the pending personal page.', Number(binding.gen));
+  }
+
+  private latestBinding(ix: Indexed, cardId: string) {
+    return ix.records.filter(e => e.data.recordType === 'project-app-version-card' && e.data.cardId === cardId
+      && e.data.purpose === 'serve').sort((a, b) => Number(b.data.gen) - Number(a.data.gen))[0]?.data;
+  }
+
+  automaticCard(cardId: string, hash: string): boolean {
+    const ix = this.index();
+    const id = this.versionCardApps(ix).get(cardId);
+    if (!id || versionCardId(id, 'serve') !== cardId) return false;
+    const binding = this.latestBinding(ix, cardId);
+    // Adoption is recorded with the source, independently of subsequent activations.
+    return !!binding && binding.materialHash === hash && ix.revisions.some(r => r.appId === id
+      && r.personal && r.adoptedGen === binding.gen && r.contentSha === binding.contentSha);
+  }
+
+  private lastSwitch(ix: Indexed, appId: string): Revision | undefined {
+    for (let i = ix.revisions.length - 1; i >= 0; i--) {
+      const rev = ix.revisions[i];
+      if (rev.appId === appId && rev.switchPage) return rev;
+    }
+    return undefined;
+  }
+
+  recovery(appId: string) {
+    const { ix, view } = this.servedView(appId);
+    const active = this.lastSwitch(ix, appId);
+    if (!view.served?.personal || !active?.switchPage?.previousSource
+        || (active.switchPage.select ?? active.id) !== view.served.id) return null;
+    const data = headRevision(ix.revisions, appId, 'data');
+    if (data && this.revokedView(ix).isRevoked(appId, 'data', data.keyGen)) return null;
+    const dataOnly = active.switchPage.previousSource === view.served.id;
+    // Preserve access to each displaced save across successive rejections.
+    const saves = dataOnly ? ix.revisions.filter(r => r.appId === appId && r.switchPage?.reject
+      && r.switchPage.previousData && !this.revokedView(ix).isRevoked(appId, 'data', r.keyGen))
+      .map(r => ({ id: r.id, at: r.at })).reverse() : [];
+    return { dataOnly, saves, change: active.id, data: data?.id ?? null };
+  }
+
+  restorePage(appId: string, change: unknown, data: unknown, save?: unknown) {
+    return this.returnToPair(appId, change, data, undefined, save);
+  }
+
+  private reviewedPage(prior: Revision, html: string): boolean {
+    if (canSendDirectly(html)) return false;
+    const findings = checkAppVersion(html);
+    if (!findings.length) return true;
+    if (!prior.personal || !prior.note) return false;
+    const key = this.keys.get(prior.appId, 'source', prior.keyGen);
+    const text = key && openText(key, prior.note, noteAad(prior.appId, prior.keyGen));
+    if (!text) return false;
+    try {
+      const decision = JSON.parse(text);
+      return decision?.id === reviewId(prior.appId, html, findings)
+        && typeof decision.reason === 'string' && !!decision.reason.trim();
+    } catch { return false; } // @silent-fallback-ok: an unreadable decision never authorizes restore.
+  }
+
+  private returnToPair(appId: string, change: unknown, data: unknown, reject?: string, save?: unknown) {
+    const a = this.app(appId);
+    const holder = this.notHolder(); if (holder) return holder;
+    const expected = this.recovery(appId);
+    if (!a || !this.personal(a) || !expected || change !== expected.change || data !== expected.data) {
+      return refuse(409, 'stale-page', 'The page or its data changed. Open the page again before restoring it.');
+    }
+    const { ix, view } = this.servedView(appId);
+    let pair = this.lastSwitch(ix, appId)!.switchPage!;
+    if (save !== undefined) {
+      const item = expected.saves.find(s => s.id === save);
+      if (!item) return refuse(409, 'missing-data', 'This saved version is no longer available.');
+      pair = { ...pair, previousData: ix.revisions.find(r => r.id === item.id)!.switchPage!.previousData };
+    }
+    if (reject && expected.dataOnly) {
+      // A data-only reversal describes saves, not the ancestry of the running code.
+      const entry = ix.revisions.find(r => r.id === view.served?.id);
+      if (!entry?.switchPage?.previousSource) return refuse(409, 'missing-page', 'The earlier page is unavailable.');
+      pair = entry.switchPage;
+    }
+    const prior = ix.revisions.find(r => r.appId === appId && r.kind === 'source' && r.id === pair.previousSource);
+    const html = prior && this.openRevision(ix, prior);
+    if (!prior || !html || !view.served || prior.contentSha === reject || view.contents.get(prior.contentSha)?.rejected || !this.reviewedPage(prior, decodeDocument(html))) {
+      return refuse(409, 'missing-page', 'The previous page is unavailable or no longer allowed to run.');
+    }
+    const saved = (id: string) => {
+      const r = ix.revisions.find(x => x.appId === appId && x.kind === 'data' && x.id === id);
+      return r && this.openRevision(ix, r);
+    };
+    const bytes = pair.previousData === null ? Buffer.from('null') : saved(pair.previousData);
+    if (!bytes || (expected.data && !saved(expected.data))) {
+      return refuse(409, 'missing-data', 'The saved data was erased or has not finished copying.');
+    }
+    const running = ix.revisions.find(r => r.id === view.served?.id);
+    if (!running || !this.openRevision(ix, running)) return refuse(409, 'missing-current', 'The current page has not finished copying.');
+    const text = decodeDocument(bytes);
+    try { JSON.parse(text); } catch { return refuse(409, 'unreadable', 'The earlier data cannot be read.'); }
+    const write = this.writeRevision(appId, 'data', text, expected.data, 'agent', undefined, undefined, false,
+      { previousSource: reject ? prior.id : view.served.id, previousData: expected.data, select: prior.id,
+        ...(reject ? { reject } : {}) });
+    if (!write.ok) return write;
+    return { ok: true as const, revision: write.revision };
+  }
+
+  pageDecision(appId: string, activation: number, revision: unknown, answer: 'reject' | 'disable') {
+    const owner = this.d.ownerPersonKey();
+    const v = this.servedVersion(appId);
+    if (!owner || !this.d.holdsLease() || v.state !== 'served' || !this.personalFrame(appId) || this.epoch(appId) !== activation || revision !== this.servedRevision(appId)) {
+      return refuse(409, 'page-changed', 'The page changed. Open it again before deciding.');
+    }
+    // Rejecting a replacement must not let older code open the replacement's data.
+    // A reverse restore can recover those writes, but cannot revive the rejected code.
+    const pair = this.recovery(appId);
+    const predecessor = this.index().revisions.find(r => r.id === revision)?.switchPage?.previousSource;
+    if (answer === 'reject' && pair && (!pair.dataOnly || predecessor)) {
+      return this.returnToPair(appId, pair.change, pair.data, v.contentSha);
+    }
+    const write = this.emitInto('record', 'answer:' + appId, buildVersionAnswer({
+      appId, contentSha: v.contentSha, answer, by: owner, via: 'console', at: new Date(this.now()).toISOString(),
+    }));
+    this.invalidate();
+    return write.ok ? { ok: true as const } : refuse(503, 'write-failed', 'The decision could not be saved.');
+  }
+
+  servedRevision(appId: string) { return this.servedView(appId).view.served?.id; }
+
+  personalFrame(appId: string): boolean { return this.servedView(appId).view.served?.personal === true; }
+
   /** PUT /project-apps/:appId/source. The route has checked the Bearer. */
-  writeSource(appId: string, html: unknown, note: unknown): SourceWriteOutcome | Refusal {
+  writeSource(appId: string, html: unknown, note: unknown, review?: unknown): SourceWriteOutcome | Refusal {
+    return this.saveSource(appId, html, note, undefined, review);
+  }
+
+  private saveSource(appId: string, html: unknown, note: unknown, adoptedGen?: number, review?: unknown): SourceWriteOutcome | Refusal {
     const a = this.app(appId);
     if (!a) return refuse(404, 'unknown-app');
     if (typeof html !== 'string' || !html.trim()) return refuse(400, 'html-required', 'The app\'s source is one HTML document.');
@@ -647,10 +832,32 @@ export class ProjectAppCustomSource implements CustomAppSource {
     const nh = this.notHolder(); if (nh) return nh;
     const ix = this.index();
     const head = headRevision(ix.revisions, appId, 'source');
-    const w = this.writeRevision(appId, 'source', html, head?.id ?? null, 'agent', typeof note === 'string' ? note.trim() : undefined);
-    if (!w.ok) return w;
+    const personal = this.personal(a) && !canSendDirectly(html);
+    if (personal && this.servedView(appId).view.contents.get(createHash('sha256').update(html).digest('hex'))?.rejected) {
+      return refuse(409, 'version-rejected', 'The owner already rejected this version.');
+    }
     const findings = checkAppVersion(html);
-    const card = this.openVersionCard(a, w.contentSha, w.bytes, findings, typeof note === 'string' ? note.trim() : '');
+    // Re-saving the running document must not displace the previous distinct page.
+    const current = personal && !adoptedGen ? this.servedVersion(appId) : null;
+    if (current?.state === 'served' && current.html === html && this.personalFrame(appId)) {
+      return { ok: true, revision: this.servedRevision(appId)!, contentSha: current.contentSha,
+        bytes: Buffer.byteLength(html, 'utf8'), findings, card: { state: 'none' } };
+    }
+    if (personal && findings.length) {
+      const id = reviewId(appId, html, findings);
+      const decision = review as { id?: unknown; reason?: unknown } | undefined;
+      const reason = typeof decision?.reason === 'string' ? decision.reason.trim() : '';
+      if (!reason || decision?.id !== id) return refuse(409, 'review-version',
+        'Read the page and the findings. Change the page or resubmit it with review.id and review.reason.', { findings, review: { id } });
+      const record = JSON.stringify({ id, reason, note: note ?? '' });
+      if (record.length > NOTE_MAX_CHARS) return refuse(400, 'long-review', 'Shorten the reason or the change note.');
+      note = record;
+    }
+    const w = this.writeRevision(appId, 'source', html, head?.id ?? null, 'agent', typeof note === 'string' ? note.trim() : undefined, adoptedGen, personal,
+      personal ? { previousSource: this.servedView(appId).view.served?.id ?? null,
+        previousData: headRevision(ix.revisions, appId, 'data')?.id ?? null } : undefined);
+    if (!w.ok) return w;
+    const card = personal ? { state: 'none' as const } : this.openVersionCard(a, w.contentSha, w.bytes, findings, typeof note === 'string' ? note.trim() : '');
     this.d.log?.({ event: 'custom-source-written', appId, card: card.state });
     return { ok: true, revision: w.revision, contentSha: w.contentSha, bytes: w.bytes, findings, card };
   }
@@ -692,7 +899,7 @@ export class ProjectAppCustomSource implements CustomAppSource {
     const serveRecs = ix.records.filter((e) => e.data.recordType === 'project-app-version-card' && e.data.appId === appId && e.data.purpose === 'serve');
     const existing = svc.view(cardId);
     const newest = serveRecs.sort((x, y) => Number(y.data.gen) - Number(x.data.gen))[0];
-    if (existing?.card.created && newest?.data.contentSha === contentSha && existing.card.materialHash === newest.data.materialHash) {
+    if (existing?.card.created && newest?.data.contentSha === contentSha && existing.card.materialHash === newest.data.materialHash && !this.automaticCard(cardId, existing.card.materialHash)) {
       return { state: 'none', cardId, reason: 'This version is already waiting for your phone.' };
     }
     const gen = serveRecs.reduce((m, e) => Math.max(m, Number(e.data.gen) || 0), 0) + 1;
@@ -759,7 +966,12 @@ export class ProjectAppCustomSource implements CustomAppSource {
       const v = svc.view(cardId);
       const card = v?.card;
       if (!card || !card.created || card.redacted || card.done) continue;
-      if (!card.approvalValid) continue;
+      if (!card.approvalValid) {
+        if (v?.status === 'needs-approval' && !card.personActed && !card.holds.length && !card.unknown.length && !card.archives.length) {
+          this.adoptPending(a, cardId, card.materialHash);
+        }
+        continue;
+      }
       const { ix, view } = this.servedView(a.appId);
       const approval = this.approvals(ix, a.appId).find((x) => x.binding.cardId === cardId && x.binding.purpose === 'serve' && x.binding.materialHash === card.materialHash);
       if (!approval) continue;

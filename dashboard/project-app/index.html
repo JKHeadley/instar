@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <title>Project app</title>
+<link rel="stylesheet" href="../console/console.css">
 <link rel="stylesheet" href="wrapper.css">
 </head>
 <body>
@@ -14,6 +15,10 @@
   <div id="bar-text"><span id="bar-title">Loading…</span><span id="bar-made"></span><span id="bar-warn">anything you type here goes to your agent</span></div>
   <div id="bar-status" aria-live="polite"></div>
   <div id="bar-actions">
+    <select id="saved-data" aria-label="Saved data to recover" hidden></select>
+    <button type="button" id="btn-restore" hidden>Restore page and data</button>
+    <button type="button" id="btn-reject" hidden>Reject version</button>
+    <button type="button" id="btn-disable" hidden>Stop page</button>
     <button type="button" id="btn-conversation" disabled>Conversation</button>
     <button type="button" id="btn-close">Close</button>
   </div>

@@ -54,6 +54,14 @@ describe('instruction sentences about the dashboard PIN', () => {
     expect(run().upgraded).toEqual([]);
   });
 
+  it('an agent that already has the newer sentences learns that the phone may show it', () => {
+    const file = path.join(projectDir, 'CLAUDE.md');
+    fs.writeFileSync(file, '# A\n\nThe owner gets the PIN by writing "fix dashboard" in the Attention topic; it comes to their private chat. NEVER write the PIN into a group or a shared chat.\n');
+    const m = new PostUpdateMigrator({ projectDir, stateDir: path.join(projectDir, '.instar'), port: 4042, hasTelegram: false, projectName: 'test' });
+    (m as unknown as { migrateResumeQueueTopicStopText(r: MigrationResult): void }).migrateResumeQueueTopicStopText({ upgraded: [], skipped: [], errors: [] });
+    expect(fs.readFileSync(file, 'utf-8')).toContain('their private chat then gets it, or says where their phone shows it. NEVER write the PIN');
+  });
+
   it('no section the update can add says it either', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'core', 'PostUpdateMigrator.ts'), 'utf-8');
     expect(src).not.toMatch(HANDS_IT_OUT);

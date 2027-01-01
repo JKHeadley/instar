@@ -284,7 +284,7 @@ export function matchApprovals(appId: string, records: UnionEntry[], workBoard: 
 // ── the served-version fold ─────────────────────────────────────────────────
 
 /** A source revision as the served fold needs it (from ProjectAppBlobStore's fold + completeness). */
-export interface SourceCandidate { id: string; contentSha: string; hlc: HlcTimestamp; complete: boolean; fenced?: boolean }
+export interface SourceCandidate { personal?: boolean; id: string; contentSha: string; hlc: HlcTimestamp; complete: boolean; fenced?: boolean }
 
 export interface ContentDecision { approved: boolean; rejected: boolean }
 
@@ -317,6 +317,7 @@ export function foldServedVersion(input: {
   records: UnionEntry[];
   workBoard: UnionEntry[];
   isOwner: IsOwner;
+  pairedRejections?: Array<{ contentSha: string; hlc: HlcTimestamp }>;
   candidates: SourceCandidate[];
 }): ServedView {
   const { appId } = input;
@@ -333,6 +334,7 @@ export function foldServedVersion(input: {
     if (a.binding.purpose === 'serve') push(sha, { hlc: a.hlc, kind: 'approve' });
     else if (a.binding.purpose === 'allow-again') push(sha, { hlc: a.hlc, kind: 'allow-again', cardHlc: a.binding.hlc });
   }
+  for (const r of input.pairedRejections ?? []) push(r.contentSha, { hlc: r.hlc, kind: 'reject' });
   for (const r of recs) if (r.d.recordType === 'project-app-version-answer' && r.d.answer === 'reject') push(r.d.contentSha as string, { hlc: r.hlc, kind: 'reject' });
 
   const contents = new Map<string, ContentDecision>();
@@ -362,7 +364,7 @@ export function foldServedVersion(input: {
   const disabled = sw.length > 0 && !sw[sw.length - 1].on;
   const deleted = approvals.some((a) => a.binding.purpose === 'delete-app');
 
-  const eligible = (c: SourceCandidate) => { const d = contents.get(c.contentSha); return !c.fenced && !!d && d.approved && !d.rejected; };
+  const eligible = (c: SourceCandidate) => { const d = contents.get(c.contentSha); return !c.fenced && !d?.rejected && (c.personal === true || d?.approved === true); };
   const sorted = [...input.candidates].sort((a, b) => compareHlc(a.hlc, b.hlc));
   let served: SourceCandidate | null = null; let newerApprovedCopying = false;
   if (!disabled && !deleted) {

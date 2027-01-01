@@ -15,6 +15,7 @@ review-iterations: 6
 review-completed-at: "2026-11-06T17:23:07.847Z"
 review-report: "docs/specs/reports/mobile-owner-presence-pin-convergence.md"
 cross-model-review: "codex-cli:gpt-6-astra"
+related-work-review-sha256: 609b0fdcf7bc2e8279bcfda5e2a1be297436f2b5f1a0a6b1e098795cc19bd4b0
 single-run-completable: true
 frontloaded-decisions: 14
 cheap-to-change-tags: 0
@@ -308,7 +309,7 @@ There is one user-facing notice, from the machine that revealed. If the phone's 
 
 The feature rides `mobilePairing.ownerPresence.enabled`, resolved through `resolveDevAgentGate`:
 
-- Omitted: live on development agents and dark on the fleet.
+- Omitted: Remote Desktop is live on development agents and dark on the fleet. The Dashboard PIN page is live wherever phone pairing is on: the owner's private chat only points to it when a paired phone can show the PIN now (`src/server/dashboardPinDelivery.ts`), and gets the PIN itself when none can.
 - Explicit true or false: wins.
 - It is read live, with no restart.
 - It is registered in `DEV_GATED_FEATURES`.
@@ -330,7 +331,7 @@ The rungs:
 
   Echo records PASS or FAIL for each step. This is tracked as an Echo commitment opened with the PR.
 - **physical-device check:** the simulator's keys are software, so the hardware claims need a real phone: a Face ID prompt on every unlock and reveal, a cancelled prompt sending nothing, and the PIN hidden in the app switcher and during screen recording. This is the one human step, and it is hardware-bound. After the dev-agent-live record passes, Echo asks the operator once, with one link, to run it on a TestFlight build. The operator is never the first to find a defect.
-- **fleet:** dark until the dev-agent-live record and the physical-device check pass and the graduation criterion holds. Graduation flips the default in its own reviewed PR. An operator can opt in with `true`, or turn it off live with `false`.
+- **fleet:** (Remote Desktop) dark until the dev-agent-live record and the physical-device check pass and the graduation criterion holds. Graduation flips the default in its own reviewed PR. An operator can opt in with `true`, or turn it off live with `false`.
 - **graduation criterion:** over a 14-day soak on development and opted-in agents, `featureEvidence` for featureId `mobilePairing.ownerPresence` shows `fired` ≥ 20 (so the error ratio means something) and `error` ≤ 0.05 (a reveal notice that didn't go out records `error`). Every `pin-revealed` row is preceded by a `pin-notice-sent`, `pin-notice-covered` or `pin-no-notice-channel` row for that phone. `refused` rows show only the expected codes.
 - **dark-window:** the fleet is dark from release until graduation; development agents are live from release.
 - **ladder:** mobilePairing.ownerPresence
@@ -387,3 +388,111 @@ This is code plus one optional config key.
 - `operatorSessionExpiresAt` is milliseconds on the phone path and ISO on the PIN path; the app reads both. Unifying on ISO is queued as feedback fb-51a654a6-270.
 - A simpler reveal rule (notify when possible, always audit, never block) was offered in review. It is not adopted: where a chat is reachable, a confirmed notice before the PIN leaves is cheap and is the owner's only live signal.
 - A biometry-only presence key (`.biometryCurrentSet`) would refuse the passcode. It is not adopted, because it would differ from every other presence use in the app and lock out owners without Face ID. §3 states the passcode limit instead.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-31T05:20:04Z",
+  "paths": [
+    "src/server/dashboardPinDelivery.ts",
+    "src/server/mobileOwnerPresenceRoutes.ts",
+    "src/tunnel/TunnelManager.ts",
+    "src/tunnel/TunnelNotifier.ts",
+    "src/core/dashboardPinSentenceText.ts"
+  ],
+  "keywords": [
+    "dashboard PIN",
+    "owner presence",
+    "private chat"
+  ],
+  "mergedLookbackHours": 336,
+  "sources": {
+    "open-projects": {
+      "coverage": "partial",
+      "limit": "Titles only.",
+      "evidence": "The live Work list was read by title. No project of its own is about the dashboard PIN; the owning project stands in the project registry below.",
+      "locator": "evidence:work-projects-read-20261230",
+      "matchCount": 0,
+      "matches": []
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "limit": "Specifications in the tree at aeb3a8708b2a, by the terms above.",
+      "evidence": "Specifications that name the owner check, the connection manager or the PIN in the private chat were listed; these three share a decision with this change.",
+      "locator": "repo:docs/specs/DASHBOARD_ACCESS_SPEC.md",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "DASHBOARD_ACCESS_SPEC",
+          "decision": "extend",
+          "reason": "It says how the dashboard link and the PIN reach the owner. The private message now names the page in the app when a paired phone can show the PIN."
+        },
+        {
+          "ref": "desktop-locked-proof-fixes",
+          "decision": "set-aside",
+          "reason": "It reads the same connection changes for Remote Desktop. That use is not changed."
+        },
+        {
+          "ref": "owner-approved-sensitive-action",
+          "decision": "reuse",
+          "reason": "It uses the Face ID setting for its own approval. That setting keeps its default; only the PIN page follows phone pairing."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "The eight open pull requests were read by changed file. None touches the listed files.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 0,
+      "matches": []
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "Commits of the last 14 days that changed one of the listed files or name the dashboard PIN in their title.",
+      "locator": "repo:aeb3a8708b2a",
+      "matchCount": 5,
+      "matches": [
+        {
+          "ref": "#5117",
+          "decision": "extend",
+          "reason": "It took the PIN out of the pinned group message. The private message was left as it was."
+        },
+        {
+          "ref": "#5129",
+          "decision": "extend",
+          "reason": "It stopped agents from writing the PIN beside the link. The same sentences now also name the page in the app."
+        },
+        {
+          "ref": "#5533",
+          "decision": "reuse",
+          "reason": "It worded the notice that the PIN was shown on a phone. That notice is not changed."
+        },
+        {
+          "ref": "#5211",
+          "decision": "set-aside",
+          "reason": "It slowed repeated tries for a lost connection. When a try is made is not changed."
+        },
+        {
+          "ref": "#5702",
+          "decision": "set-aside",
+          "reason": "It asks for a permanent address again sooner. When a try is made is not changed."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "The registry was searched for the dashboard PIN, the owner check, Face ID and the tunnel. One active record owns the subject.",
+      "locator": "evidence:projects-read-20261230",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "identity-security-levels",
+          "decision": "extend",
+          "reason": "It owns how the owner proves who they are, and read this change."
+        }
+      ]
+    }
+  }
+}
+```

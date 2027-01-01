@@ -22,7 +22,7 @@
 - Every use and every refusal is written to an audit file. The PIN, the pass and the codes are never written there, or to any log. A test checks this.
 - If the agent has no real PIN right now, for example because its secure store couldn't be read at start-up, the page says so. It never shows a placeholder as if it were the PIN.
 - The browser dashboard still asks for its PIN exactly as before.
-- On agents other than development agents, this stays off until it has passed its checks, including a test on a real iPhone. An update therefore takes nothing away from anyone.
+- On agents other than development agents, Remote Desktop with Face ID stays off until it has passed its checks, including a test on a real iPhone. The PIN page is on wherever phone pairing is on. So the agent no longer needs to write the PIN into your private chat when your phone can show it. Where no phone can, it still does, so nobody is locked out.
 
 **What you need to decide.** Nothing beyond the operator's own request. Two things are worth knowing:
 

@@ -21,6 +21,7 @@ import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { wireOwnerRecordStore, resetOwnerRecordWiringForTests, ownerRecordRouteDeps } from '../../src/core/ownerRecordWiring.js';
 import * as ownerRecordWiring from '../../src/core/ownerRecordWiring.js';
 import { OWNER_RECORD_LOCAL_KEY_FILE } from '../../src/core/ownerRecordLocalKey.js';
+import { phoneShowsPin } from '../../src/server/dashboardPinDelivery.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -91,6 +92,17 @@ async function becomeFirst(c: ReturnType<typeof setup>, p: Phone) {
 }
 
 describe('the first approver on a lone agent (§3)', () => {
+  it('the first phone comes to the Dashboard PIN page without the PIN: nothing on the way asks for it', async () => {
+    const c = setup();
+    const cfg = c.config as unknown as { dashboardPin: string; developmentAgent: boolean; mobilePairing: Record<string, unknown>; tunnel: unknown };
+    Object.assign(cfg, { dashboardPin: '271828', developmentAgent: false, mobilePairing: { enabled: true, multiRoute: { enabled: false } }, tunnel: { enabled: true, type: 'named', hostname: HOST } });
+    (c.svc.deps as { tunnel?: unknown }).tunnel = () => ({ lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' } });
+    const phone = c.pair();
+    expect(phoneShowsPin(c.svc, c.config, '271828')).toBe(false); // paired, but it may not approve yet
+    await becomeFirst(c, phone);
+    expect(phoneShowsPin(c.svc, c.config, '271828')).toBe(true);
+    expect(c.dms.map((d) => d.text).join('\n')).not.toContain('271828');
+  });
 
   it('requires recorded private-chat pairing before sending a first-approver code', async () => {
     const c = setup();
