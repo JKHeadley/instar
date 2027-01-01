@@ -255,6 +255,103 @@ describe('install flow', () => {
     expect(before).toContain('This will:');
     expect(after).toContain('This creates a new agent');
   });
+
+  it('ends calmly when a person stops at a question and goes on there later', async () => {
+    const states = buildInstallFlow(context());
+    const firstPrompts: string[] = [];
+    const printed: string[] = [];
+    const abortError = new Error('aborted');
+    abortError.name = 'AbortError';
+    const status = await runInstallFlow({
+      states,
+      progress: newInstallProgress(INSTALL_INITIAL_STATE),
+      save,
+      handlers: okHandlers([]),
+      io: {
+        interactive: true,
+        print: (text) => { printed.push(text); },
+        ask: async (prompt) => {
+          firstPrompts.push(prompt);
+          if (firstPrompts.length === 1) return 'scout';
+          throw abortError;
+        },
+      },
+    }).catch((error: unknown) => error);
+    expect(status).toBe('needs-answers');
+    expect(printed).toContain('  Setup stopped. Your progress is saved. Run the same install command again to continue.');
+    const savedProgress = saved[saved.length - 1];
+    expect(savedProgress.cursor).toBe('agent-purpose');
+    expect(savedProgress.answers).toMatchObject({ agentName: 'scout' });
+
+    const resumedPrompts: string[] = [];
+    const resumeAnswers = ['help me', 'yes'];
+    const resumed = await runInstallFlow({
+      states,
+      progress: savedProgress,
+      save,
+      handlers: okHandlers([]),
+      io: {
+        interactive: true,
+        print: () => {},
+        ask: async (prompt) => {
+          resumedPrompts.push(prompt);
+          return resumeAnswers[resumedPrompts.length - 1];
+        },
+      },
+    });
+    expect(resumed).toBe('complete');
+    expect(resumedPrompts).not.toContain(firstPrompts[0]);
+    expect(resumedPrompts[0]).toBe(firstPrompts[1]);
+  });
+
+  it('ends calmly at the first question and asks it again later', async () => {
+    const stopped = Object.assign(new Error('aborted'), { name: 'AbortError' });
+    const printed: string[] = [];
+    const run = (ask: () => Promise<string>, progress = newInstallProgress(INSTALL_INITIAL_STATE)) => runInstallFlow({
+      states: buildInstallFlow(context()), progress, save, handlers: okHandlers([]),
+      io: { interactive: true, print: (text) => { printed.push(text); }, ask },
+    });
+    expect(await run(async () => { throw stopped; }).catch((error: unknown) => error)).toBe('needs-answers');
+    expect(saved[saved.length - 1].cursor).toBe('agent-name');
+    expect(printed[printed.length - 1]).toBe('  Setup stopped. Your progress is saved. Run the same install command again to continue.');
+    const answers = ['scout', 'help me', 'yes'];
+    expect(await run(async () => answers.shift()!, saved[saved.length - 1])).toBe('complete');
+  });
+
+  it('does not claim a save that failed', async () => {
+    const printed: string[] = [];
+    await expect(runInstallFlow({
+      states: buildInstallFlow(context()), progress: newInstallProgress(INSTALL_INITIAL_STATE), handlers: okHandlers([]),
+      save: (p) => { if (p.status === 'needs-answers') throw new Error('disk full'); },
+      io: { interactive: true, print: (text) => { printed.push(text); }, ask: async () => { throw Object.assign(new Error('aborted'), { name: 'AbortError' }); } },
+    })).rejects.toThrow('disk full');
+    expect(printed.join()).not.toContain('Your progress is saved');
+  });
+
+  it('names the way on without the restart option when that option started the install', async () => {
+    const printed: string[] = [];
+    const status = await runInstallFlow({
+      states: buildInstallFlow(context()), progress: newInstallProgress(INSTALL_INITIAL_STATE), save, handlers: okHandlers([]), restarted: true,
+      io: { interactive: true, print: (text) => { printed.push(text); }, ask: async () => { throw Object.assign(new Error('aborted'), { name: 'AbortError' }); } },
+    }).catch((error: unknown) => error);
+    expect(status).toBe('needs-answers');
+    expect(printed[printed.length - 1]).toBe('  Setup stopped. Your progress is saved. To continue, run the install command again without --restart.');
+  });
+
+  it('passes on an unexpected error while asking', async () => {
+    const boom = new TypeError('broken stream');
+    await expect(runInstallFlow({
+      states: buildInstallFlow(context()),
+      progress: newInstallProgress(INSTALL_INITIAL_STATE),
+      save,
+      handlers: okHandlers([]),
+      io: {
+        interactive: true,
+        print: () => {},
+        ask: async () => { throw boom; },
+      },
+    })).rejects.toBe(boom);
+  });
 });
 
 describe('install ledger', () => {

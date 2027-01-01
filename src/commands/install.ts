@@ -1053,6 +1053,7 @@ export async function runInstallCommand(options: InstallCommandOptions): Promise
       handlers: buildInstallHandlers(defaultEnv(interactive)),
       io,
       preset: presetFromAnswers(answersFile, options.yes === true),
+      restarted: options.restart === true,
     });
   } finally {
     SafeFsExecutor.safeRmSync(lock, { force: true, operation: 'install lock release' });
