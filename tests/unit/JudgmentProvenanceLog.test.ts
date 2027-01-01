@@ -7,7 +7,7 @@
  * sampling (arbiter rows always written), outcome annotation, retention sweep
  * via SafeFsExecutor, and readRedacted limit/sinceMs filters.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -283,6 +283,124 @@ describe('retention sweep (SafeFsExecutor.safeUnlink — tmpdir is outside the s
     expect(fs.existsSync(staleFile)).toBe(false);
     expect(fs.existsSync(strayFile)).toBe(true);
     expect(fs.existsSync(path.join(tmpDir, `${TODAY}.jsonl`))).toBe(true);
+  });
+});
+
+describe('a deletion clears the text that checks were shown', () => {
+  const clear = (log: JudgmentProvenanceLog) => (log as { clearJudgedText?(): void }).clearJudgedText?.();
+  const judged = (words: string, at: number) => decisionInput({
+    decisionPoint: 'topic-intent-extract',
+    context: { topicId: 7, captureVersion: 'judged-input-v1', _contentFull: { judged: { at, input: { message: words }, answer: `it says ${words}` } } },
+  });
+  const other = decisionInput({ context: { note: 'the green ladder\u2028stays', _contentFull: { replayParts: { message: 'a blue bucket' } } } });
+  const files = () => fs.readdirSync(tmpDir).sort();
+  const text = () => files().map((f) => fs.readFileSync(path.join(tmpDir, f), 'utf-8')).join('');
+
+  it('written rows, waiting rows and a late answer lose it; every other row stays as it was', async () => {
+    const log = makeLog();
+    log.recordDecision(judged('the violet kettle', T0));
+    log.recordDecision(other);
+    await log.flush();
+    const [, untouched] = text().split('\n');
+    fs.writeFileSync(path.join(tmpDir, '2026-07-08.jsonl'), `${JSON.stringify(readDayRows()[0])}\n{"contextFull":{"_contentFull":{"judged":{"input":{"message":"a torn kettle\n`);
+
+    log.recordDecision(judged('a waiting kettle', T0));
+    clear(log);
+    log.recordDecision(judged('a late kettle', T0));
+    fakeNow = T0 + 5 * 60_000;
+    log.recordDecision(judged('a kettle read just before', fakeNow));
+    fakeNow = T0 + 11 * 60_000;
+    log.recordDecision(judged('a fresh lantern', fakeNow));
+    await log.close();
+
+    expect(text()).not.toContain('kettle');
+    expect(files()).toEqual(['2026-07-08.jsonl', `${TODAY}.jsonl`]);
+    expect(text().split('\n')).toContain(untouched);
+    const rows = readDayRows();
+    expect(rows).toHaveLength(6);
+    expect(rows[0]).toMatchObject({ decisionPoint: 'topic-intent-extract', decision: 'spawn', contextFull: { topicId: 7, captureVersion: 'capture-cleared' } });
+    expect(rows[5].contextFull).toMatchObject({ _contentFull: { judged: { answer: 'it says a fresh lantern' } } });
+  });
+
+  it('one that could not finish is carried out at the next start', async () => {
+    const log = makeLog();
+    log.recordDecision(judged('the violet kettle', T0));
+    await log.flush();
+    const first = path.join(tmpDir, '2026-07-08.jsonl');
+    const second = path.join(tmpDir, `${TODAY}.jsonl`);
+    fs.copyFileSync(second, first);
+    const inTheWay = [`${first}.clearing`, path.join(tmpDir, 'clear-judged-text')];
+    for (const dir of inTheWay) fs.mkdirSync(dir);
+    const free = (dir: string) => SafeFsExecutor.safeRmSync(dir, { recursive: true, operation: 'tests/unit/JudgmentProvenanceLog.test.ts:clearing' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      clear(log);
+      await log.close();
+      // The first day is blocked; the second one is cleared all the same.
+      expect(fs.readFileSync(second, 'utf-8')).not.toContain('kettle');
+      expect(fs.readFileSync(first, 'utf-8')).toContain('kettle');
+      // The next try writes the mark that could not be written before.
+      free(inTheWay[1]);
+      vi.advanceTimersByTime(30_000);
+      await log.close();
+      expect(fs.statSync(inTheWay[1]).isFile()).toBe(true);
+    } finally { vi.useRealTimers(); }
+    free(inTheWay[0]);
+    await makeLog().close();
+    expect(text()).not.toContain('kettle');
+    expect(files()).toEqual(['2026-07-08.jsonl', `${TODAY}.jsonl`]);
+    await makeLog().close();
+    expect(readDayRows()).toHaveLength(1);
+  });
+
+  it('one that could not finish goes on by itself, also when a day is removed meanwhile', async () => {
+    const log = makeLog();
+    log.recordDecision(judged('the violet kettle', T0));
+    await log.flush();
+    const day = path.join(tmpDir, `${TODAY}.jsonl`);
+    const removed = path.join(tmpDir, '2026-07-08.jsonl');
+    fs.symlinkSync(path.join(tmpDir, 'nowhere'), removed);
+    fs.mkdirSync(`${day}.clearing`);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      clear(log);
+      await log.close();
+      vi.advanceTimersByTime(30_000);
+      await log.close();
+      SafeFsExecutor.safeRmSync(`${day}.clearing`, { recursive: true, operation: 'tests/unit/JudgmentProvenanceLog.test.ts:clearing' });
+      // The second wait is twice as long as the first.
+      vi.advanceTimersByTime(59_999);
+      await log.close();
+      expect(fs.readFileSync(day, 'utf-8')).toContain('kettle');
+      vi.advanceTimersByTime(1);
+      await log.close();
+      expect(fs.readFileSync(day, 'utf-8')).not.toContain('kettle');
+    } finally { vi.useRealTimers(); }
+    expect(files()).toEqual(['2026-07-08.jsonl', `${TODAY}.jsonl`]);
+  });
+
+  it('a try that still waits ends with the next deletion that succeeds, and text kept later stays', async () => {
+    const log = makeLog();
+    log.recordDecision(judged('the violet kettle', T0));
+    await log.flush();
+    const day = path.join(tmpDir, `${TODAY}.jsonl`);
+    fs.mkdirSync(`${day}.clearing`);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      clear(log);
+      await log.close();
+      for (const wait of [30_000, 60_000, 120_000, 240_000, 480_000]) { vi.advanceTimersByTime(wait); await log.close(); }
+      SafeFsExecutor.safeRmSync(`${day}.clearing`, { recursive: true, operation: 'tests/unit/JudgmentProvenanceLog.test.ts:clearing' });
+      clear(log);
+      await log.close();
+      fakeNow = T0 + 11 * 60_000;
+      log.recordDecision(judged('a fresh lantern', fakeNow));
+      await log.close();
+      vi.advanceTimersByTime(960_000);
+      await log.close();
+    } finally { vi.useRealTimers(); }
+    expect(fs.readFileSync(day, 'utf-8')).not.toContain('kettle');
+    expect(readDayRows()[1].contextFull).toMatchObject({ _contentFull: { judged: { answer: 'it says a fresh lantern' } } });
   });
 });
 

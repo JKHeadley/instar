@@ -10831,6 +10831,7 @@ export class AgentServer {
         telegramLogPath: () => telegram?.getLogPath() ?? null,
         slack: (options.slack ?? null) as never,
         appStore: appStore as never,
+        clearJudgedText: () => options.judgmentProvenance?.clearJudgedText(),
         identity: {
           machineId: selfId,
           // With no team record, the same owner the Work Board uses (routes.ts workBoardOwnerKey): the registry's owner, else

@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-deleted-words-leave-the-decision-log",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T18:31:50.989Z",
+  "artifactPath": "upgrades/side-effects/group-deleted-words-leave-the-decision-log.md",
+  "artifactSha256": "336089bdc3b85df082186c4a62c00eca58305a9a919f9790e708efc845017092",
+  "coveredFiles": [
+    "src/core/JudgmentProvenanceLog.ts",
+    "src/core/judgedInputCapture.ts",
+    "src/data/awareness/tone-gate-replay-input.md",
+    "src/intentAlignment/SealedQuotes.ts",
+    "src/intentAlignment/runtime.ts",
+    "src/server/AgentServer.ts",
+    "tests/e2e/intent-alignment-alive.test.ts",
+    "tests/integration/stop-gate-replay-input-provenance.test.ts",
+    "tests/unit/JudgmentProvenanceLog.test.ts",
+    "tests/unit/intent-alignment-records.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It removes stored text after a deletion and touches how the log is rewritten on disk. Identity and Security read the code in several rounds, asked for repairs in two of them and read the result. The constitution check led to a slower retry.",
+  "eli16Path": "upgrades/side-effects/deleted-words-leave-the-decision-log.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-deleted-words-leave-the-decision-log.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "98aa750841731a96c1088e678493bca9430f698c71070a5ba60f396ea123f422",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T18:31:51.600Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Each deletion starts one clearing. A clearing that is not complete is tried again until it is, with waits that double from 30 seconds to one hour. Only one try waits at a time, and it ends when a clearing succeeds."
+  }
+}

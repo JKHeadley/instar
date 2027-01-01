@@ -1,0 +1,141 @@
+{
+  "ts": "2027-01-01T18:32:15.875Z",
+  "slug": "group-deleted-words-leave-the-decision-log",
+  "headCommit": "cbd4f823e29f25cac71eb892cf5b86a570446d82",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 141,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/JudgmentProvenanceLog.ts",
+      "src/core/judgedInputCapture.ts",
+      "src/data/awareness/tone-gate-replay-input.md",
+      "src/intentAlignment/SealedQuotes.ts",
+      "src/intentAlignment/runtime.ts",
+      "src/server/AgentServer.ts"
+    ],
+    "addedLines": 135,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "98aa750841731a96c1088e678493bca9430f698c71070a5ba60f396ea123f422",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Each deletion starts one clearing. A clearing that is not complete is tried again until it is, with waits that double from 30 seconds to one hour. Only one try waits at a time, and it ends when a clearing succeeds."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It removes stored text after a deletion and touches how the log is rewritten on disk. Identity and Security read the code in several rounds, asked for repairs in two of them and read the result. The constitution check led to a slower retry.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T18-31-50-989Z-group-deleted-words-leave-the-decision-log-793fafde.json",
+      "hash": "b9684dddf08fe8537f1202c4ae719152317d8c66",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-deleted-words-leave-the-decision-log.md",
+      "hash": "e19c12e114638c354e8a957b6ff8489c3334cc5f",
+      "stagedHash": "e19c12e114638c354e8a957b6ff8489c3334cc5f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 172
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 62
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 93
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 185
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 121
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 238
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 105
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 982
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/JudgmentProvenanceLog.ts",
+        "added": 118,
+        "deleted": 0,
+        "baseBlob": "2703fcad6d3ef319c35225240f5d28caed62ae88",
+        "stagedBlob": "5bcc26acb26f9140cddd6694ce00936285b6978e"
+      },
+      {
+        "path": "src/core/judgedInputCapture.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "ea4898ddffa2791b7325f269559c1b5c518cde00",
+        "stagedBlob": "e3f51dc69b9ac690c8269883ab7eef8c0d664be2"
+      },
+      {
+        "path": "src/data/awareness/tone-gate-replay-input.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "634fdd257c656ce7430c51708f7275cb0391a2e0",
+        "stagedBlob": "047c7304a499fc159001d3ac274f775b4db29c07"
+      },
+      {
+        "path": "src/intentAlignment/SealedQuotes.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "ce9039447368a619ecc0cbd3c7ab0833547295d7",
+        "stagedBlob": "3839e5e036fa5245df501400dbe3c04f79b075bf"
+      },
+      {
+        "path": "src/intentAlignment/runtime.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "d85ea1bd8d73c91ef836909ee0d1a3b96b4040f4",
+        "stagedBlob": "a93932af9b8ee23c5d9fa3cafbbd70857fa0ca77"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "586a1d38e3a6186c9a21e0be2764babafce4e37a",
+        "stagedBlob": "451708be2fe86e523d6f3dba8e3a040d08a3a758"
+      }
+    ]
+  }
+}

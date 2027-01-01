@@ -12,7 +12,7 @@ review-convergence: "2026-12-03T05:16:03.633Z"
 review-iterations: 8
 review-completed-at: "2026-12-03T05:16:03.633Z"
 review-report: "docs/specs/reports/user-intent-alignment-convergence.md"
-related-work-review-sha256: ba70c71445ce10976759afe946c412e85f289dbb0696e66fe60b35bcaaf78e06
+related-work-review-sha256: 316a30a3faae6a2f112fb8972be9a63ac5f54a80f392e05eaa5ae0f973f3a218
 cross-model-review: "codex-cli:gpt-6.2-astra"
 single-run-completable: true
 frontloaded-decisions: 6
@@ -138,7 +138,7 @@ The full pass updates one standing owner-only document (`POST /docs`, stable lin
 ### 11. Privacy and invariants
 
 - **Audience rule.** Words and read results from a place reach a reader only if that reader could already read the place. Merged requests show only to readers of all sources.
-- **Deleted words stay deleted.** A source deleted or erased through its conversation's delete path has its key destroyed (§2); a tombstone keyed by its full source key (provider, account, conversation, native message id) keeps coverage from re-creating it, so a deleted message never matches another conversation's message with the same id.
+- **Deleted words stay deleted.** A source deleted or erased through its conversation's delete path has its key destroyed (§2); a tombstone keyed by its full source key (provider, account, conversation, native message id) keeps coverage from re-creating it, so a deleted message never matches another conversation's message with the same id. The decision log drops with it every text its model checks were shown, and their answers (`_contentFull.judged`), on each machine the deletion reaches: one question holds words of several messages, so it goes from all rows, while the rows stay. A clearing that a restart cuts short is finished at the next start, as long as its mark could be written to disk. A check that answers after the deletion keeps no text. Every other private copy in that log (`_contentFull`) is not covered: what the message check, the stop check, the completion-claim check and the first-decision checks were shown. They go with the log's regular cleanup.
 - **Never an approval.** `answer-or-approval` is a signal only; no gate, card, authorization or action consumes it. The review never treats a chat reply as approval of anything.
 - **Never credentials or money.** It never asks for, stores unscrubbed, moves or acts on a credential or payment; such requests are recorded and routed like others.
 - **All text is data** to the judges; a requester's words affect only that requester's records.

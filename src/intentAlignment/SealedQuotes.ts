@@ -88,7 +88,12 @@ export class SourceKeyStore {
   private caughtUp = false;
 
   /** `withdrawn` names the sources the ledger knows as withdrawn; it throws while the ledger cannot be read. */
-  constructor(stateDir: string, private readonly withdrawn: () => Iterable<string> = () => []) {
+  constructor(
+    stateDir: string,
+    private readonly withdrawn: () => Iterable<string> = () => [],
+    /** Called before a key is destroyed for the first time here: other copies of the words go too. */
+    private readonly onRevoke: () => void = () => {},
+  ) {
     this.dir = path.join(stateDir, 'intent-alignment-keys');
     this.revokedPath = path.join(this.dir, 'revoked.json');
   }
@@ -192,6 +197,7 @@ export class SourceKeyStore {
   revoke(sourceKey: string): void {
     const id = sourceKeyId(sourceKey);
     const unsaved = this.unsavedKey(id);
+    if (!SourceKeyStore.unsaved.has(unsaved) && !fs.existsSync(this.mark(id))) this.onRevoke();
     SourceKeyStore.unsaved.add(unsaved);
     SourceKeyStore.held.delete(this.file(id));
     try {

@@ -141,6 +141,8 @@ export interface RuntimeDeps {
   fetchImpl?: typeof fetch;
   jevShadow?: (state: string, incumbent: boolean) => void;
   now?: () => number;
+  /** A deletion reached this machine: the decision log drops the text its checks were shown. */
+  clearJudgedText?: () => void;
   /** Testing: run timers? Production true. */
   timers?: boolean;
 }
@@ -169,7 +171,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
   const enabled = () => resolveDevAgentGate(cfg().enabled, d.config);
   const seams = serverSeams;
   const store = new IntentStore({ stateDir: d.config.stateDir, machineId: d.machineId, now, emit: seams?.emit as never, loadReplicas: seams?.loadReplicas });
-  const keys = new SourceKeyStore(d.config.stateDir, () => store.withdrawn());
+  const keys = new SourceKeyStore(d.config.stateDir, () => store.withdrawn(), () => d.clearJudgedText?.());
   const exchange = seams?.meshSend && seams.ownPrivateKey && seams.publicKeyOf && seams.peers
     ? new SourceKeyExchange({ keys, ownPrivateKey: seams.ownPrivateKey, publicKeyOf: seams.publicKeyOf, peers: seams.peers, send: (m, c) => seams.meshSend!(m, c) })
     : null;
@@ -380,8 +382,9 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
   }
   if (d.appStore) {
     unsub.push(d.appStore.addAppendListener(((ev: { kind?: string; conversationKey?: string } & Record<string, unknown>, how: { replicated: boolean }) => {
-      if (how.replicated) return; // only events this machine accepted
       try {
+        if (ev.kind === 'tombstone') d.clearJudgedText?.(); // also for a deletion made on another machine
+        if (how.replicated) return; // only events this machine accepted
         if (ev.kind === 'tombstone' && typeof ev.conversationKey === 'string') { forgetConversation(appConversationKey(ev.conversationKey)); return; }
         const row = fromApp(ev as never); if (row) intake.accept(row);
       } catch { /* @silent-fallback-ok — intake never affects delivery */ }

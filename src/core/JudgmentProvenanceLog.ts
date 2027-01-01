@@ -24,6 +24,7 @@
  *  - async buffered appends only (never a sync write on a hot path);
  *  - per-row byte clamp 64KB (oversized context is truncated, flagged, never
  *    dropped silently).
+ * A deletion also clears the text that model checks were shown (`clearJudgedText`).
  * Config: retention (default 14 days) and deterministic sampling (default 1.0
  * during Increment-1 soak; 0.1 from Increment 2).
  *
@@ -78,6 +79,24 @@ export function dropAnswerHead(row: { contextRedacted?: unknown }): void {
 /** Flush the append buffer at this many rows or this many ms, whichever first. */
 const FLUSH_MAX_ROWS = 50;
 const FLUSH_INTERVAL_MS = 1_000;
+
+/** A clearing that is not finished leaves this file, so that the next start carries it out. */
+const CLEAR_MARK = 'clear-judged-text';
+/** A question can have been put together just before the deletion: copies made this soon after it stay out too. */
+const CLEAR_QUIET_MS = 10 * 60_000;
+const CLEAR_RETRY_MS = 30_000;
+/** Each further try waits twice as long, at most this long, so a lasting disk fault costs one pass an hour. */
+const CLEAR_RETRY_MAX_MS = 3_600_000;
+
+/** The same context without the text a check was shown and its answer. Null when it holds none. */
+function withoutJudgedText(value: unknown): Record<string, unknown> | null {
+  const context = value as Record<string, unknown> | null | undefined;
+  const full = context?.[CONTENT_FULL_KEY] as Record<string, unknown> | undefined;
+  if (!context || !full || typeof full !== 'object' || full.judged === undefined) return null;
+  const { judged: _judged, ...kept } = full;
+  const { [CONTENT_FULL_KEY]: _full, ...rest } = context;
+  return { ...rest, ...(Object.keys(kept).length > 0 ? { [CONTENT_FULL_KEY]: kept } : {}), captureVersion: 'capture-cleared' };
+}
 
 /* ── Serve-discipline (llm-decision-quality-meter §5.2) ─────────────────────
  * The HTTP-served label fields (`decision`, `optionsPresented` entries,
@@ -466,6 +485,12 @@ export class JudgmentProvenanceLog {
   private flushing: Promise<void> = Promise.resolve();
   private seq = 0;
   private lastRetentionSweepDay: string | null = null;
+  /** When the judged text was last cleared. */
+  private clearedAt: number | null = null;
+  /** A clearing is queued and has not started: it covers every further request. */
+  private clearWaiting = false;
+  private clearRetryMs = CLEAR_RETRY_MS;
+  private clearRetryTimer: NodeJS.Timeout | undefined;
   private counters = {
     decisionsWritten: 0,
     decisionsSampledOut: 0,
@@ -509,11 +534,21 @@ export class JudgmentProvenanceLog {
       // surface as writeErrors in status()).
       this.log(`[JudgmentProvenanceLog] dir init failed (observability only, non-fatal): ${(err as Error).message}`);
     }
+    if (fs.existsSync(path.join(this.dir, CLEAR_MARK))) {
+      this.clearedAt = this.nowFn();
+      this.queueClear();
+    }
   }
 
   /** One row per judgment call. Returns the row id (null = sampled out / failed). */
   recordDecision(input: DecisionRowInput): string | null {
     const now = this.nowFn();
+    if (this.clearedAt !== null) {
+      // A check that was asked before a deletion can answer after it.
+      const madeAt = (input.context[CONTENT_FULL_KEY] as { judged?: { at?: number } } | undefined)?.judged?.at ?? 0;
+      const context = madeAt <= this.clearedAt + CLEAR_QUIET_MS ? withoutJudgedText(input.context) : null;
+      if (context) input = { ...input, context };
+    }
     const id = `jp-${now.toString(36)}-${(this.seq++).toString(36)}`;
     const seamRow = typeof input.correlationId === 'string' && input.correlationId.length > 0;
     // Deterministic sampling (non-arbiter LEGACY rows only): hash the row
@@ -884,6 +919,89 @@ export class JudgmentProvenanceLog {
       }
     });
     return this.flushing;
+  }
+
+  /**
+   * A conversation was deleted: take the text that checks were shown, and their answers, out of every row. One question
+   * holds words of several messages, so it goes for all of them. The rows themselves stay. Never throws.
+   */
+  clearJudgedText(): void {
+    this.clearedAt = this.nowFn();
+    this.buffer = this.buffer.map((row) => {
+      const contextFull = withoutJudgedText(row.contextFull);
+      return contextFull ? { ...row, contextFull } : row;
+    });
+    if (this.clearWaiting) return;
+    this.markClearing();
+    this.queueClear();
+  }
+
+  private markClearing(): void {
+    try {
+      fs.writeFileSync(path.join(this.dir, CLEAR_MARK), '', { mode: 0o600 });
+    } catch (err) {
+      // @silent-fallback-ok: logged; the clearing runs all the same, and a pass that is not complete tries the mark again.
+      this.log(`[JudgmentProvenanceLog] the mark of a clearing could not be written: ${(err as Error).message}`);
+    }
+  }
+
+  /** On the same chain as the appends, so no row is written into a file that is being replaced. */
+  private queueClear(): void {
+    if (this.clearWaiting) return;
+    this.clearWaiting = true;
+    this.flushing = this.flushing.then(async () => {
+      this.clearWaiting = false;
+      try {
+        await this.clearDayFiles();
+        // Asked again meanwhile: the mark is for the next pass.
+        const mark = path.join(this.dir, CLEAR_MARK);
+        if (!this.clearWaiting && fs.existsSync(mark)) SafeFsExecutor.safeUnlinkSync(mark, { operation: 'judgment-provenance clearing done' });
+        // A try that still waits would take out text that was kept since, and nothing is left for it.
+        clearTimeout(this.clearRetryTimer);
+        this.clearRetryMs = CLEAR_RETRY_MS;
+      } catch (err) {
+        this.markClearing();
+        this.log(`[JudgmentProvenanceLog] judged text is not completely cleared yet, trying again: ${(err as Error).message}`);
+        clearTimeout(this.clearRetryTimer); // one try waits at a time, however many deletions came
+        this.clearRetryTimer = setTimeout(() => this.queueClear(), this.clearRetryMs);
+        this.clearRetryTimer.unref?.();
+        this.clearRetryMs = Math.min(this.clearRetryMs * 2, CLEAR_RETRY_MAX_MS);
+      }
+    });
+  }
+
+  /** One day that cannot be cleared keeps none of the others from it; it is reported when all had their turn. */
+  private async clearDayFiles(): Promise<void> {
+    const gone = (err: NodeJS.ErrnoException): null => { if (err.code === 'ENOENT') return null; throw err; };
+    let failed: unknown;
+    for (const f of await fsp.readdir(this.dir).catch(gone) ?? []) {
+      if (!/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)) continue;
+      try {
+        const file = path.join(this.dir, f);
+        // A day that the clean-up removed meanwhile holds nothing any more.
+        const content = await fsp.readFile(file, 'utf-8').catch(gone);
+        if (content?.includes('"judged":')) await this.clearDayFile(file, content);
+      } catch (err) {
+        failed ??= err;
+      }
+    }
+    if (failed) throw failed;
+  }
+
+  private async clearDayFile(file: string, content: string): Promise<void> {
+    const lines = content.split('\n').filter(Boolean).flatMap((line) => {
+      if (!line.includes('"judged":')) return [line];
+      try {
+        const row = JSON.parse(line) as ProvenanceRow;
+        const contextFull = withoutJudgedText(row.contextFull);
+        return [contextFull ? JSON.stringify({ ...row, contextFull }) : line];
+      } catch {
+        return []; // @silent-fallback-ok: a torn row no reader can use, and its text has to go
+      }
+    });
+    const next = `${file}.clearing`;
+    await fsp.writeFile(next, `${lines.join('\n')}\n`, { mode: 0o600 });
+    await fsp.rename(next, file);
   }
 
   private fileForDay(d: Date): string {

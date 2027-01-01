@@ -22,6 +22,7 @@ import { IntentIntake } from '../../src/intentAlignment/IntentIntake.js';
 import { IntentReads } from '../../src/intentAlignment/IntentReads.js';
 import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
 import { SourceKeyStore } from '../../src/intentAlignment/SealedQuotes.js';
+import { JudgmentProvenanceLog } from '../../src/core/JudgmentProvenanceLog.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const AUTH = 'test-e2e-intent';
@@ -131,7 +132,7 @@ describe('User Intent Alignment E2E', () => {
 });
 
 describe('the owner without a team record, through the server start', () => {
-  let tmp: string; let server: AgentServer; let logFile: string;
+  let tmp: string; let server: AgentServer; let logFile: string; let decisions: JudgmentProvenanceLog;
   /** The runtime's own ten-minute step: it reads the server's lists, then the review looks at what is new. */
   let tenMinutes: () => void;
   const sent: string[] = [];
@@ -162,8 +163,9 @@ describe('the owner without a team record, through the server start', () => {
       : /release-pr4321 \[outcome\]/.test(p) ? '{"state":"done","cite":["release-pr4321"],"expectedHours":24,"reason":"live"}' : '{}'; } };
     const tracker = new InitiativeTracker(stateDir);
     await tracker.create({ id: 'tide-tables', title: 'Tide tables', description: 'Aim: Every skipper sees the tide in time.\nTarget: by spring', kind: 'project', phases: [{ id: 'p1', name: 'Build' }] });
+    decisions = new JudgmentProvenanceLog({ dir: path.join(stateDir, 'state', 'judgment-provenance') });
     server = new AgentServer({
-      config, sessionManager: sessionManager as never, state: new StateManager(stateDir), intelligence: intelligence as never, telegram: telegram as never, initiativeTracker: tracker,
+      judgmentProvenance: decisions, config, sessionManager: sessionManager as never, state: new StateManager(stateDir), intelligence: intelligence as never, telegram: telegram as never, initiativeTracker: tracker,
       messageRouter: { send: async (_from: unknown, to: { session: string }) => { sent.push(to.session); return { phase: 'delivered' }; } } as never,
       updateChecker: { getLastCheck: () => ({ latestVersion: '1.3.2216' }) } as never,
     });
@@ -278,5 +280,17 @@ esac
       expect(asked.evidence.find((e) => e.readId === 'release-pr4321')).toMatchObject({ measured: true, summary: '[cited] PR 4321 is in published release 1.3.2216: Show the phone model' });
       expect(asked.state).toBe('done');
     } finally { home.mockRestore(); vi.unstubAllEnvs(); }
+  });
+
+  it('deleting a conversation takes its words out of the decision log the server writes', async () => {
+    const rt = await waitFor(() => getIntentAlignmentRuntime());
+    const day = async () => { await decisions.flush(); const dir = path.join(tmp, '.instar', 'state', 'judgment-provenance'); return fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join(''); };
+    decisions.recordDecision({ component: 'TopicIntentExtractor', decisionPoint: 'topic-intent-extract', optionsPresented: [], decision: 'unclassified', reason: 'router-settlement', floor: 'none', fallbackRung: 'llm',
+      context: { topicId: 42, _contentFull: { judged: { at: Date.now(), input: { message: 'Rename the Phones page to Devices' }, answer: 'a new request' } } } });
+    expect(await day()).toContain('Rename the Phones page');
+    expect(rt.forgetConversation('telegram:42')).toBeGreaterThan(0);
+    const left = await day();
+    expect(left).not.toMatch(/Phones page|a new request/);
+    expect(left).toContain('"topicId":42');
   });
 });
