@@ -13,7 +13,8 @@ const body = '{}';
 const digest = createHash('sha256').update(body).digest('hex');
 function probeOnce() {
   // Each attempt needs a fresh nonce: the companion rejects signed replays.
-  const time = String(Date.now());
+  const signedAt = Date.now();
+  const time = String(signedAt);
   const nonce = randomBytes(24).toString('base64url');
   const mac = createHmac('sha256', secret)
     .update(`instar-windows-desktop-v1\nprobe\n${time}\n${nonce}\n${digest}`)
@@ -28,13 +29,17 @@ function probeOnce() {
     const why = result.error?.code ?? `exit ${result.status}`;
     throw new Error(`transport process failed (${why}): ${(result.stderr ?? '').trim()}`);
   }
-  try { return JSON.parse(result.stdout.trim()); }
+  // The companion answers 403 to a signature older than five seconds. A slow start alone can cause that.
+  const late = Date.now() - signedAt > 5_000;
+  try { return { ...JSON.parse(result.stdout.trim()), late }; }
   catch { throw new Error('transport reply invalid'); }
 }
 let reply;
 for (let attempt = 0; attempt < 5; attempt++) {
   reply = probeOnce();
-  if (reply.status !== 503 || !['request', 'response'].includes(reply.error) || attempt === 4) break;
+  const askAgain = reply.status === 403 ? reply.late
+    : reply.status === 503 && ['request', 'response'].includes(reply.error);
+  if (!askAgain || attempt === 4) break;
   // The CI host can take longer than the workflow's one-second sleep to listen, and its
   // first answer can take longer than one request waits. A probe changes nothing.
   await new Promise(resolve => setTimeout(resolve, 250));

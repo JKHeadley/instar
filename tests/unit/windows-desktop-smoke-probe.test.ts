@@ -18,7 +18,11 @@ const failed = (phase: string) => JSON.stringify({ status: 503, type: 'applicati
 const good = JSON.stringify({ status: 200, type: 'application/json',
   body: Buffer.from(JSON.stringify({ screenPermission: true, sessionActive: false })).toString('base64') });
 
-function probe(answers: string[]) {
+const forbidden = JSON.stringify({ status: 403, type: 'application/json', body: '' });
+// Each look at the clock is six seconds after the one before, as if PowerShell had taken that long to start.
+const SLOW_START = ['--import', 'data:text/javascript,let t=1e12;Date.now=()=>(t+=6000)'];
+
+function probe(answers: string[], nodeArgs: string[] = []) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'windows-smoke-'));
   homes.push(dir);
   answers.forEach((answer, i) => fs.writeFileSync(path.join(dir, `answer-${i + 1}`), answer));
@@ -28,7 +32,7 @@ cat >> "${dir}/asked"
 n=$(wc -l < "${dir}/asked" | tr -d ' ')
 cat "${dir}/answer-$n"
 `);
-  const run = spawnSync(process.execPath, ['tests/e2e/windows-desktop-local-transport-smoke.mjs'], {
+  const run = spawnSync(process.execPath, [...nodeArgs, 'tests/e2e/windows-desktop-local-transport-smoke.mjs'], {
     cwd: ROOT, encoding: 'utf8',
     env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`,
       INSTAR_DESKTOP_TEST_PORT: '45001', INSTAR_DESKTOP_TEST_SECRET: path.join(dir, 'secret') },
@@ -53,6 +57,18 @@ describe('the Windows package job asks its companion', () => {
     const wrong = probe([failed('address'), good]);
     expect(wrong.status).toBe(1);
     expect(wrong.asked).toHaveLength(1);
+  });
+
+  it('asks again when a slow start made the signature too old, and fails at once on any other refusal', () => {
+    const slow = probe([forbidden, good], SLOW_START);
+    expect(slow.output).toContain('signed companion probe passed');
+    expect(new Set(slow.asked.map(a => a.nonce)).size).toBe(2);
+    const always = probe(Array.from({ length: 6 }, () => forbidden), SLOW_START);
+    expect(always.output).toContain('status=403');
+    expect(always.asked).toHaveLength(5);
+    const refused = probe([forbidden, good]);
+    expect(refused.output).toContain('status=403');
+    expect(refused.asked).toHaveLength(1);
   });
 
   it('names the reason when the PowerShell process itself fails', () => {
