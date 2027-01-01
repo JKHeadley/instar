@@ -1,4 +1,3 @@
-import { PROJECT_MOMENTUM_RECORD_KIND } from '../../src/core/ProjectMomentumRecords.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -95,6 +94,29 @@ describe('Chief of Staff dashboard journal', () => {
     const open = vi.spyOn(fs, 'openSync');
     expect(() => read()).toThrow('dashboard journal coverage is unavailable');
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it('counts local and peer project files together at the 128 MiB boundary', () => {
+    const own = path.join(root, `own.${PROJECT_MOMENTUM_RECORD_KIND}.jsonl`);
+    const peer = path.join(root, 'peers', `other.${PROJECT_MOMENTUM_RECORD_KIND}.jsonl`);
+    fs.writeFileSync(own, '');
+    fs.writeFileSync(peer, '\n');
+    const stat = new Proxy(fs.statSync, {
+      apply(target, receiver, args) {
+        const result = Reflect.apply(target, receiver, args);
+        if (args[0] === own) result.size = 128 * 1024 * 1024 - 1;
+        return result;
+      },
+    });
+    vi.spyOn(fs, 'statSync').mockImplementation(stat);
+    const projects = () => {
+      const result = readChiefOfStaffDashboardJournal({ stateDir, machineId, knownVersion: null, includeMomentum: true });
+      if (result.unchanged) throw new Error('expected a fresh snapshot');
+      return result.union.momentumProjects;
+    };
+    expect(projects()).toEqual([]);
+    fs.appendFileSync(peer, '\n');
+    expect(projects()).toBeUndefined();
   });
 
   it('hands on what Momentum found for each project, and nothing when that journal is not whole', () => {
