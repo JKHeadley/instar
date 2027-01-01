@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-next-step-in-sight-new-agent-clear",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T22:28:04.193Z",
+  "artifactPath": "upgrades/side-effects/group-next-step-in-sight-new-agent-clear.md",
+  "artifactSha256": "e22436d60592f1767c8c29d7611463914630e10cab1d7ca6643aeeca40088f26",
+  "coveredFiles": [
+    "dashboard/console/projects.js",
+    "src/server/projectMomentumRoutes.ts",
+    "src/server/projectMomentumStopgapRoutes.ts",
+    "src/server/projectMomentumWatch.ts",
+    "src/server/routes.ts",
+    "tests/e2e/needs-read-alive.test.ts",
+    "tests/e2e/project-momentum-alive.test.ts",
+    "tests/integration/line-steward-routes.test.ts",
+    "tests/integration/project-momentum-routes.test.ts",
+    "tests/unit/console-project-milestones.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two changes for people who use an agent. The Work page gets one more reading for one opened project, through the way and the check of the reader that exist: only the owner gets the words of a step. A new agent answers off to two questions it could not answer before. No setting is added, nothing is stored anew, and nobody gets new authority.",
+  "eli16Path": "upgrades/side-effects/next-step-in-sight-new-agent-clear.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-next-step-in-sight-new-agent-clear.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "642de1cbf2faedecf745a072cc20b7e91b7953b522f3273c1f492d1135f58236",
+    "excludedPaths": [],
+    "withheldPathCount": 45,
+    "checkedAt": "2026-12-31T22:28:06.364Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both act only when a page is opened."
+  }
+}

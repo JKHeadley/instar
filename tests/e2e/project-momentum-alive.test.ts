@@ -329,6 +329,18 @@ it('reads the active registry and the current shared file without writing moment
   } } }));
   expect(await read()).toMatchObject({ watched: 1, missing: 0, couldNotCheck: [],
     projects: [{ key, source: 'shared', step: { words: 'Plant beans', due: null, timing: 'undated' } }] });
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const reviewedAt = '2024-03-14T09:00:00Z';
+  const unlock = await request(app).post('/dashboard/unlock').send({ pin: PIN }).expect(200);
+  const proof = unlock.body.operatorSessionToken;
+  for (const [value, expected] of [[reviewedAt, Date.parse(reviewedAt)], ['bad date', null], [undefined, null]]) {
+    record.projects[key].reviewedAt = value;
+    fs.writeFileSync(file, JSON.stringify(record));
+    expect((await read()).projects[0].lastAssessmentAt).toBe(expected);
+    const result = await request(app).get('/work/projects/' + key + '/momentum?review=1')
+      .set(auth).set('X-Instar-Operator-Session', proof).expect(200);
+    expect(result.body).toEqual({ source: 'shared', words: 'Plant beans', lastAssessmentAt: expected });
+  }
   fs.writeFileSync(file, '{"schemaVersion":2,"projects":{}}');
   expect(await read()).toMatchObject({ watched: 0, missing: null, couldNotCheck: ['the shared milestones'] });
   expect(JSON.stringify(entries)).toBe(before);

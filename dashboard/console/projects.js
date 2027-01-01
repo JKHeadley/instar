@@ -74,8 +74,30 @@ function watchUnlock() {
   if (operatorSession()) lockTimer = setTimeout(() => { if (operatorSession()) watchUnlock(); else unlockEnded(); }, operatorSessionRemainingMs() + 50);
 }
 
+function drawReview(box, row) {
+  if (!row?.source) { box.textContent = 'The next step is not known.'; return; }
+  if (row.source === 'missing') { box.textContent = 'No next step recorded.'; return; }
+  if (!['native', 'shared'].includes(row.source) || typeof row.words !== 'string' || !row.words.trim()) {
+    box.textContent = "The next step couldn't be read.";
+    return;
+  }
+  const shared = row.source === 'shared';
+  const title = shared ? 'Shared step' : 'Next step';
+  const letters = Array.from(row.words);
+  if (letters.length > 120) {
+    box.append(el('details', {}, el('summary', { class: 'link-btn', text: title + ' · ' + letters.slice(0, 117).join('') + '…' }),
+      el('p', { text: row.words })));
+  } else box.append(el('div', { text: title + ' · ' + row.words }));
+  const time = Number.isFinite(row.lastAssessmentAt) ? (shared ? 'Reviewed ' : 'Checked automatically ') +
+    new Date(row.lastAssessmentAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Review time unknown';
+  box.append(el('div', { text: time }));
+}
+
 /** Target and forecast of a project's open milestones, read when its row is opened. Nothing is drawn when there is nothing to show. */
 function milestonesBox(p) {
+  let lockVersion = 0;
+  const review = el('div', { class: 'need-sub project-review' });
+  review.style.overflowWrap = 'anywhere';
   const box = el('div', { class: 'project-milestones' });
   let delay = null;
   let turn = 0, byPin = false; // An answer counts only for the turn that asked; a lock or a closed row starts another.
@@ -118,8 +140,9 @@ function milestonesBox(p) {
   };
   /** True once the owner's view is drawn. */
   const load = async () => {
-    const mine = ++turn, session = operatorSession();
-    const current = () => mine === turn && box.isConnected && (!session || session === operatorSession());
+    review.replaceChildren();
+    const mine = ++turn, session = operatorSession(), token = bearer(), lock = lockVersion;
+    const current = () => mine === turn && box.isConnected && token === bearer() && (!session || session === operatorSession());
     const showDelay = (data, unreadable) => {
       const line = projectDelay(p, data, unreadable);
       if (line) {
@@ -129,8 +152,22 @@ function milestonesBox(p) {
     };
     delay?.remove();
     if (session) { byPin = true; watchUnlock(); }
+    const url = '/work/projects/' + encodeURIComponent(p.key) + '/momentum';
+    const options = { headers: { Authorization: 'Bearer ' + token, ...(session ? { 'X-Instar-Operator-Session': session } : {}) }, cache: 'no-store' };
+    const failed = { source: 'unreadable' };
+    const readReview = async () => {
+      try {
+        const r = await fetch(url + '?review=1', options);
+        if (r.status === 401 || r.status === 403) return null;
+        return r.ok ? await r.json() : failed;
+      } catch { return failed; }
+    };
+    let pending;
     try {
-      const r = await fetch(`/work/projects/${encodeURIComponent(p.key)}/momentum`, { headers: { Authorization: `Bearer ${bearer()}`, ...(session ? { 'X-Instar-Operator-Session': session } : {}) }, cache: 'no-store' });
+      const r = await fetch(url, options);
+      if (!current()) return false;
+      // Start only after the detail response arrives. Either body may finish first.
+      if (r.ok || r.status >= 500) pending = readReview();
       const data = r.ok || r.status === 503 ? await r.json() : null;
       const v = r.ok && data ? milestonesView(data) : null;
       if (!current()) return false;
@@ -139,18 +176,25 @@ function milestonesBox(p) {
       if (r.ok || r.status === 503) draw(v);
       const off = r.status === 503 && data?.error === 'project-momentum-off';
       if (r.ok || (r.status >= 500 && !off)) showDelay(data, !r.ok || !data);
+      if (pending && !off && data?.view !== 'neutral') void pending.then(row => {
+        if (current() && lock === lockVersion && row) drawReview(review, r.ok && data?.view === 'full' ? row : failed);
+      });
       return !!v && !v.locked;
     } catch {
-      if (current()) showDelay(null, true);
+      if (current()) {
+        showDelay(null, true);
+        void (pending ?? readReview()).then(row => { if (current() && lock === lockVersion && row) drawReview(review, failed); });
+      }
       return false;
     }
   };
   /** Nothing of the owner's view stays, in the page or in memory. */
-  const forget = () => { turn += 1; byPin = false; milestones.delete(p.key); delay?.remove(); box.replaceChildren(); };
+  const forget = () => { turn += 1; review.replaceChildren(); byPin = false; milestones.delete(p.key); delay?.remove(); box.replaceChildren(); };
   // The view of the short-lived dashboard sign-in does not hang on the PIN, so it stays.
-  dateBoxes.set(p.key, () => { if (!byPin) return; forget(); if (box.isConnected) void load(); });
+  if (!lockHeard) { lockHeard = true; window.addEventListener('instar-owner-locked', unlockEnded); }
+  dateBoxes.set(p.key, () => { lockVersion++; if (!byPin) { review.replaceChildren(); return; } forget(); if (box.isConnected) void load(); });
   if (operatorSession() && milestones.has(p.key)) { byPin = true; watchUnlock(); draw(milestones.get(p.key)); } else milestones.delete(p.key);
-  return { box, load, forget };
+  return { box, review, load, forget };
 }
 
 /** Open an app: report the tap (fire and forget, app ref only), then go to its page. */
@@ -284,6 +328,7 @@ function projectRow(p, ctx) {
       p.whyLine ? el('p', { class: 'need-sub', text: p.whyLine }) : null,
       p.reportLine && p.reportLine !== p.waitingLine && p.reportLine !== p.stoppedLine ? el('p', { class: 'card-line project-latest', text: `Latest report: ${p.reportLine}` }) : null,
       p.goal ? el('p', { class: 'project-goal', text: p.goal }) : null,
+      dates.review,
       dates.box,
       p.checksLine || p.checkNow ? checkNowRow(p) : null,
       p.phoneLine || p.finishWhy ? el('p', { class: 'need-sub project-phone', text: [p.phoneLine, p.finishWhy ? `Finish: ${p.finishWhy}` : null].filter(Boolean).join(' ') }) : null,

@@ -44,6 +44,11 @@ describe('the milestones of an opened project', () => {
       const u = String(url);
       if (u === '/dashboard/unlock-check') return { ok: true, status: 200, json: async () => ({ accepted: true }) };
       if (u === '/dashboard/unlock') return { ok: true, status: 200, json: async () => ({ operatorSessionToken: kept, operatorSessionExpiresAt: new Date(Date.now() + 600_000).toISOString() }) };
+      if (u.endsWith('?review=1')) {
+        answers.reviewUrl = u;
+        if (answers.refuse) throw Error('offline');
+        return { ok: true, json: async () => answers.review ?? {} };
+      }
       asked.push([u, o.headers]);
       if (answers.offline) throw new Error('offline');
       return { ok: answers.status === 200, status: answers.status, json: async () => (o.headers['X-Instar-Operator-Session'] === kept ? answers.owner : answers.plain) };
@@ -65,6 +70,56 @@ describe('the milestones of an opened project', () => {
     return s;
   }
   const lines = (s) => [...s.querySelectorAll('.project-milestones li')].map((li) => [li.querySelector('span').textContent, li.querySelector('.project-dates > span').textContent, li.querySelector('summary')?.textContent ?? li.querySelector('.project-dates > span:last-child').textContent]);
+
+  it('keeps the detail visible and folds a long shared step behind a tap', async () => {
+    let release;
+    answers.review = new Promise(r => { release = r; });
+    const s = await opened();
+    expect(answers.reviewUrl).toBe('/work/projects/' + encodeURIComponent(KEY) + '/momentum?review=1');
+    expect(lines(s)[0][0]).toBe('Paint the boat');
+    expect(s.textContent).not.toContain("couldn't be read");
+    const words = 'A'.repeat(600);
+    release({ source: 'shared', words, lastAssessmentAt: Date.parse(noon('2025-02-01')) });
+    await vi.waitFor(() => expect(s.querySelector('.project-review summary')?.textContent).toContain('Shared step'));
+    const review = s.querySelector('.project-review');
+    expect(review.querySelector('summary').textContent.length).toBeLessThan(150);
+    expect(review.querySelector('details').open).toBe(false);
+    expect(review.querySelector('p').textContent).toBe(words);
+    expect(review.textContent).toContain('Reviewed');
+  });
+
+  it('waits for the detail body even when the review rejects first', async () => {
+    let release;
+    answers.owner = new Promise(r => { release = r; });
+    answers.refuse = true;
+    const s = await opened();
+    expect(s.textContent).not.toContain("couldn't be read");
+    release(full([node()]));
+    await vi.waitFor(() => expect(s.textContent).toContain("couldn't be read"));
+  });
+
+  it('discards a late review on lock and shows no words on the neutral redraw', async () => {
+    let release;
+    answers.review = new Promise(r => { release = r; });
+    const s = await opened();
+    expect(answers.reviewUrl).toContain('?review=1');
+    ui.forgetOperatorSession();
+    release({ source: 'native', words: 'Secret sail plan' });
+    await vi.waitFor(() => expect(words(s)).toBe(LOCKED));
+    expect(s.textContent).not.toContain('Secret sail plan');
+  });
+
+  it.each([
+    ['absent', {}, 'not known'],
+    ['missing', { source: 'missing' }, 'No next step recorded'],
+    ['unreadable', { source: 'unreadable' }, "couldn't be read"],
+    ['shared', { source: 'shared', words: 'Rig' }, 'Review time unknown'],
+    ['native', { source: 'native', words: 'Rig', lastAssessmentAt: Date.parse(noon('2025-02-01')) }, 'Checked automatically'],
+  ])('keeps review states distinct for %s', async (_kind, review, label) => {
+    answers.review = review;
+    const s = await opened();
+    expect(s.querySelector('.project-review')?.textContent).toContain(label);
+  });
 
   const delay = (ageMs, holdReason) => ({ conversationKey: KEY, continuation: { stalls: { open: [{ ageMs, holdReason }] } } });
 

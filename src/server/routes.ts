@@ -22746,6 +22746,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // Registered BEFORE the Local Verify routes: its extended peer-status answers even on a
   // machine whose service was not built, and falls through to the service's own when off.
   if (ctx.lineSteward) registerLineStewardRoutes(router, { ownerSignedIn: (req) => pageGate.signedIn(req, 'verify.out-of-line-seen'), ...ctx.lineSteward, verifyOperatorSession: ctx.lineSteward.verifyOperatorSession ?? ((token: string | undefined) => ctx.verifyDashboardOperatorSession?.(token) === true) });
+  // An agent that never built the steward says "off" like one that switched it off; a 404 would read as a failed check.
+  else router.get(['/local-verify/skew', '/local-verify/out-of-line'], (_req, res) => { res.status(503).json({ error: 'line-steward-off', detail: 'this agent runs no test line' }); });
 
   // ── local-verify (local-verify-merge-authority §2) ─────────────────────
   // The server runs the full suite on a PR's merge tree and keeps the result.
