@@ -88,6 +88,7 @@ describe('Fork-bomb prevention — lifecycle (E2E over HTTP)', () => {
     expect(init.intelligence.spawnCap.maxConcurrent).toBe(8);
     expect(init.intelligence.spawnCap.acquireMs).toBe(5000);
     expect(init.intelligence.spawnCap.waitersMax).toBe(64);
+    expect(init.intelligence.spawnCap.interactivePriority.enabled).toBe(true);
 
     // Existing-agent migration path (add-missing-only): an agent with NO
     // intelligence block materializes the spawnCap knobs without clobbering
