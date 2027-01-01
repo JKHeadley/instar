@@ -879,6 +879,7 @@ import type { MessageRouter } from '../messaging/MessageRouter.js';
 import type { SessionSummarySentinel } from '../messaging/SessionSummarySentinel.js';
 import { decideIngress, commitInboundReply, dedupeKeyFor, HandoverMemory } from '../messaging/ingressDedup.js';
 import { OutboundContentDedup } from '../messaging/OutboundContentDedup.js';
+import { ownerUnavailableReply } from '../messaging/telegram-origin/OriginLegacy.js';
 import { originContentDedup } from '../messaging/telegram-origin/OriginContentDedup.js';
 import { SqliteOutboundDedupStore } from '../messaging/OutboundDedupStore.js';
 import { RelayContentDedup } from '../messaging/relayContentDedup.js';
@@ -26247,6 +26248,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
       if (!originOwnsContent) outboundContentDedup.releaseReservation(topicId, text);
       if (err instanceof TelegramOriginHoldError) {
+        // A later attempt can lose its owner after an earlier part was prepared.
+        // Only the first refusal, before any operation in this reply, proves non-delivery.
+        if (err.reason === ownerUnavailableReply.error && err.operationId === null && err.outcome === 'held'
+            && !err.custody && !err.delivered && ctx.telegramOrigin?.service.currentOperationIds().length === 0) {
+          res.status(503).json(ownerUnavailableReply);
+          return;
+        }
         sendOriginHoldResponse(res, err);
         return;
       }

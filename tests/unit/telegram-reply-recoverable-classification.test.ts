@@ -36,6 +36,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { isPreDispatchRefusal, snapshotLegacyOrigin } from '../../src/messaging/telegram-origin/OriginLegacy.js';
+import type { PendingRelayRow } from '../../src/messaging/pending-relay-store.js';
 import Database from 'better-sqlite3';
 
 const TEMPLATE_PATH = path.resolve(
@@ -211,6 +213,33 @@ describe('telegram-reply.sh — recoverable-class detection', () => {
       expect(queueRowCount()).toBe(1);
     } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
   });
+
+  it('queues a missing sender refusal with proof that survives the script write', async () => {
+    const refusal = { error: 'unregistered-credential-owner', retryable: true,
+      message: 'The sender is unavailable. Nothing was sent. The reply can be retried.' };
+    const fake = await startFakeServer({ replyStatus: 503, replyBody: JSON.stringify(refusal) });
+    writeConfig(fake.port, 'sample');
+    const result = await runScript(42, 'The chart is ready.').finally(() => fake.close());
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('Queued for recovery');
+    expect(result.stderr).not.toContain('MAY ALREADY BE DELIVERED');
+    const db = new Database(path.join(projectDir, '.instar', 'state', 'pending-relay.sample.sqlite'), { readonly: true });
+    try {
+      const rows = db.prepare('SELECT * FROM entries').all() as PendingRelayRow[];
+      expect(rows).toHaveLength(1);
+      const [row] = rows;
+      expect(row.state).toBe('queued');
+      expect(isPreDispatchRefusal(row.http_code, row.error_body)).toBe(true);
+      expect(snapshotLegacyOrigin(row).replaySafe).toBe(true);
+      expect(isPreDispatchRefusal(500, row.error_body)).toBe(false);
+      for (const change of [{ retryable: false }, { error: 'other' }, { message: 'Unknown' }, { relayedFromHolder: true }]) {
+        expect(isPreDispatchRefusal(503, JSON.stringify({ ...refusal, ...change }))).toBe(false);
+      }
+      expect(snapshotLegacyOrigin({ ...row, attempts: 2, status_history: JSON.stringify([
+        { http_code: 503 }, { http_code: 503 },
+      ]) }).replaySafe).toBe(false);
+    } finally { db.close(); }
+  }, 30_000);
 
   it('5xx → enqueues + exits 1', async () => {
     const fake = await startFakeServer({ replyStatus: 503, replyBody: '{"error":"upstream"}' });
