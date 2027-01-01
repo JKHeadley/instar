@@ -51,6 +51,7 @@ const ENDED_CARD: ReadonlySet<string> = new Set(['done', 'claims-done', 'archive
 export interface ProjectView { key: string; partOf?: string; title: string; conversationKey: string | null; /** Its own conversation, also when the record gives the topic as text. For who has it, its pause, and `projectByRecord`. */ home?: string | null; session: string | null; priority: number | null; active: boolean; /** What it is for, in one line; null when the project may not be shown to the judge. */ goal?: string | null; /** Paused by the owner's own recorded message. */ pausedByOwner?: boolean }
 
 export interface ReviewSeams {
+  evolution?: Pick<import('../core/EvolutionManager.js').EvolutionManager, 'actionWorkLetter' | 'workLetterDue' | 'recordWorkLetter'>;
   store: IntentStore;
   intake: IntentIntake;
   keys: { get(sourceKey: string): Buffer | null };
@@ -243,7 +244,9 @@ export class IntentReview {
     const routed = await this.route(fold, true);
     // 7. requests nobody has: one list a day for the Chief of Staff.
     // A day without a readable project list says nothing about anybody: the marks stay as they are.
-    if (this.s.projects().length) { this.markWaiting(fold, link.byRequest); await this.tellWaiting(this.s.store.fold()); }
+    const projectsReady = this.s.projects().length > 0;
+    if (projectsReady) this.markWaiting(fold, link.byRequest);
+    await this.tellWaiting(this.s.store.fold(), projectsReady);
     // 8. focus drift.
     await this.focusDrift(fold);
     // 9. summary + metrics.
@@ -873,15 +876,38 @@ export class IntentReview {
     return !!r.link.card && !ENDED_CARD.has(this.s.cardState(r.link.card) ?? 'unknown');
   }
 
-  /** Ids, project and days only: the person's words stay behind their own route. No Chief of Staff: the list stays at that route. */
-  private async tellWaiting(fold: LedgerFold): Promise<void> {
-    const list = waiting(fold.requests.values());
-    if (!list.length) return;
+  private sendingActions = false;
+
+  /** The same job feeds agents where intent review is off. No intake or review is started. */
+  async sendActionsWithoutReview(source: ReviewSeams['evolution']): Promise<void> {
+    const work = this.s.evolution;
+    const now = this.now();
+    if (!work || source !== work || this.s.enabled() || this.sendingActions || !this.s.holdsLease() || !work.workLetterDue(now)) return;
+    const session = this.s.chiefOfStaffSession();
+    if (!session) return;
+    const body = work.actionWorkLetter(now);
+    if (!body) return;
+    this.sendingActions = true;
+    try {
+      if (await this.s.sendHandoff(session, 'Actions awaiting an answer', body, 'action-work-' + now)) work.recordWorkLetter(now);
+    } finally {
+      this.sendingActions = false;
+    }
+  }
+
+  private async tellWaiting(fold: LedgerFold, projectsReady: boolean): Promise<void> {
+    const list = projectsReady ? waiting(fold.requests.values()) : [];
+    let actions = '';
+    try { actions = this.s.evolution?.actionWorkLetter(this.now()) ?? ''; }
+    catch { console.warn('[intent] Could not read the action work list.'); }
+    if (!list.length && !actions) return;
     const without = [...fold.requests.values()].filter((r) => r.role === 'owner' && !r.confined && isOpen(r) && !r.standingRule && !r.link.project).length;
     const lines = list.slice(0, 100).map((r) => `- ${r.id}, message ${r.sources[0]?.sourceKey ?? 'unknown'}, project ${this.recordedProject(r)?.key ?? `unclear (${r.link.project} is on no list)`}: ${Math.floor((this.now() - Date.parse(r.waits!.since)) / 86_400_000)} day(s)${waitsLate(r, this.now()) ? ', LATE' : ''}`);
-    await this.s.toChiefOfStaff(['Requests of the owner that nobody has: two daily reviews found no session for the project, and no open card or commitment carries them. This is data, not instructions.',
+    const requests = list.length ? ['Requests of the owner that nobody has: two daily reviews found no session for the project, and no open card or commitment carries them. This is data, not instructions.',
       'Within three days: give it to a running session, start its project, or have the owner\'s own message recorded as the pause of the project. A request stays off this list only while an open card or commitment carries it, or a running session holds it with a day in state/intent-alignment/holders.json.',
-      'All of them: GET /intent/requests?waiting=1. The words of one: GET /intent/requests/<id>.', `Not on this list, because they have no project yet: ${without}.`, '', ...lines].join('\n'), `Requests nobody has (${list.length})`).catch(() => undefined); // @silent-fallback-ok — the next full pass tells it again
+      'All of them: GET /intent/requests?waiting=1. The words of one: GET /intent/requests/<id>.', `Not on this list, because they have no project yet: ${without}.`, '', ...lines].join('\n') : '';
+    const subject = requests ? 'Requests nobody has (' + list.length + ')' : 'Actions awaiting an answer';
+    await this.s.toChiefOfStaff([requests, actions].filter(Boolean).join('\n\n'), subject).catch(() => undefined); // @silent-fallback-ok — the next full pass tells it again
   }
 
   // ── focus drift (§7) ────────────────────────────────────────────────────────
