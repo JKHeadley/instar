@@ -70,6 +70,21 @@ describe('settleState: a verdict the judge could not call', () => {
     expect(row(proj({ lastEvidenceChangeAt: iso(48 * H - 1) })).state).toBe('quiet');
     expect(row(proj({ lastEvidenceChangeAt: iso(48 * H) })).state).toBe('stalled');
   });
+  it('does not call a project stalled from old evidence while its session is at work', () => {
+    const at = (workedAt: number | null, over: Partial<CosProjectRow> = {}) =>
+      composeProjects([proj(over)], null, { ...ctx, workedAt: () => workedAt }).projects[0]!;
+    expect(at(NOW - H)).toMatchObject({ state: 'moving', stateWords: PROJECT_STATE_WORDS.moving, stateSince: null });
+    expect(at(NOW - 24 * H + 1).state).toBe('moving');
+    for (const worked of [NOW - 24 * H, NOW - 25 * H, NOW + H, NaN, null]) {
+      expect(at(worked)).toMatchObject({ state: 'stalled', stateWords: 'Stalled since Nov 13' });
+    }
+    // What the check itself judged, a pause, a question and a check that could not read all keep their place.
+    expect(at(NOW - H, { lastVerdict: 'stalled' }).state).toBe('stalled');
+    expect(at(NOW - H, { pausedBy: { who: 'owner', at: iso(H), quote: 'hold it', messageRef: 'telegram:1:2' } }).state).toBe('paused');
+    expect(at(NOW - H, { lastVerdict: 'waiting-on-user' }).state).toBe('waiting-on-you');
+    expect(at(NOW - H, { lastCheckUnreadable: true }).state).toBe('unknown');
+    expect(at(NOW - H, { lastCheckAt: iso(48 * H) }).state).toBe('unknown');
+  });
   it('dates quiet from the newer of progress and a change in evidence', () => {
     const p = row(proj({ lastProgressAt: iso(30 * H), lastEvidenceChangeAt: iso(6 * 24 * H) }));
     expect(p.state).toBe('quiet');
@@ -117,6 +132,53 @@ describe('settleState: a verdict the judge could not call', () => {
     expect(row(proj({ lastVerdict: 'stalled' }))).toMatchObject({ state: 'stalled', stateWords: 'Stalled since Nov 13' });
     expect(settleState(proj({ lastVerdict: 'stalled', lastEvidenceChangeAt: null }), 'stalled', [], ctx).stateWords).toBe('Stalled');
   });
+  it('orders recent work after stalled projects and keeps both retry explanations', () => {
+    const pot = proj({ conversationKey: 'telegram:13', title: 'Pots', goal: 'Paint pots', parked: true,
+      breakerTripped: true, lastEvidenceChangeAt: iso(12 * H), restartsWithoutProgress: 2 });
+    const bed = proj({ conversationKey: 'telegram:14', title: 'Beds', goal: 'Build beds', lastVerdict: 'stalled' });
+    expect(composeProjects([pot, bed], null, ctx).projects).toMatchObject([
+      { title: 'Beds', state: 'stalled' },
+      { title: 'Pots', state: 'moving', stateWords: 'Last work · yesterday', chatActivity: null,
+        stopped: { reason: 'breaker', restarts: 2, words: expect.any(String) } },
+    ]);
+    expect(row({ ...pot, breakerTripped: false, lastProgressAt: iso(2 * H) })).toMatchObject({
+      state: 'moving', stateWords: 'Last work · 6:00 AM', stopped: { reason: 'no-progress', restarts: 2 },
+    });
+    for (const at of [null, 'invalid', iso(-H), iso(24 * H)]) {
+      expect(row({ ...pot, lastEvidenceChangeAt: at, lastMessageAt: iso(H) })).toMatchObject({
+        state: 'stopped-retrying', stateWords: PROJECT_STATE_WORDS['stopped-retrying'],
+      });
+    }
+    expect(row({ ...pot, lastCheckUnreadable: true }).state).toBe('stopped-retrying');
+  });
+
+  it('keeps owner decisions ahead of fresh work when retries stop', () => {
+    const pot = proj({ conversationKey: 'telegram:15', title: 'Pots', goal: 'Paint pots', parked: true,
+      breakerTripped: true, lastProgressAt: iso(H) });
+    expect(row({ ...pot, pausedBy: { who: 'owner', at: iso(H), quote: 'Wait for clay.', messageRef: 'telegram:15:1' } }).state).toBe('paused');
+    expect(row({ ...pot, lastVerdict: 'done-verified' }).state).toBe('done');
+    expect(row({ ...pot, lastVerdict: 'waiting-on-user' })).toMatchObject({ state: 'waiting-on-you', chatNeedsOwner: true });
+    expect(row({ ...pot, lastWaitFacet: 'owner', lastReport: { at: iso(H), verdict: 'moving', note: 'Which glaze do you want?' } as CosProjectRow['lastReport'] }))
+      .toMatchObject({ state: 'waiting-on-you', waitingOnYou: { why: 'Which glaze do you want?' } });
+    const judged = { ...pot, doneDefinition: [{ id: 'glaze', text: 'Choose a glaze', kind: 'judgment' as const, certify: 'owner-confirms' as const }], doneItems: {} };
+    expect(row(judged)).toMatchObject({ state: 'waiting-on-you', stateWords: PROJECT_STATE_WORDS['waiting-on-you'],
+      waitingOnYou: { items: ['glaze'] }, stopped: { reason: 'breaker' } });
+    expect(row({ ...judged, lastVerdict: 'done-verified' }).state).toBe('done');
+    const board = { status: 200, body: { lanes: [{ lane: 'waiting-on-you', cards: [{ id: 'c1', title: 'Pick a colour', lane: 'waiting-on-you', projectKey: pot.conversationKey }] }] } };
+    expect(composeProjects([pot], board, ctx).projects[0]).toMatchObject({ state: 'waiting-on-you', waitingOnYou: null,
+      cards: [{ id: 'c1' }], stopped: { reason: 'breaker' } });
+    expect(composeProjects([pot], null, ctx, { topics: [{ conversationKey: pot.conversationKey, title: null,
+      paused: { at: iso(2 * H) } }], couldNotCheck: [] }).projects[0].state).toBe('paused');
+    // A recorded pause asks the owner nothing, whatever the last verdict was.
+    const pausedRow = (project: CosProjectRow, cards: Parameters<typeof composeProjects>[1] = null) => composeProjects([project], cards, ctx, {
+      topics: [{ conversationKey: pot.conversationKey, title: null, paused: { at: iso(2 * H) } }], couldNotCheck: [] }).projects[0];
+    for (const project of [{ ...pot, lastVerdict: 'waiting-on-user' }, { ...pot, lastWaitFacet: 'owner' }, judged]) {
+      expect(pausedRow(project as CosProjectRow)).toMatchObject({ state: 'paused', waitingOnYou: null, chatNeedsOwner: false });
+    }
+    // A card waits for its own answer, paused or not.
+    expect(pausedRow(pot, board)).toMatchObject({ state: 'paused', chatNeedsOwner: true });
+  });
+
   it('a pause in the project\'s own record is no stall: stalled and quiet read "Paused since …", moving stays moving', () => {
     const words = (over: Partial<CosProjectRow>, paused?: { at: string | null }) => composeProjects([proj(over)], null, ctx,
       { topics: [{ conversationKey: 'telegram:138345', title: null, ...(paused ? { paused } : {}) }], couldNotCheck: [] }).projects.map((p) => [p.state, p.stateWords]);
