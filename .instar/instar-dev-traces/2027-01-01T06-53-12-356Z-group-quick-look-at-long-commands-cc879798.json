@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-quick-look-at-long-commands",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T06:53:12.356Z",
+  "artifactPath": "upgrades/side-effects/group-quick-look-at-long-commands.md",
+  "artifactSha256": "e7b425060ddee016d5371c7bc56073dbcce816c6fd2515e81746d237cccc2a0f",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/JevFirstDecision.ts",
+    "src/core/JevFirstPrompt.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/data/feature-ladders.json",
+    "src/monitoring/SessionWatchdog.ts",
+    "tests/e2e/decision-quality-alive.test.ts",
+    "tests/unit/SessionWatchdog-pipeline.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It decides when a model is asked whether to interrupt a command, so the session that tried the questions read the code and its meaning.",
+  "eli16Path": "upgrades/side-effects/quick-look-at-long-commands.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-quick-look-at-long-commands.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "76c3527a3955686d42581bccb700b752ccb83d8062913e9cfd0fe963e83356e7",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T06:53:12.776Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

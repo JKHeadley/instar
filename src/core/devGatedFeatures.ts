@@ -778,6 +778,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Replicates the verified-operator binding between the operator\'s OWN machines only; THE LOAD-BEARING SAFETY INVARIANT (Know Your Principal): a replicated record is UNTRUSTED peer data and is NEVER the authoritative answer to "who is my verified operator?" — only the LOCAL authenticated setAuthenticatedOperator binds it; recordKey is sha256(topicId+verified-uid), never a content-name; tombstoned unbinds; fully reversible (rollback-unmerge); no external egress, no destructive write, no spend. Runs live AND dryRun:false on dev. Operator directive 2026-06-13 topic 13481.',
   },
   {
+    name: 'jevFirstWatchdog',
+    configPath: 'monitoring.watchdog.jevFirst',
+    description: 'On development agents Jev can recognize a command that is still doing useful work.',
+    justification: 'Only a confident legitimate verdict can defer a check. The usual judge decides uncertain cases, audits, second looks and checks past the ceiling. The gateway scrubs the command and screen and requires a saved decision. Set the switch to false to stop new calls.',
+  },
+  {
     name: 'jevFirstCommitment',
     configPath: 'intelligence.jevFirstCommitment.enabled',
     description: 'Shared Jev-first yes/no path for CommitmentSentinel (jev-first-decision-path.md): shadow by default on a development agent, off on the fleet; only a separately validated confident negative may later skip the detailed incumbent extraction.',
