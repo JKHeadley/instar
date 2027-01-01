@@ -301,6 +301,26 @@ describe('order routes', () => {
     expect((await request(app).get('/orders?state=open').set(auth)).body.orders).toEqual([expect.objectContaining({ orderId: id })]);
   });
 
+  it('a kept order and a report to the Chief of Staff count as new work of the project; anything else does not', async () => {
+    const worked: string[] = [];
+    const chiefOfStaffLoop = { rootKey: () => 'telegram:101', agentUnpark: async (m: { conversationKey: string; by: string }) => { worked.push(`${m.conversationKey} ${m.by}`); throw new Error('made-up failure'); } };
+    const { app } = await boot({ enabled: true, context: { chiefOfStaffLoop } });
+    const order = async (text: string) => (await letter(app, text, { orderDueAt: later(4) })).body.orderRecorded as string;
+    const own = ['telegram:202 project-session'];
+    const [first, second, third] = [await order('Task one.'), await order('Task two.'), await order('Task three.')];
+    await reply(app, {}); // a letter that is no report
+    await reply(app, { report: true }, 'echo-issuer', 'echo-assignee'); // the Chief's own report
+    await request(app).post(`/orders/${first}/reschedule`).set({ ...auth, 'X-Instar-Session-Id': 'sid-b' }).send({ newTime: later(5), reason: 'made-up' }).expect(200);
+    await request(app).post(`/orders/${first}/deliver`).set({ ...auth, 'X-Instar-Session-Id': 'sid-a' }).send({ evidence: 'closed by the giver' }).expect(200);
+    expect(worked).toEqual([]);
+    await request(app).post(`/orders/${second}/deliver`).set({ ...auth, 'X-Instar-Session-Id': 'sid-b' }).send({ evidence: 'made-up page' }).expect(200);
+    expect(worked.splice(0)).toEqual(own);
+    expect((await reply(app, { closesOrder: third })).body.orderClosed).toBe(third);
+    expect(worked.splice(0)).toEqual(own);
+    expect((await reply(app, { report: true })).status).toBe(201);
+    await vi.waitFor(() => expect(worked).toEqual(own));
+  });
+
   it('a wrong closesOrder is refused before anything is sent', async () => {
     const { app } = await boot({ enabled: true });
     for (const closesOrder of ['ord_1', 7, null]) expect((await reply(app, { closesOrder })).status).toBe(400);

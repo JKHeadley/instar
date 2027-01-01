@@ -37,7 +37,7 @@ import { createListReads } from '../server/projectListMomentum.js';
 import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.js';
 import {
   foldBindingState, foldProjectCheckState, projectCheckFolds, deriveLeaseExpiry, foldIntentState, latestPerKey,
-  buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildGraduation, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildMeasureEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, isHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
+  buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildGraduation, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildMeasureEvent, UNPARK_REASON_MAX, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, isHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
   type BindingState, COS_RECORD_TYPES, buildOwnerWordEvent, lastOwnerDecisionTime, ownerDecidedAfter, newestNoteWith, ownerGoOnTime, ownerWordRecorded, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, lateDeliveries, noteTriedSince, lastOwnerActionAt, verdictSince, trailingUnknownChecks, noteRecordKey, buildBindingPut,
   UNREAD_EVIDENCE_HASH, isUnreadCheck, type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord, foldLinkedProgress, buildChainLinkEvent, chainLinkRecordKey, foldChainLinks, buildBackgroundLiveEvent, backgroundLiveRecordKey } from './ChiefOfStaffStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
@@ -391,7 +391,7 @@ export interface ConfirmBlock {
 
 /** `ask`: whose question it is and what makes the same words a new question: the owner acting on the project, also a new
  *  verdict, or a check-in. */
-export interface NoteItem { kind: 'needs-you' | 'result' | 'cant-see'; text: string; action?: { label: string; id: string }; confirm?: ConfirmBlock; ask?: { project: string; until: 'owner' | 'verdict' | 'check-in' } }
+export interface NoteItem { kind: 'needs-you' | 'result' | 'cant-see'; text: string; action?: { label: string; id: string }; confirm?: ConfirmBlock; receipt?: string; ask?: { project: string; verdict?: CosVerdict; evidence?: string; reason?: string; failed?: Array<{ id: string; text: string }>; until: 'owner' | 'verdict' | 'check-in' } }
 
 /** An ask leaves the note after this many delivered notes without an answer (Justin, 2026-12-06). */
 export const ASK_REPORTS_MAX = 2;
@@ -562,7 +562,7 @@ export interface ChiefOfStaffLoopDeps {
   sendImmediate: (text: string) => Promise<void | 'recorded'>;
   /** Internal session delivery only. Never use the owner note or immediate channels. */
   chiefSessionAvailable?: () => boolean;
-  sendStallToChief?: (text: string, key: string) => Promise<boolean>;
+  sendStallToChief?: (text: string, key: string, kind?: 'park') => Promise<boolean>;
   /** Automated messages in the conversation's history on this machine (a held note that arrived later is there with its Telegram id). */
   sentHistory?: () => Array<{ messageId: number; at: string; text: string }>;
   /** The Chief of Staff page as a link that opens on a phone (the public tunnel), or null when none exists. Never a localhost link. */
@@ -670,7 +670,7 @@ type ProjectSummaryRow = Pick<ProjectOverviewRow,
   stateWords: string;
   activity: 'moving' | 'waiting' | null;
   progressWords: string | null;
-  timing: 'known' | 'not-known'; nextActionAllowedAt: string | null; waitKind?: WaitKind; waitEpisode?: string; waitDone?: true; /** Absent = the agent may start this project's work again. */ restartAllowed?: false };
+  timing: 'known' | 'not-known'; nextActionAllowedAt: string | null; waitKind?: WaitKind; waitEpisode?: string; waitDone?: true; };
 
 /**
  * When a project's read evidence last changed (pure): walk its checks oldest first, skip the ones that could not
@@ -795,6 +795,33 @@ export interface LoopHealth {
 const GRADUATION_RETRY_MS = 6 * 3_600_000;
 
 export class ChiefOfStaffLoop {
+  /** The router creates a thread before it knows whether the session can receive the alert. */
+  static async sendProjectAlert(
+    store: Pick<import('../messaging/MessageStore.js').MessageStore, 'getThread' | 'get'>,
+    agent: string, machine: string, sessionForTopic: () => string | null | undefined,
+    send: import('../messaging/MessageRouter.js').MessageRouter['send'],
+    text: string, key: string, kind?: 'park',
+  ): Promise<boolean> {
+    const threadId = 'cos-stall-' + key;
+    const arrived = (d?: import('../messaging/types.js').DeliveryState) => !!d && (d.phase === 'delivered' || d.phase === 'read'
+      || (d.phase === 'received' && !d.deliveryPending && !d.holderPending && !d.heldUntil));
+    const id = (await store.getThread(threadId))?.messageIds.at(-1);
+    if (id) {
+      const delivery = (await store.get(id))?.delivery;
+      if (!delivery) return false; // Recheck later. Missing evidence proves neither failure nor delivery.
+      if (arrived(delivery)) return true;
+      // Still on its way: the router carries it on. No second letter, and no receipt before it arrived or failed.
+      if (!['failed', 'expired', 'dead-lettered'].includes(delivery.phase)) return false;
+      if (delivery.typingStartedAt || delivery.failureReason?.startsWith('outcome unknown')) return false;
+    }
+    const session = sessionForTopic();
+    if (!session) return false;
+    const subject = kind === 'park' ? 'Automatic project restarts stopped' : 'Project stalled after three wakes';
+    const result = await send({ agent, session: 'server', machine }, { agent, session, machine: 'local' },
+      'alert', 'high', subject, text, { threadId });
+    return arrived((await store.get(result.messageId))?.delivery);
+  }
+
   private dirty = new Set<string>();
   /** s10 §4.2: projects whose restart was refused `momentum-outstanding`, noted once while the delivery stays held. */
   private momentumOutstandingNoted = new Set<string>();
@@ -905,6 +932,54 @@ export class ChiefOfStaffLoop {
     ]).finally(() => clearTimeout(timer));
     if (accepted === null) this.d.log?.('[chief-of-staff] The stall notice is unconfirmed after five seconds.');
     else if (!accepted) this.d.log?.('[chief-of-staff] The Chief session did not accept the stall notice.');
+  }
+
+  /** A park ends on work or release. Only another start attempt can park the project again.
+   * The sender also uses this key for its thread if delivery precedes the journal write. */
+  private async notifyParks(projects: BoundProject[], states: Map<string, ProjectCheckState>, union: UnionEntry[], intents: Map<string, IntentState>, cfg: ChiefOfStaffLoopConfig, now: number): Promise<void> {
+    const { journal, sendStallToChief } = this.d;
+    if (!sendStallToChief || !projects.some(p => states.get(p.conversationKey)?.parked)) return;
+    if (this.d.chiefSessionAvailable && !this.d.chiefSessionAvailable()) return;
+    const parkKey = (ck: string, attempts: Map<string, IntentState>) => {
+      const latest = [...attempts.values()].filter(a => a.conversationKey === ck &&
+        (a.state === 'started' || a.state === 'lost') && ['restart-run', 'restart-inject', 'redirect'].includes(a.action))
+        .sort((a, b) => a.leaseEpoch - b.leaseEpoch || a.sequence - b.sequence).at(-1);
+      return latest && sha256('park:' + latest.intentKey);
+    };
+    const receipts = (entries: UnionEntry[]) => new Set(entries.flatMap(({ data }) => data.recordType === 'note' && data.kind === 'stall' &&
+      data.delivered === true && Array.isArray(data.itemKeys) ? data.itemKeys : []));
+    const recent = receipts(union);
+    if (!projects.some(p => states.get(p.conversationKey)?.parked && !p.binding.pausedBy && mayRestart(p.binding, cfg.restartProjects) &&
+      !recent.has(parkKey(p.conversationKey, intents)))) return;
+    const complete = journal.loadUnionComplete ? journal.loadUnionComplete() : union;
+    if (!complete) return;
+    const sent = receipts(complete);
+    const shared = projectCheckFolds(complete);
+    for (const p of boundProjects(complete)) {
+      const ck = p.conversationKey;
+      if (p.binding.pausedBy || !mayRestart(p.binding, cfg.restartProjects) || !states.get(ck)?.parked) continue;
+      const st = foldProjectCheckState(complete, ck, this.stateCfg(cfg, p, ck), new Date(now), p.binding, shared);
+      if (!st.parked) continue;
+      const key = parkKey(ck, shared.intents);
+      if (!key || sent.has(key) || !this.d.holdsLease()) continue;
+      const count = st.breakerTripped ? st.restartsInWindow : st.restartsWithoutProgress;
+      const span = st.breakerTripped ? 'in the last seven days' : 'without progress';
+      const words = this.label(p) + ' stopped retrying after ' + count + ' start attempts ' + span +
+        '. Please check what is blocking it. A landed change, a kept order or a report from the project session resumes retries. ' +
+        'You or the project session can also lift this hold by recording a reason.';
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        // A slow hand-off never holds up the tick. The next one asks again with the same key, which the sender recognises.
+        if (!await Promise.race([sendStallToChief(words, key, 'park'), new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 5000); })])) continue;
+      } catch (error) { // @silent-fallback-ok: leave this park open for retry without blocking other projects
+        this.d.log?.('[chief-of-staff] Park handoff failed: ' + String(error));
+        continue;
+      } finally { clearTimeout(timer); }
+      const n = { machine: this.d.machineId, at: new Date(now).toISOString(), kind: 'stall' as const, nonce: key.slice(0, 16) };
+      if (!await this.durable(journal.emit(noteRecordKey(n), buildNoteSent({ ...n, itemKeys: [key], delivered: true })))) {
+        this.d.log?.('[chief-of-staff] Park notice accepted but its receipt was not saved.');
+      }
+    }
   }
 
   private momentumEnrollment(conversationKey: string): MomentumEnrollment {
@@ -1281,7 +1356,7 @@ export class ChiefOfStaffLoop {
   /**
    * The project's current wait from a FRESH read of the Chief of Staff records (§6): the record that started it and its
    * kind, by the same rules the wait-card writer and the Chief of Staff read use. Null when the project is not bound, is
-   * closed or paused, is parked or its breaker tripped, or its newest check does not wait on the owner. Throws when the
+   * closed or paused, or its newest check does not wait on the owner. Throws when the
    * records cannot be read (the caller refuses).
    */
   private currentWait(conversationKey: string): CurrentWait {
@@ -1297,7 +1372,7 @@ export class ChiefOfStaffLoop {
     if (!p || p.binding.pausedBy) return null;
     const cfg = this.d.config();
     const st = foldProjectCheckState(union, conversationKey, this.stateCfg(cfg, p, conversationKey), new Date(this.d.now()), p.binding);
-    if (st.lastVerdict !== 'waiting-on-user' || st.parked || st.breakerTripped) return null;
+    if (st.lastVerdict !== 'waiting-on-user') return null;
     const ref = currentWaitRef(union, conversationKey);
     return ref ? { ref, kind: waitKindOf(p.doneDefinition ?? [], st.lastDoneItems, this.waitMeasured(p)) } : null;
   }
@@ -1454,7 +1529,7 @@ export class ChiefOfStaffLoop {
       const stateWords = wait?.words ?? (complete ? 'Complete by measurement · Open'
         : state === 'moving' && st.lastUnreadAt ? PROJECT_STATE_WORDS.unknown : PROJECT_STATE_WORDS[state]);
       const activity = wait ? (wait.ours ? 'waiting' as const : null) : state === 'moving' && !complete && !st.lastUnreadAt ? 'moving' as const : null;
-      return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: checkTiming?.nextCheckAt ?? null, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, ...(mayRestart(p.binding, cfg.restartProjects) ? {} : { restartAllowed: false as const }), timing: timing ? 'known' as const : 'not-known' as const, nextActionAllowedAt: timing?.nextActionAllowedAt ?? null, pausedBy: p.binding.pausedBy ?? null, ...progress,
+      return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: checkTiming?.nextCheckAt ?? null, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, timing: timing ? 'known' as const : 'not-known' as const, nextActionAllowedAt: timing?.nextActionAllowedAt ?? null, pausedBy: p.binding.pausedBy ?? null, ...progress,
         stateWords, activity, progressWords,
         ...(waitKind ? { waitKind } : {}), ...(ref ? { waitEpisode: waitEpisodeId(ref) } : {}),
         ...(done ? { waitDone: true as const } : {}) };
@@ -1645,6 +1720,31 @@ export class ChiefOfStaffLoop {
     if (!item) return { ok: false, status: 404, error: 'no-item' };
     if (p.doneDefinition.filter((i) => i.id === itemId).length > 1) return { ok: false, status: 409, error: 'duplicate-item-id' };
     return { ok: true, p, item, checkRef: doneItemCheckRef(p.goal, item.id, item.text) };
+  }
+
+  /**
+   * Ends a park, which is this program's own hold: asked with a reason by the project's own session or the Chief's (the
+   * route has checked which), or by the server when the project's session kept an order or reported. Any machine may write
+   * it. The owner's pause is another record: it is refused here and nothing in this event could lift it.
+   */
+  async agentUnpark(input: { conversationKey: string; by: typeof PROJECT_SESSION_WRITER | typeof CHIEF_SESSION_WRITER; reason: unknown }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+    const reason = typeof input.reason === 'string' ? input.reason.replace(/\s+/g, ' ').trim() : '';
+    if (!reason || reason.length > UNPARK_REASON_MAX) return { ok: false, status: 400, error: `reason is required (1-${UNPARK_REASON_MAX} characters)` };
+    if (!this.safe(() => this.d.enabled(), false)) return { ok: false, status: 503, error: 'chief-of-staff-off' };
+    this.memo = null;
+    let union: UnionEntry[];
+    try { union = this.unionMemo(); } catch { return { ok: false, status: 503, error: 'could-not-check' }; } // @silent-fallback-ok — named refusal; nothing is written
+    const p = boundProjects(union).find((x) => x.conversationKey === input.conversationKey);
+    if (!p || !p.binding.bindingHlc) return { ok: false, status: 404, error: 'no-project' };
+    if (p.binding.closed) return { ok: false, status: 409, error: 'done' };
+    if (p.binding.pausedBy) return { ok: false, status: 409, error: 'paused' };
+    const now = this.d.now();
+    if (!foldProjectCheckState(union, p.conversationKey, this.stateCfg(this.d.config(), p, p.conversationKey), new Date(now), p.binding).parked) return { ok: false, status: 409, error: 'not-parked' };
+    const r = this.d.journal.emit(`lifecycle:${p.conversationKey}:${now}`, buildMeasureEvent(p.conversationKey, 'agent-unpark', p.binding.bindingHlc, { by: input.by, at: new Date(now).toISOString(), reason }));
+    if (!(await this.durable(r))) return { ok: false, status: 503, error: 'write-failed' };
+    this.memo = null;
+    this.dirty.add(p.conversationKey);
+    return { ok: true };
   }
 
   /** The item's newest owner restore key, or 'none' (§2.3). */
@@ -2148,6 +2248,10 @@ export class ChiefOfStaffLoop {
       const noteShared = projectCheckFolds(noteUnion); // from the fresh union, never the folds made before this tick's checks
       for (const p of projects) noteStates.set(p.conversationKey, foldProjectCheckState(noteUnion, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), new Date(now), p.binding, noteShared));
       if (lease.live && !graceTick && this.d.sendStallToChief) {
+        try { await this.notifyParks(projects, noteStates, noteUnion, noteShared.intents, cfg, now); }
+        catch (error) { // @silent-fallback-ok: no receipt on failure, so the next tick retries privately
+          this.d.log?.('[chief-of-staff] Park notice failed: ' + String(error));
+        }
         for (const p of projects) {
           if (!noteStates.get(p.conversationKey)?.stalledRetry?.thirdIntent) continue;
           try { await this.notifyStall(p, cfg, now); }
@@ -2326,15 +2430,16 @@ export class ChiefOfStaffLoop {
           if (p.initiativeId) this.safe(() => { this.d.mirrorInitiativeStatus(p.initiativeId!, 'completed'); return true; }, false);
           this.pendingNote.push({ kind: 'result', text: `Finished and verified: ${this.label(p)}.` });
         } else {
-          this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} looks finished (every check passes) but I'm paused; check in here and I'll close it.`, ask: { project: p.conversationKey, until: 'check-in' } });
+          this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} looks finished (every check passes) but I'm paused; check in here and I'll close it.`, ask: { verdict, project: p.conversationKey, until: 'check-in' } });
         }
       } else if (!measured.active || measured.rule === 'confirm') {
         this.pendingNote.push(this.confirmItem(p, deterministic.length, measured));
       } // §2.5 rule 1: an item is still the owner's to decide, so nothing is offered to confirm; derivedNeeds names it.
     } else if (verdict === 'claims-done') {
       const n = (this.refuted.get(p.conversationKey) ?? 0) + 1; this.refuted.set(p.conversationKey, n);
-      const missing = deterministic.filter((i) => bundle.doneItems[i.id] !== 'pass').map((i) => i.text).join('; ');
-      if (n >= 2 && mayRestart(p.binding, cfg.restartProjects)) this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} says it is done but these checks still fail: ${missing}.`, ask: { project: p.conversationKey, until: 'verdict' } });
+      const failed = deterministic.filter(i => bundle.doneItems[i.id] !== 'pass');
+      const missing = failed.map(i => i.text).join('; ');
+      if (n >= 2 && mayRestart(p.binding, cfg.restartProjects)) this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} says it is done but these checks still fail: ${missing}.`, ask: { verdict, failed: failed.map(({ id, text }) => ({ id, text })), project: p.conversationKey, until: 'verdict' } });
       else if (leaseLive && restartsThisTick < cfg.restartsPerTick && !prev?.parked && mayRestart(p.binding, cfg.restartProjects)) { const r = await this.d.protocol.claim({ conversationKey: p.conversationKey, action: 'redirect', payload: { text: `Your done claim was checked: still missing — ${missing}. Goal: ${p.goal}` } }); restarted = outcomeStarted(r); }
     } else if (verdict === 'stalled' && enrollment && (enrollment.observation?.state === 'waiting' || facet?.ownerWait || activeAgentWait(p.binding, now))) {
       // A named wait is evidence that the project is blocked, not permission to start it.
@@ -2352,9 +2457,9 @@ export class ChiefOfStaffLoop {
       if (prev?.stalledRetry && prev.nextActionAllowedAt && now < Date.parse(prev.nextActionAllowedAt)) return { restarted: false };
       if (verdict === 'stalled' && prev?.stalledRetry && (progress || !this.retrySupported(p, prev, union, now))) return { restarted: false };
       if (prev?.parked || prev?.breakerTripped) {
-        this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} is parked after ${prev.restartsWithoutProgress} restarts without progress${prev.breakerTripped ? ' (breaker)' : ''}. Unpark?`, action: { label: `Unpark: ${cutAtWord(this.label(p), 30)}`, id: `cos:unpark:${p.conversationKey}` }, ask: { project: p.conversationKey, until: 'verdict' } });
+        // The program's own hold: nothing is started and the owner is asked nothing. New work or an agent's reason ends it.
       } else if (!leaseLive) {
-        this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} is ${verdict} but I'm paused; check in here and I'll restart it.`, ask: { project: p.conversationKey, until: 'check-in' } });
+        this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} is ${verdict} but I'm paused; check in here and I'll restart it.`, ask: { verdict, project: p.conversationKey, until: 'check-in' } });
       } else if (restartsThisTick >= cfg.restartsPerTick) {
         this.dirty.add(p.conversationKey); // try next tick
       } else {
@@ -2374,7 +2479,7 @@ export class ChiefOfStaffLoop {
         else if (rejection) this.pendingNote.push({ kind: 'cant-see', text: `${this.label(p)}: could not act (${rejection}); I'll retry on the next cadence.` });
       }
     } else if (verdict === 'waiting-on-user' && floored.floored !== 'carry-forward') { // carried forward: nothing new to say, the note asks from the records
-      this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)}: ${floored.reason}`, ask: { project: p.conversationKey, until: 'verdict' } });
+      this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)}: ${floored.reason}`, ask: { verdict, evidence: hash, reason: cutAtWord(floored.reason, 500), project: p.conversationKey, until: 'verdict' } });
     }
     if (decisionRef && this.d.gradeDecision && restarted) { /* graded on the next check when progress is observed; see settle */ }
     return { restarted };
@@ -2518,8 +2623,8 @@ export class ChiefOfStaffLoop {
       // The owner paused it: the owner already decided, so it asks nothing of them (spec cos-owner-pause-record §3.3).
       if (p.binding?.pausedBy) continue;
       const st = states.get(p.conversationKey); if (!st) continue;
-      if ((st.parked || st.breakerTripped) && mayRestart(p.binding, cfg.restartProjects)) out.push({ kind: 'needs-you', text: `${this.label(p)} is parked after ${st.restartsWithoutProgress} restarts without progress${st.breakerTripped ? ' (breaker)' : ''}. Unpark?`, action: { label: `Unpark: ${cutAtWord(this.label(p), 30)}`, id: `cos:unpark:${p.conversationKey}` }, ask: { project: p.conversationKey, until: 'verdict' } });
-      else if (st.lastVerdict === 'waiting-on-user') {
+      // A park asks nothing: it is the program's own hold.
+      if (st.lastVerdict === 'waiting-on-user') {
         const det = p.doneDefinition.filter((i) => i.kind === 'deterministic');
         const allPass = det.length === 0 || (st.lastDoneItems !== null && det.every((i) => st.lastDoneItems![i.id] === 'pass'));
         // With a moved item, Confirm-done is offered only once every item is checked or measured as met (§2.5 rule 3).
@@ -2532,12 +2637,39 @@ export class ChiefOfStaffLoop {
           out.push({ kind: 'needs-you', text: `${own.length ? `${this.label(p)} needs your decision. ${decideAsk(own)}` : `${this.label(p)} is waiting on you.`}${url ? ` ${url}` : ''}`, ask: { project: p.conversationKey, until: own.length ? 'owner' : 'verdict' } });
         }
       }
-      else if (!leaseLive && (st.lastVerdict === 'stalled' || st.lastVerdict === 'drifting')) out.push({ kind: 'needs-you', text: `${this.label(p)} is ${st.lastVerdict} but I'm paused; check in here and I'll restart it.`, ask: { project: p.conversationKey, until: 'check-in' } });
+      else if (!leaseLive && !st.parked && (st.lastVerdict === 'stalled' || st.lastVerdict === 'drifting')) out.push({ kind: 'needs-you', text: `${this.label(p)} is ${st.lastVerdict} but I'm paused; check in here and I'll restart it.`, ask: { project: p.conversationKey, until: 'check-in' } });
       const unknowns = trailingUnknownChecks(union, p.conversationKey);
       if (unknowns >= cfg.unknownStreakForNote) out.push({ kind: 'cant-see', text: `${this.label(p)}: ${unknowns} checks in a row could not see enough evidence.` });
     }
     if (this.safe(() => this.d.ownerResolvable?.() ?? true, true) === false) out.unshift({ kind: 'needs-you', text: 'No owner id is configured for this agent, so I can never be checked in and will stay paused until one is set.' });
     return out;
+  }
+
+  /** Drop only a disproved ask. An immediate without a project or an unreadable check still goes out. */
+  private stillNeeded(item: NoteItem, union: UnionEntry[], projects: BoundProject[], states: Map<string, ProjectCheckState>, live: boolean, derived: NoteItem[]): boolean {
+    const ask = item.ask;
+    if (item.kind !== 'needs-you' || !ask) return true;
+    if (ask.until === 'check-in' && live) return false;
+    const project = projects.find(p => p.conversationKey === ask.project);
+    if (!project) return !foldBindingState(union).get(ask.project)?.closed;
+    if (project.binding.pausedBy) return false;
+    const st = states.get(ask.project);
+    if (st?.lastVerdict && st.lastVerdict !== 'unknown' && ask.verdict && st.lastVerdict !== ask.verdict) return false;
+    if (ask.failed?.length && st?.lastDoneItems) {
+      // Keep the original checks for the next revalidation if this line is hidden by the cap.
+      const remaining = ask.failed.filter(check => st.lastDoneItems?.[check.id] !== 'pass');
+      if (!remaining.length) return false;
+      item.text = `${this.label(project)} says it is done but these checks still fail: ${remaining.map(check => check.text).join('; ')}.`;
+    }
+    if (!st?.lastVerdict || st.lastVerdict === 'unknown') return true;
+    if (item.confirm) return derived.some(i => i.confirm && i.ask?.project === ask.project);
+    if (ask.until === 'check-in' && st.parked && (ask.verdict === 'stalled' || ask.verdict === 'drifting')) return false;
+    if (ask.reason && st.lastCheckHlc && st.lastEvidenceHash && st.lastEvidenceHash !== ask.evidence) {
+      const check = union.find(({ data }) => data.recordType === 'check-event' && data.conversationKey === ask.project &&
+        isHlc(data.hlc) && compareHlc(data.hlc, st.lastCheckHlc!) === 0);
+      if (typeof check?.data.note === 'string' && check.data.note !== ask.reason) return false;
+    }
+    return true;
   }
 
   private async maybeSendNote(now: number, cfg: ChiefOfStaffLoopConfig, lease: ReturnType<ChiefOfStaffLoop['lease']>, union: UnionEntry[], projects: BoundProject[], states: Map<string, ProjectCheckState>): Promise<void> {
@@ -2550,15 +2682,41 @@ export class ChiefOfStaffLoop {
     const dueByClock = hour >= hh && (lastNoteAt === null || now - lastNoteAt >= cfg.noteCadenceHours * 3_600_000 - cfg.tickMinutes * 60_000);
     void mm;
     if (!dueByClock) return;
+    if (this.lastNoteFallbackAt !== null && now - this.lastNoteFallbackAt < cfg.noteCadenceHours * 3_600_000 - cfg.tickMinutes * 60_000) return; // a note went out but its record was refused: do not resend every tick
     union = this.creditLateNotes(union);
-    const transient = this.pendingNote.splice(0, this.pendingNote.length);
-    const derived = this.derivedNeeds(union, projects, states, cfg, lease.live);
-    // Resurfacing (spec cos-owner-pause-record §3.3): a note that goes out anyway lists what the owner paused, so a
-    // conditional pause ("until throughput is solved") is never forgotten; a paused project alone never triggers a note.
-    const pausedLines: NoteItem[] = projects.filter((p) => p.binding?.pausedBy).map((p) => ({ kind: 'result', text: `Paused by you: ${this.label(p)} since ${p.binding.pausedBy!.at.slice(0, 10)}.` }));
-    // Dedupe by the tap id (then the text), derived first: the transient "Confirm it's done?" and the derived "waiting on you"
-    // collapse on the shared cos:confirm-done id; every other transient line (refuted twice, an immediate that waited,
-    // a project parked THIS tick) survives — nothing is ever dropped as a class.
+    projects = boundProjects(union);
+    lease = this.lease(now, union);
+    const live = lease.live;
+    const derived = this.derivedNeeds(union, projects, states, cfg, live);
+    const transient = this.pendingNote.splice(0).filter(i => this.safe(() => this.stillNeeded(i, union, projects, states, live, derived), true));
+    // Keep the full pause identity out of the displayed line. Two taps on one day can look identical.
+    const pausedLines: NoteItem[] = [];
+    const told = new Map<string, string>(); // each key a note really told, with the time of the newest such note
+    const readNotes = (entries: UnionEntry[]): void => {
+      for (const { data } of entries) {
+        const at = typeof data.at === 'string' ? data.at : '';
+        for (const k of noteLimitKeys(data)) if (!told.has(k) || told.get(k)! < at) told.set(k, at);
+      }
+    };
+    readNotes(union);
+    let historyChecked = !this.d.journal.loadUnionComplete;
+    for (const p of projects) {
+      const pause = p.binding.pausedBy;
+      if (!pause) continue;
+      const receipt = JSON.stringify(['pause', p.conversationKey, pause.at, pause.messageRef]);
+      const text = `Paused by you: ${this.label(p)} since ${pause.at.slice(0, 10)}.`;
+      // Older notes kept only the displayed words. They count when the note came after this very pause.
+      const isTold = (): boolean => told.has(noteItemKey(receipt)) || (told.get(noteItemKey(text)) ?? '') >= pause.at;
+      if (isTold()) continue;
+      if (!historyChecked) {
+        const history = this.safe(() => this.d.journal.loadUnionComplete?.(), null);
+        if (!history) break; // A later note can try again when older receipts are readable.
+        readNotes(history);
+        historyChecked = true;
+      }
+      if (!isTold()) pausedLines.push({ kind: 'result', receipt, text });
+    }
+    // Dedupe by tap id and text, preferring the freshly derived version.
     const seen = new Set<string>(); const items: NoteItem[] = [];
     const late = this.pastExpectedLines(union, projects, now);
     for (const i of [...derived, ...transient, ...late]) {
@@ -2583,7 +2741,6 @@ export class ChiefOfStaffLoop {
     const question = this.questionOfTheDay(union, items.filter((i) => i.confirm), now, statusUrl);
     const text = composeNote(rest, cfg.noteSectionCap, statusUrl, question ? null : expiresIn);
     if (!text && !question) { this.recordNote('note', [], now); return; }
-    if (this.lastNoteFallbackAt !== null && now - this.lastNoteFallbackAt < cfg.noteCadenceHours * 3_600_000 - cfg.tickMinutes * 60_000) return; // a note went out but its record was refused: do not resend every tick
     // Written before the send: a send that reports failure may be a message the delivery service holds and delivers later
     // (2026-12-23: one list sent three times). The attempt uses up this cadence, so the same words are never submitted twice.
     const send = async (words: string, lines: string[], actions: Array<{ label: string; id: string }>, nonce = crypto.randomUUID().slice(0, 8)): Promise<boolean> => {
@@ -2601,10 +2758,12 @@ export class ChiefOfStaffLoop {
     };
     if (question) await send(question.words, [question.item.text, QUESTION_MARK, ...(question.doneAlone ? [DONE_ALONE_MARK] : [])], question.actions, question.doneAlone);
     if (!text) return;
-    // Only asks the note really shows count as asked.
+    // Both sections are capped. Hidden results have not been told either.
     const hidden = new Set(rest.filter((i) => i.kind === 'needs-you').slice(cfg.noteSectionCap));
-    const sent = await send(text, rest.filter((i) => !hidden.has(i)).map((i) => i.text), rest.filter((i) => i.action).map((i) => i.action!).slice(0, 8));
-    if (!sent) this.pendingNote.unshift(...transient.filter((i) => !i.confirm)); // the transient lines wait for the next cadence
+    for (const i of rest.filter(i => i.kind === 'result').slice(cfg.noteSectionCap)) hidden.add(i);
+    const sent = await send(text, rest.filter((i) => !hidden.has(i)).map((i) => i.receipt ?? i.text), rest.filter((i) => i.action).map((i) => i.action!).slice(0, 8));
+    // Only the selected copy of a queued question can be hidden. Derived duplicates are rebuilt next time.
+    this.pendingNote.unshift(...transient.filter(i => !i.confirm && (!sent || (i.kind === 'needs-you' && hidden.has(i)))));
   }
 
   /**
@@ -3370,7 +3529,7 @@ export class ChiefOfStaffLoop {
     return {
       kind: 'needs-you', text: checksPassed > 0 ? `${title}: every automatic check passes; needs your OK.` : `${title}: says it is done; it has no automatic checks, so it needs your OK.`,
       action: { label: 'Done', id: `cos:confirm-done:${p.conversationKey}${sig ? `~${sig.slice(0, 6)}` : ''}` },
-      ask: { project: p.conversationKey, until: 'owner' },
+      ask: { project: p.conversationKey, verdict: 'waiting-on-user', until: 'owner' },
       confirm: { title, checksPassed, judgment, ...(met.length ? { measured: met.map((i) => ({ text: i.text, evidence: i.report?.evidence ?? '' })) } : {}), url: this.projectUrl(p.conversationKey) },
     };
   }
