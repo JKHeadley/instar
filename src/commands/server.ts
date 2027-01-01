@@ -29567,6 +29567,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             },
             selfMemoryHold: () => { const p = _machineLoadSampler?.memoryPressure() ?? null; return !!p && p !== 'normal'; },
             selfCustodyHold: () => updateChecker.previousCustodyHeld(),
+            selfSpaceHold: () => updateChecker.spaceShort() !== null,
             peerUrl: (machineId) => (_resolvePeerUrls?.() ?? []).find((p) => p.machineId === machineId)?.url ?? null,
             send: (session, subject, body) => messageRouter.send(
               { agent: config.projectName, session: 'server', machine: lvMachineId },
