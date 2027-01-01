@@ -76,6 +76,16 @@ describe('jev circles excerpts — the file routes refuse it under the widest co
     expect(res.text ?? '').not.toContain(MARKER);
   };
 
+  it('keeps job answers and grade revisions out of the file viewer', async () => {
+    const ledger = path.join(projectDir, '.instar', 'ledger');
+    fs.mkdirSync(path.join(ledger, 'job-answers'), { recursive: true });
+    for (const file of ['ledger/job-answers/report.txt', 'ledger/job-grades.jsonl']) {
+      fs.writeFileSync(path.join(projectDir, '.instar', file), MARKER);
+      refused(await request(app).get('/api/files/read').query({ path: '.instar/' + file }));
+      expect(isNeverServed(file)).toBe(true);
+    }
+  });
+
   it('read, download and link refuse the direct path, a rotated sibling and an innocent-named symlink', async () => {
     for (const p of [EXCERPTS, '.instar/logs/jev-circles-excerpts.jsonl.1', 'docs/notes.md', 'docs/lg/jev-circles-excerpts.jsonl']) {
       refused(await request(app).get('/api/files/read').query({ path: p }));

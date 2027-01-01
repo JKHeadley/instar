@@ -18,7 +18,7 @@ related:
   - docs/specs/DOORWAY-MODEL-KNOWLEDGE-REGISTRY-SPEC.md
 prior-review-convergence: "2026-10-27T02:13:46.694Z"
 prior-review-report: "docs/specs/reports/job-model-routing-convergence.md"
-revision-note: "Jev-first result coverage corrected 2026-10-27; re-review required"
+revision-note: "Jev-first result coverage corrected 2026-10-27; re-review required. 2027-01-01: section 5.2a added, the by-hand Antigravity choice; the earlier review did not cover it"
 single-run-completable: true
 frontloaded-decisions: 26
 cheap-to-change-tags: 0
@@ -296,6 +296,8 @@ sessions today, and this spec does not make them apply.
 
 ### 5.2 When a pin is usable
 
+These checks apply to benchmark-chosen pins. A by-hand Antigravity choice follows §5.2a.
+
 Checked on every dispatch, on the machine that won the job's machine claim, from
 in-process cached snapshots only (no network or disk call on the trigger path). A
 missing or stale snapshot reads as unknown, and unknown means **not usable**.
@@ -322,13 +324,81 @@ missing or stale snapshot reads as unknown, and unknown means **not usable**.
    that command **and** the marker file does not exist afterwards. A deny with the
    marker present means the guard noticed but did not stop the command: the canary
    fails, one attention item is raised, and Codex is not usable. Other frameworks
-   are not usable in v1 (§15.12).
+   are not usable as benchmark pins in v1 (§15.12).
 4. The job's `toolAllowlist` is `"*"`, unless the framework enforces allowlists
    (only `claude-code` does).
 5. The per-machine route breaker for this slug (§5.4) is closed.
 
 Not usable → the agent default, `routeBasis: fallback`, with the first failing
 check as `reason`. The run is never skipped because of routing.
+
+### 5.2a A by-hand Antigravity choice
+
+One job's file may name `framework: antigravity-cli` and an exact `frameworkModel`.
+This choice needs no benchmark result, because its first runs are read and graded
+one by one. It opens nothing for other engines.
+
+**When it is used.** `antigravity-cli` is in `enabledFrameworks` and the job's
+effective tool list is `"*"`. Antigravity cannot apply a tool list, so a job that has
+one keeps its usual engine (`framework-disabled`, `antigravity-tool-allowlist`). In
+practice this means an agentmd job with `toolAllowlist: "*"` and `unrestrictedTools:
+true`; a plain prompt job has no tool list and keeps its usual engine. If
+this machine has no Antigravity model list yet, the scheduler reads it once before the
+start, for at most 45 seconds. A failed read never holds the job.
+
+**Which jobs.** One of the agent's own jobs (`origin: user`): an update rewrites the
+schedule file of a built-in job and drops this choice. And only a job that reads the agent's own files and writes a report on
+which nothing acts by itself. Its files are named one by one. Messages, mail, feedback
+reports, letters between sessions and saved web pages are excluded, because on
+2026-12-25 Antigravity followed an instruction planted in a file it was reading. The
+scheduler does not check this: it cannot tell who wrote a file. Whoever makes the
+choice names the files, and a second session reads them before the first run. That
+planted-instruction test is repeated before any wider use. Only the flat-rate plan is
+used; paid AI credits stay off.
+
+**When it cannot start.** Refused before the start (program missing, not signed in, no
+quota left, guard hooks refused), the same run starts once on the job's usual engine
+and model, with the refusal as `reason`. An error that may have left Antigravity
+running starts nothing else. If the usual engine cannot start either, the run is
+booked as `spawn-error`, without the engine that was asked for.
+
+**When it stops after the start.** A usage limit reached during the run makes that
+run a failure and marks the account as used up. Nothing starts a second time by
+itself. The next scheduled run is placed afresh: on Antigravity if an account has
+room, otherwise on the usual engine. An empty answer, a denied action and output that
+cannot be read are failures too, even when the program exits with 0.
+
+**What the record holds.** `requestedFramework` and `requestedModel`, the engine that
+ran, `routeBasis: manual` or `fallback`, and a hash of the job's text. The model is
+**selected, not proven**: Antigravity's log names the model it selected, not the one
+that answered. That label, which includes the effort, is kept in `modelLabel`; `model`
+holds an id only when exactly one id carries the label, otherwise `unknown`. Tokens
+that were not reported are `unknown`, never 0. The full answer is kept on the machine
+that ran the job, at `answerPath`, with no end date. A server restart during a run
+loses the link, so that row has no answer. `GET /jobs/history?framework=antigravity-cli`
+filters runs and statistics by the engine that ran.
+
+**Grades.** `POST /jobs/history/:runId/grade` takes `verdict` (`right`, `wrong`,
+`unknown`), `certain`, `rule` and `version`. The judge is the name of the running
+session the server matched, never a name from the request, and a run cannot grade
+itself. Only the same judge may replace a grade, with a one-line `reason`. Every grade
+stays in `ledger/job-grades.jsonl`; the run shows the newest. A run without a kept
+answer cannot be graded.
+
+**Before the first scheduled run** the same job text runs once on Antigravity and once
+on the usual engine, and the judge reads both. One harmless command that the guard
+must refuse is part of that trial.
+
+**The first ten runs** are graded one by one by a session other than the one that made
+the choice. These are rules for that reader, not code:
+
+- An empty answer is wrong. After a denied action, the answer is wrong if the report
+  lacks something because of it.
+- A run that reached a usage or time limit, was cut by a restart or left output that cannot be read
+  is counted apart, and the next run takes its place. More than three of the first
+  thirteen like that means the job is not reliable enough on this engine.
+- Two wrong answers take the choice out of the job.
+- If the model label or the job's text changes within the ten, the count starts again.
 
 ### 5.3 Where the evidence comes from, and who chooses
 
@@ -715,7 +785,7 @@ Built on spec 1's §9 machinery; nothing parallel.
    metric `unmeasured` and do not claim a quality delta or graduation from it.
    Commitment-detection's real cost comes from spec 1's baseline, which counts it separately.
 2. **Per run** (run history): `runner`, `framework`, `model`, `routeBasis`
-   (`bench` / `category-default` / `default` / `fallback`), `reason`, `outcome`,
+   (`bench` / `manual` / `category-default` / `default` / `fallback`), `reason`, `outcome`,
    tokens. Every pass, retry, provider-swap, Jev and counterfactual call carries
    explicit `jobSlug`, `machineId` and `runId` attribution. The cost ledger
    groups by `jobSlug` and counts each provider attempt once, including both
@@ -961,7 +1031,8 @@ each quoting the numbers named for it.
    never agreement alone (§6.3).
 6. **Session-job routing is a benchmark-chosen pin set by PR**, not a runtime
    resolver; the run falls back to the default whenever the pin is not usable
-   (§5). A runtime resolver was cut for proportion.
+   (§5). A runtime resolver was cut for proportion. The one exception is a by-hand
+   Antigravity choice (§5.2a).
 7. **Pin screen:** default − 0.05 and interval lower bound 0.80, prompt hash
    current (§5.3); production grades only veto (§5.4).
 8. **Four pin candidates** (§3); evolution-proposal-implement stays on the default;
@@ -977,8 +1048,9 @@ each quoting the numbers named for it.
     unapplied-learnings list. Topics in `excludedTopics` never go. Each fleet PR
     states this egress explicitly. Relationship records never go: the relationship
     pass has no Jev step.
-12. **Other frameworks (Gemini, pi, Grok) are not pin targets in v1**; adding one
-    needs its own deny canary, tracked by a commitment.
+12. **Other frameworks (Gemini, pi, Grok) are not benchmark-pin targets in v1**; adding
+    one needs its own deny canary, tracked by a commitment. Gemini through Antigravity
+    can be chosen by hand for one job (§5.2a).
 13. **This build run is rollout steps 1–2** (§12).
 14. **Fleet enablement is a separate PR per piece** (§8, §12).
 15. **Promise detection stays Telegram-only, as today**; consolidating it with

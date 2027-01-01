@@ -16,6 +16,7 @@
  * Query: by slug, result, date range, with pagination
  */
 
+import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
@@ -62,6 +63,16 @@ export function boundLaunchRecord(launch: JobRunLaunch): JobRunLaunch {
   return out;
 }
 
+export interface JobRunGrade {
+  reason?: string;
+  verdict: 'right' | 'wrong' | 'unknown';
+  certain: boolean;
+  rule: string;
+  version: string;
+  judge: string;
+  time: string;
+}
+
 export interface JobRun {
   /** Disabled-by-default launch observation correlated to the native token ledger. */
   developmentReviewObservation?: { wouldSkip: boolean | null; nativeSessionId: string };
@@ -91,9 +102,17 @@ export interface JobRun {
   /** Framework actually used for this session, when known. */
   framework?: string;
   /** How the model route was chosen; older rows have unknown provenance. */
-  routeBasis?: 'bench' | 'category-default' | 'default' | 'fallback' | 'unknown';
+  routeBasis?: 'bench' | 'manual' | 'category-default' | 'default' | 'fallback' | 'unknown';
   /** First failed pin check, when routeBasis is fallback. */
   reason?: string;
+  /** The engine and model the job's file asks for; `framework` and `model` say what ran. */
+  requestedFramework?: string;
+  requestedModel?: string;
+  /** Selection from the run log, including effort, even when no unique ID matches. */
+  modelLabel?: string;
+  grade?: JobRunGrade | 'ungraded';
+  /** Relative to the agent state directory, with the same retention as this ledger. */
+  answerPath?: string;
   /** Machine ID that ran this job (multi-machine) */
   machineId?: string;
   /** Condensed output from the session (last ~1000 chars) */
@@ -115,10 +134,10 @@ export interface JobRun {
   /** Lock-file trust verdict at run time (script runs). */
   lockTrust?: string;
   /** LLM tokens used by the run. Always 0 for a script run. */
-  tokens?: number;
+  tokens?: number | 'unknown';
   /** Absolute path the agentmd body was resolved from; null for non-agentmd. */
   resolvedPath?: string | null;
-  /** SHA-256 of the body validated for this run. null for non-agentmd. */
+  /** SHA-256 of the validated body or legacy execution text. Older runs can have null. */
   bodyHash?: string | null;
   /** SHA-256 of the canonicalized frontmatter object. null for non-agentmd. */
   frontmatterHash?: string | null;
@@ -425,6 +444,8 @@ export class JobRunHistory {
     framework?: string;
     routeBasis?: JobRun['routeBasis'];
     reason?: string;
+    requestedFramework?: string;
+    requestedModel?: string;
     // Phase 1b observability extensions (jobs-as-agentmd spec)
     origin?: 'instar' | 'user' | 'legacy' | 'triage';
     runner?: 'script';
@@ -450,15 +471,19 @@ export class JobRunHistory {
       trigger: opts.trigger,
       startedAt: new Date().toISOString(),
       result: 'pending',
-      model: opts.model,
+      model: opts.framework === ANTIGRAVITY_CLI_FRAMEWORK ? 'unknown' : opts.model,
       ...(opts.framework !== undefined ? { framework: opts.framework } : {}),
       ...(opts.routeBasis !== undefined ? { routeBasis: opts.routeBasis } : {}),
       ...(opts.reason !== undefined ? { reason: opts.reason } : {}),
+      ...(opts.requestedFramework !== undefined ? { requestedFramework: opts.requestedFramework } : {}),
+      ...(opts.requestedModel !== undefined ? { requestedModel: opts.requestedModel } : {}),
       machineId: this.machineId ?? undefined,
       origin: opts.origin,
       ...(opts.runner !== undefined ? { runner: opts.runner } : {}),
       ...(opts.lockTrust !== undefined ? { lockTrust: opts.lockTrust } : {}),
       ...(opts.tokens !== undefined ? { tokens: opts.tokens } : {}),
+      ...(opts.requestedFramework === ANTIGRAVITY_CLI_FRAMEWORK || opts.framework === ANTIGRAVITY_CLI_FRAMEWORK
+        ? { grade: 'ungraded' as const, tokens: 'unknown' as const } : {}),
       resolvedPath: opts.resolvedPath ?? null,
       bodyHash: opts.bodyHash ?? null,
       frontmatterHash: opts.frontmatterHash ?? null,
@@ -488,6 +513,36 @@ export class JobRunHistory {
     // A failed probe never downgrades a version the start row already knew.
     if (cliVersion === 'unknown' && run.launch.cliVersion !== 'unknown') return;
     this.appendLine({ ...run, launch: { ...run.launch, cliVersion } });
+  }
+
+  /** Append to this attempt only. A later start on a different engine has its own runId. */
+  recordAgyEvidence(runId: string, evidence: import('../core/SessionManager.js').AgyJobEvidence): void {
+    const run = this.findRun(runId);
+    if (run?.framework !== ANTIGRAVITY_CLI_FRAMEWORK) return;
+    this.appendLine({ ...run, model: evidence.model, modelLabel: evidence.modelLabel, tokens: evidence.tokens, answerPath: evidence.answerPath });
+  }
+
+  /** sessionId on a scheduled run is its launch name. The server binds the judge to a running name too. */
+  recordGrade(runId: string, judgeName: string, input: Omit<JobRunGrade, 'judge' | 'time'>): boolean {
+    const run = this.findRun(runId);
+    const judge = judgeName.trim();
+    const reason = input.reason;
+    if (!run || run.result === 'pending' || !run.answerPath || !run.grade || !judge ||
+        judge === run.sessionId || (run.grade !== 'ungraded' && (run.grade.judge !== judge || !reason)) ||
+        (reason !== undefined && (typeof reason !== 'string' || !reason.trim() || /[\r\n\u2028\u2029]/.test(reason))) ||
+        !['right', 'wrong', 'unknown'].includes(input.verdict) || typeof input.certain !== 'boolean' ||
+        typeof input.rule !== 'string' || !input.rule.trim() ||
+        typeof input.version !== 'string' || !input.version.trim()) return false;
+    const grade: JobRunGrade = {
+      verdict: input.verdict, certain: input.certain, rule: input.rule, version: input.version,
+      judge, time: new Date().toISOString(), ...(reason ? { reason: reason.trim() } : {}),
+    };
+    const next = { ...run, grade };
+    if (this.applyRowSizeCap(next).kind === 'invariant-failure') return false;
+    // Keep every judgment outside the compacted ledger. Never publish a grade without its audit line.
+    fs.appendFileSync(path.join(this.ledgerDir, 'job-grades.jsonl'), JSON.stringify({ runId, ...grade }) + '\n', { mode: 0o600 });
+    this.appendLine(next);
+    return JSON.stringify(this.findRun(runId)?.grade) === JSON.stringify(grade);
   }
 
   /**
@@ -601,6 +656,7 @@ export class JobRunHistory {
    */
   query(opts?: {
     slug?: string;
+    framework?: string;
     result?: JobRun['result'];
     sinceHours?: number;
     limit?: number;
@@ -623,7 +679,7 @@ export class JobRunHistory {
    * With `also` only the rows matter, not `total`.
    */
   private select(
-    opts: { slug?: string; result?: JobRun['result']; sinceHours?: number; excludeSideRuns?: boolean },
+    opts: { slug?: string; framework?: string; result?: JobRun['result']; sinceHours?: number; excludeSideRuns?: boolean },
     wanted: number,
     also?: (r: JobRun) => boolean,
   ): { rows: JobRun[]; total: number; since?: string } {
@@ -631,6 +687,7 @@ export class JobRunHistory {
     const cutoff = opts.sinceHours ? new Date(Date.now() - opts.sinceHours * 60 * 60 * 1000).toISOString() : undefined;
     const matches = (r: JobRun, from?: string): boolean => {
       if (opts.slug && r.slug !== opts.slug) return false;
+      if (opts.framework && r.framework !== opts.framework) return false;
       if (opts.result && r.result !== opts.result) return false;
       if (opts.excludeSideRuns && isSideRun(r)) return false;
       if (from && r.startedAt < from) return false;
@@ -658,7 +715,7 @@ export class JobRunHistory {
     const rows = [...recent.filter((r) => matches(r)), ...kept.filter((r) => matches(r))];
     if (job.count <= job.runs.length) return answer(rows);
     // More runs than were kept: they are counted, unless a filter hides how many of them match.
-    if (rows.length >= wanted && (also || (!opts.result && !opts.excludeSideRuns))) return answer(rows, job.count - job.runs.length);
+    if (rows.length >= wanted && (also || (!opts.framework && !opts.result && !opts.excludeSideRuns))) return answer(rows, job.count - job.runs.length);
     return answer(this.withOldRows(recent, undefined, (r) => matches(r)).filter((r) => matches(r)));
   }
 
@@ -676,12 +733,12 @@ export class JobRunHistory {
    * Get aggregated stats for a specific job. Without a range they cover the last RECENT_DAYS (`since` says so);
    * only the last run is named however old it is.
    */
-  stats(slug: string, sinceHours?: number): JobRunStats {
-    const { rows, since } = this.select({ slug, sinceHours }, 0);
+  stats(slug: string, sinceHours?: number, framework?: string): JobRunStats {
+    const { rows, since } = this.select({ slug, sinceHours, framework }, 0);
     const stats = this.statsOf(slug, rows.slice(0, 10000));
     if (since) {
       stats.since = since;
-      stats.lastRun ??= this.query({ slug, limit: 1 }).runs[0];
+      stats.lastRun ??= this.query({ slug, framework, limit: 1 }).runs[0];
     }
     return stats;
   }
@@ -739,10 +796,10 @@ export class JobRunHistory {
   /**
    * Get stats for ALL jobs at once.
    */
-  allStats(sinceHours?: number): JobRunStats[] {
+  allStats(sinceHours?: number, framework?: string): JobRunStats[] {
     // One pass over the ledger for all jobs. Asking stats() per job read every
     // row once per job and held the main thread for seconds on a large ledger.
-    const { rows: runs, since } = this.select({ sinceHours }, 0);
+    const { rows: runs, since } = this.select({ sinceHours, framework }, 0);
     const bySlug = new Map<string, JobRun[]>();
     // Only jobs with a run among the newest 100,000 rows are listed.
     for (const run of runs.slice(0, 100000)) if (!bySlug.has(run.slug)) bySlug.set(run.slug, []);

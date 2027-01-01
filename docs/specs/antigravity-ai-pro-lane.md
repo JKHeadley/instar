@@ -201,7 +201,8 @@ autonomous Instar work" (`docs/specs/gemini-payg-metered-lane.md`, rule 2, and l
 |---|---|---|
 | `agy` 1.5.21 installs from the Homebrew cask, signed "Developer ID Application: Google LLC (EQHXZ8M8AV)"; the cask wrapper sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` | VERIFIED | `codesign -dv`, cask wrapper, 2026-12-01 |
 | First launch of a freshly installed (quarantined) binary blocks at `_dyld_start` on a GUI Gatekeeper dialog, with zero output, until "Open" is clicked; afterwards launches normally | VERIFIED | process sample + screenshot, 2026-12-01 |
-| With `HOME=<dir>` the login is written to `<dir>/.gemini/antigravity-cli/antigravity-oauth-token` (mode 0600, 586 bytes) and `<dir>/Library/Application Support/antigravity/credential-user-scope`; no Keychain item is created | VERIFIED (macOS) | file listing + `security find-generic-password`, 2026-12-01 |
+| With `HOME=<dir>` the login is written to `<dir>/.gemini/antigravity-cli/antigravity-oauth-token` (mode 0600, 586 bytes) and `<dir>/Library/Application Support/antigravity/credential-user-scope`; no Keychain item was created in that probe. `agy` tries the Keychain by default (seen 2026-12-22), then falls back to the file. Instar does not force this; on the Studio the start file named in `antigravityCliPath` forces file storage | VERIFIED (macOS) | file listing + `security find-generic-password`, 2026-12-01 |
+| ACP, the editor protocol Google names as a supported way in, is a candidate second route beside `agy -p` | CANDIDATE, not tested | video follow-up, 2026-12-10 |
 | Sign-in flow: "Google OAuth" → browser consent as the chosen account → `antigravity.google/oauth-callback` shows a one-time code → pasted into the CLI | VERIFIED | this session |
 | `agy models` lists 20 models incl. `gemini-4-neon-{low,medium,high,xhigh}`, `gemini-4-hydrogen-*`, `gemini-4-carbon-*`, `claude-opus-5-5-*`, `claude-sonnet-5-5-*`; it is a model-list call and spends no quota | VERIFIED | this session |
 | `agy -p ... --output-format json` returns `{conversation_id,status,response,structured_output?,duration_seconds,num_turns,usage{...}}`; `stream-json` emits `init`, `step_update` (×N), `result` | VERIFIED (SUCCESS case) | this session |
@@ -741,6 +742,13 @@ and the run record, completion audit, supervision tier and catch-up policy are t
 own. A job that cannot run on Antigravity (§3.2, §6.4) falls back under the §6.4 rule; the run
 is labelled with the framework that actually ran and the reason is booked. With no fallback
 engine, the job follows its own `catchUpPolicy` (D8).
+
+**A job that names Antigravity by hand** (added 2027-01-01, after this spec's review)
+follows `job-model-routing.md` §5.2a: refused before the start, it runs once on its usual
+engine and model instead of under the §6.4 rule. For such a job the full answer is kept
+before the run's private folder is removed, unless the result was discarded. For every
+job, an empty answer, a denied action or output that cannot be read is booked as a
+failure, even when `agy` exits with 0.
 
 ### 4.3 Review lane
 
