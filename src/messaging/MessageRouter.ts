@@ -557,7 +557,22 @@ export class MessageRouter implements IMessageRouter {
   private readonly waitIds = new WeakMap<SendMessageOptions, string>();
   private readonly waitSends = new Map<string, Promise<boolean | 'uncertain'>>();
   async sendWaitResult(to: { session: string; machineId: string }, wait: string, result: string): Promise<boolean | 'uncertain'> {
-    const id = crypto.createHash('sha256').update(JSON.stringify(['session-wait', wait, result])).digest('hex');
+    return this.sendInternalReport(to, ['session-wait', wait, result], 'A recorded wait ended', result);
+  }
+
+  /** Keep the same delivery identity even if an open promise changes before a retry. */
+  async sendPromiseReport(to: { session: string; machineId: string }, key: string, result: string, subject = 'Open promises from a session that ended'): Promise<boolean | 'uncertain'> {
+    return this.sendInternalReport(to, ['promise-report', key], subject, result);
+  }
+
+  private async sendInternalReport(to: { session: string; machineId: string }, identity: string[], subject: string, result: string): Promise<boolean | 'uncertain'> {
+    const id = crypto.createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+    // A queued local promise report can still expire. Keep its mark pending while the router owns it.
+    const accepted = (phase: string, machine: string) => {
+      if (identity[0] !== 'promise-report') return ['received', 'queued', 'delivered', 'read'].includes(phase);
+      return phase === 'delivered' || phase === 'read'
+        || (phase === 'received' && machine !== 'local' && machine !== this.config.localMachine);
+    };
     const active = this.waitSends.get(id);
     if (active) return active;
     const send = async (): Promise<boolean | 'uncertain'> => {
@@ -565,7 +580,13 @@ export class MessageRouter implements IMessageRouter {
       for (let attempt = 1; ; attempt++) {
         const prior = await this.getMessage(candidate);
         if (!prior || prior.delivery.phase === 'sent') break;
-        if (prior.delivery.phase !== 'failed') return ['received', 'queued', 'delivered', 'read'].includes(prior.delivery.phase);
+        if (identity[0] === 'promise-report' && (prior.delivery.phase === 'expired' || prior.delivery.phase === 'dead-lettered')) {
+          if (prior.delivery.typingStartedAt) return 'uncertain';
+          if (prior.delivery.transitions.some(t => accepted(t.to, prior.message.to.machine))) return true;
+          candidate = crypto.createHash('sha256').update(id + '/' + attempt).digest('hex');
+          continue;
+        }
+        if (prior.delivery.phase !== 'failed') return accepted(prior.delivery.phase, prior.message.to.machine);
         // Only retry a proven local refusal before typing. Uncertain delivery stays
         // in the router's evidence and must never type a second time.
         if (prior.delivery.typingStartedAt || prior.delivery.failureReason?.startsWith('outcome unknown')) return 'uncertain';
@@ -593,8 +614,8 @@ export class MessageRouter implements IMessageRouter {
       this.waitIds.set(options, candidate);
       const agent = this.config.localAgent;
       const sent = await this.send(this.forceLocalSender({ agent, machine: 'local', session: 'session-waits' }),
-        { agent, session: to.session, machine: to.machineId }, 'handoff', 'medium', 'A recorded wait ended', result, options);
-      return ['received', 'queued', 'delivered', 'read'].includes(sent.phase) && sent.delivered !== false;
+        { agent, session: to.session, machine: to.machineId }, 'handoff', 'medium', subject, result, options);
+      return accepted(sent.phase, to.machineId) && sent.delivered !== false;
     };
     const pending = send();
     this.waitSends.set(id, pending);
