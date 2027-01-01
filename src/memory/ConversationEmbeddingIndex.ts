@@ -240,16 +240,22 @@ export class ConversationEmbeddingIndex {
    * The `k` rows nearest the query among the given refs only (the caller's visibility, applied
    * in SQL before ranking). Similarity is 1 − cosine distance (vectors are normalized), best first.
    */
-  search(query: Float32Array, refs: ReadonlyArray<string>, k: number): IndexHitRow[] {
+  search(query: Float32Array, refs: ReadonlyArray<string>, k: number, filters?: { sender?: string; startAt?: string; before?: string }): IndexHitRow[] {
     if (refs.length === 0) return [];
     if (query.length !== this.dimensions) throw new Error(`query has ${query.length} dimensions, the index ${this.dimensions}`);
     const rows = this.need().prepare(`
       SELECT ref, key, platform, at, from_user AS fromUser, ${this.distanceFn}(embedding, ?) AS d
       FROM msg
       WHERE embedding IS NOT NULL AND ref IN (SELECT value FROM json_each(?))
+        AND (? IS NULL OR from_user = ?)
+        AND (? IS NULL OR julianday(at) >= julianday(?))
+        AND (? IS NULL OR julianday(at) < julianday(?))
       ORDER BY d ASC, at DESC
       LIMIT ?
-    `).all(toBuffer(query), JSON.stringify(refs), Math.max(1, Math.min(500, Math.floor(k)))) as Array<{ ref: string; key: string; platform: IndexPlatform; at: string; fromUser: number; d: number }>;
+    `).all(toBuffer(query), JSON.stringify(refs),
+      filters?.sender ?? null, filters?.sender === 'user' ? 1 : 0,
+      filters?.startAt ?? null, filters?.startAt ?? null, filters?.before ?? null, filters?.before ?? null,
+      Math.max(1, Math.min(500, Math.floor(k)))) as Array<{ ref: string; key: string; platform: IndexPlatform; at: string; fromUser: number; d: number }>;
     return rows.map((r) => ({
       ref: r.ref, key: r.key, platform: r.platform, at: r.at, fromUser: !!r.fromUser,
       similarity: Math.max(-1, Math.min(1, 1 - Number(r.d))),

@@ -94,6 +94,34 @@ beforeEach(async () => {
 
 afterEach(() => { dom.window.close(); vi.unstubAllGlobals(); });
 
+it('does not forward a delayed attachment to a replacement on the same terminal', async () => {
+  await start('kite.txt');
+  push({ type: 'sessions', sessions: [{ id: 'uuid-3', tmuxSession: 'demo', name: 'demo', status: 'running' }] });
+  uploads[0].go();
+  // The held fetch and its JSON response settle as microtasks before the next turn.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(texts()).toEqual([]);
+  expect(box().value).toBe('');
+});
+
+it('cancels a file-only send after typing and erasing in the reopened box', async () => {
+  add('kite.txt');
+  sendButton().click();
+  await until(() => expect(uploads).toHaveLength(1));
+  dom.window.location.hash = '#/work/sessions';
+  await until(() => expect(box()).toBeNull());
+  dom.window.location.hash = '#/work/sessions?s=demo';
+  await until(() => expect(box()).not.toBeNull());
+  for (const value of ['Replace the string.', '']) {
+    box().value = value;
+    box().dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  }
+  uploads[0].go();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(texts()).toEqual([]);
+  expect(box().value).toBe('');
+});
+
 describe('a session message whose files are still uploading', () => {
   it('goes out once with its files in order, and the box is free afterwards', async () => {
     await start('a.txt', 'b.txt');

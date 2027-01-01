@@ -90,10 +90,11 @@ export function mergeSessions(poolData, wsSessions) {
   let local = poolLocal;
   if (Array.isArray(wsSessions)) {
     // The live list wins for this machine; the pool read adds what the socket does not carry.
+    // A session newer than that read is still on this machine, so it never seems to move.
     const byTmux = new Map(poolLocal.map((s) => [s.tmuxSession, s]));
     local = wsSessions.filter(isActive).map((w) => {
       const p = byTmux.get(w.tmuxSession) || {};
-      return { ...p, ...w, protected: p.protected, machineId: p.machineId, machineNickname: w.machineNickname || p.machineNickname, telemetry: w.telemetry || p.telemetry };
+      return { ...p, ...w, protected: p.protected, machineId: p.machineId ?? poolData?.pool?.selfMachineId, machineNickname: w.machineNickname || p.machineNickname, telemetry: w.telemetry || p.telemetry };
     });
   }
   return { local, remote };

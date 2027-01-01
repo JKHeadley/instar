@@ -10,6 +10,7 @@ import { listRows, hashFor, messageTarget } from './chats-model.js';
 
 const LIMIT = 30;
 const OFF = {
+  'bad-filters': 'Check the search dates and try again.',
   'search-off': 'Searching conversations is switched off on this agent.',
   'native-conversations-off': 'Conversations are switched off on this agent.',
   'meaning-unavailable': 'Searching by meaning is not available right now. Search by words instead.',
@@ -50,7 +51,7 @@ export function searchGaps(data, names) {
   }
   const unread = (Array.isArray(data.unsearched) ? data.unsearched : []).map((p) => PLATFORM[p]).filter(Boolean);
   if (unread.length) out.push(`${unread.join(' and ')} messages could not be searched in full.`);
-  if (data.capped === true) out.push('Only the newest messages were searched.');
+  if (data.capped === true) out.push(data.filtered ? 'The search reached its limit. Some matches may be missing.' : 'Only the newest messages were searched.');
   if (typeof data.coverage === 'number' && data.coverage < 1) out.push('The agent is still preparing older messages for searching by meaning.');
   return out;
 }
@@ -62,17 +63,50 @@ export class ChatSearch {
     this.mode = 'keyword';
     this.seq = 0;
     this.input = el('input', { class: 'chat-search-input', type: 'search', maxlength: '200', enterkeyhint: 'search', autocomplete: 'off', 'aria-label': 'Search all conversations', placeholder: 'Search all conversations' });
-    this.input.addEventListener('input', () => { if (!this.input.value.trim()) this.clear(); });
+    this.input.addEventListener('input', () => {
+      if (!this.input.value.trim()) this.clear();
+      else if (this.modes.hidden) this.say('');
+    });
     this.chips = Object.fromEntries([['keyword', 'By words'], ['meaning', 'By meaning']].map(([mode, text]) => [mode,
       el('button', { class: 'chip', type: 'button', text, 'aria-pressed': String(mode === this.mode), onclick: () => this.setMode(mode) })]));
     this.modes = el('div', { class: 'chat-search-modes', role: 'group', 'aria-label': 'How to search', hidden: true }, Object.values(this.chips));
+    const choice = (name, choices) => el('select', { name },
+      Object.entries(choices).map(([value, text]) => el('option', { value, text })));
+    this.fields = {
+      media: choice('media', { '': 'All messages', photo: 'Photos', video: 'Videos', voice: 'Voice notes', file: 'Files' }),
+      sender: choice('sender', { '': 'Everyone', user: 'People', agent: 'Agent' }),
+      from: el('input', { type: 'date', name: 'from' }),
+      through: el('input', { type: 'date', name: 'through' }),
+    };
+    const labels = { media: 'Media type', sender: 'Sender', from: 'From', through: 'Through' };
+    this.mediaNote = el('p', { class: 'card-line chat-muted', hidden: true,
+      text: 'Media search covers Instar attachments and recorded incoming Telegram media.' });
+    this.summary = el('summary', { text: 'Filters' });
+    this.filters = el('details', { class: 'chat-search-filters' }, this.summary,
+      el('div', { class: 'chat-search-fields' }, Object.entries(this.fields).map(([name, field]) =>
+        el('label', {}, labels[name], field))),
+      el('button', { type: 'button', class: 'btn-quiet', text: 'Clear filters', onclick: () => this.resetFilters() }));
+    this.filters.addEventListener('change', () => this.filtersChanged());
     this.status = el('p', { class: 'card-line chat-muted', role: 'status' });
     this.gaps = el('div', { class: 'chat-search-gaps' });
     this.results = el('ul', { class: 'chat-search-results', 'aria-label': 'Messages found' });
     this.el = el('section', { class: 'chat-search' },
       el('form', { class: 'chat-search-form', role: 'search', onsubmit: (ev) => { ev.preventDefault(); void this.run(); } },
         this.input, el('button', { class: 'btn-quiet', type: 'submit', text: 'Search' })),
-      this.modes, this.status, this.gaps, this.results);
+      this.filters, this.mediaNote, this.modes, this.status, this.gaps, this.results);
+  }
+
+  filtersChanged() {
+    this.mediaNote.hidden = !this.fields.media.value;
+    const active = Object.values(this.fields).some(field => field.value);
+    this.summary.textContent = active ? 'Filters applied' : 'Filters';
+    if (!this.modes.hidden) void this.run();
+    else this.say(!this.input.value.trim() && active
+      ? 'Enter search text to use filters.' : '');
+  }
+  resetFilters() {
+    for (const field of Object.values(this.fields)) field.value = '';
+    this.filtersChanged();
   }
 
   /** Back to the list; an answer still on its way is not shown. */
@@ -80,6 +114,8 @@ export class ChatSearch {
     this.seq++;
     this.el.classList.remove('active');
     this.modes.hidden = true;
+    this.resetFilters();
+    this.filters.open = false;
     this.say('');
   }
   /** Ends this search with its page. */
@@ -94,17 +130,45 @@ export class ChatSearch {
   async run() {
     const page = this.page;
     const q = this.input.value.trim();
-    if (!page || !q) return;
+    if (!page) return;
+    if (!q) {
+      this.seq++;
+      this.say('Enter search text to use filters.');
+      return;
+    }
     const seq = ++this.seq;
     const current = () => this.page === page && page.live && this.seq === seq && signInFenceMatches(page.authFence);
     this.el.classList.add('active');
     this.modes.hidden = false;
+    const filters = new URLSearchParams();
+    const { media, sender, from, through } = this.fields;
+    if (media.value) filters.set('media', media.value);
+    if (sender.value) filters.set('sender', sender.value);
+    if (from.value && through.value && from.value > through.value) {
+      this.say('Choose an end date on or after the start date.');
+      return;
+    }
+    // Both boundaries are local midnights. A calendar day can last 23 or 25 hours.
+    if (from.value) filters.set('startAt', new Date(from.value + 'T00:00:00').toISOString());
+    if (through.value) {
+      const end = new Date(through.value + 'T12:00:00');
+      end.setDate(end.getDate() + 1);
+      end.setHours(0, 0, 0, 0);
+      filters.set('before', end.toISOString());
+    }
     this.say('Searching…');
     page.spent();
-    const r = await page.catchupRead(`/mobile/conversations/search?scope=pool&mode=${this.mode}&limit=${LIMIT}&q=${encodeURIComponent(q)}`);
+    const r = await page.catchupRead(`/mobile/conversations/search?scope=pool&mode=${this.mode}&limit=${LIMIT}&q=${encodeURIComponent(q)}${filters.toString() ? '&' + filters : ''}`);
     if (!current()) return;
     const data = r.ok ? r.data : null;
-    if (!Array.isArray(data?.results)) { this.say(OFF[r.data?.error] || 'The search did not finish. Try again.'); return; }
+    if (!Array.isArray(data?.results)) {
+      this.say(OFF[r.data?.error] || 'The computer serving this page could not finish the search. Try again.');
+      return;
+    }
+    if (filters.toString() && data.filtered !== true) {
+      this.say('This computer cannot apply search filters yet. Clear the filters to search everything.');
+      return;
+    }
     this.paint(data, page.peerNames);
     const failed = Array.isArray(data.failedMachines) ? data.failedMachines : [];
     if (failed.every((id) => page.peerNames[id]) || !page.ctx.get) return;
@@ -115,7 +179,15 @@ export class ChatSearch {
   paint(data, names) {
     const hits = data.results.map(searchHit).filter(Boolean);
     const gaps = searchGaps(data, names);
-    this.status.textContent = hits.length >= LIMIT ? `The best ${hits.length} matches. Add a word to narrow them.`
+    const count = data.filtered && Number.isSafeInteger(data.count) && data.count >= hits.length ? data.count : hits.length;
+    const incomplete = data.partial || data.capped || data.failedMachines?.length || data.unsearched?.length || (typeof data.coverage === 'number' && data.coverage < 1);
+    if (data.filtered && hits.length) {
+      const prefix = incomplete ? 'At least ' : '';
+      const more = count > hits.length && hits.length === 1 ? ' Showing the best match.' : count > hits.length ? ` Showing the best ${hits.length}.` : '';
+      this.status.textContent = `${prefix}${count} ${count === 1 ? 'message' : 'messages'} found.${more}`;
+    } else if (!hits.length && incomplete) {
+      this.status.textContent = 'The search was incomplete.';
+    } else this.status.textContent = hits.length >= LIMIT ? `The best ${hits.length} matches. Add a word to narrow them.`
       : hits.length ? `${hits.length} ${hits.length === 1 ? 'message' : 'messages'} found.`
         : gaps.length ? 'Nothing found in what could be searched.' : 'Nothing found.';
     this.away = [];

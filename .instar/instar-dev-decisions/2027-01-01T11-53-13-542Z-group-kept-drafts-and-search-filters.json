@@ -1,0 +1,165 @@
+{
+  "ts": "2027-01-01T11:53:13.542Z",
+  "slug": "group-kept-drafts-and-search-filters",
+  "headCommit": "2494a1fdbb84b84856f4a10e12392e53f231d21b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 430,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chat-search.js",
+      "dashboard/console/console.css",
+      "dashboard/console/console.js",
+      "dashboard/console/sessions-model.js",
+      "dashboard/console/sessions.js",
+      "src/core/poolRouteGet.ts",
+      "src/data/awareness/web-chat-search.md",
+      "src/memory/ConversationEmbeddingIndex.ts",
+      "src/memory/TopicMemory.ts",
+      "src/server/conversationMeaningSearch.ts",
+      "src/server/mobileConversationSearchRoutes.ts"
+    ],
+    "addedLines": 334,
+    "deletedLines": 96
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9829d504c992c489e15738576aa7af3563f2209521f32472766ecc3e6add7f31",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both act only when a person types, returns or searches."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One correction and one addition in the dashboard. The correction keeps unsent text in the open page, one text for each session, and clears it when signing out. The addition narrows a search that a person starts, on the server and on the other computers, over messages that this person may read already. Neither sends a message, starts work or gives a right. No secret store is touched.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T11-52-50-392Z-group-kept-drafts-and-search-filters-f493336e.json",
+      "hash": "5680324125118978893a144b522fd0a0ebe2ae08",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-kept-drafts-and-search-filters.md",
+      "hash": "7d51921842503b7f17bd3135480f0f29f314c028",
+      "stagedHash": "7d51921842503b7f17bd3135480f0f29f314c028"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 104
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1673
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2092
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chat-search.js",
+        "added": 79,
+        "deleted": 7,
+        "baseBlob": "ec6c5cfd78525d62c14c269feff09dbadb788456",
+        "stagedBlob": "6c22a6371d8584f6ec152fc7d262baa84f2a5bea"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "ff9a7972abbda735bb5edf4038ec7598dcb8d04c",
+        "stagedBlob": "f14163b9eb44b90ed77232949a6735c352eebd87"
+      },
+      {
+        "path": "dashboard/console/console.js",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "7fd214e41d3011e7b69709a7529d41479c008710",
+        "stagedBlob": "54b06771adda591415d16cec3fe0d1d3e4ac32bb"
+      },
+      {
+        "path": "dashboard/console/sessions-model.js",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "ddbec410f81f86dc958d2666235c61e57eb3d73a",
+        "stagedBlob": "969a193d11a339dd4038f379631adc07fec1655c"
+      },
+      {
+        "path": "dashboard/console/sessions.js",
+        "added": 66,
+        "deleted": 22,
+        "baseBlob": "e9fa62d7600acebd83b1c377db41fcbbe3d8ad8b",
+        "stagedBlob": "38eff8d7112f596a3a47c32a73487a24ff171333"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "edf74a55e8aa908297d81670520950a70e151142",
+        "stagedBlob": "7b7a808b9e97f6785a67bd1cbafd66d8d2bd6d9b"
+      },
+      {
+        "path": "src/data/awareness/web-chat-search.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "ede35e63fdb4e9a7f63d7f751d9a7f0dbb100208",
+        "stagedBlob": "25c002bc7bd9c8eacce558345205c64f0ebf7d53"
+      },
+      {
+        "path": "src/memory/ConversationEmbeddingIndex.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "54a3e738fc24ca2f8c3bff0d1ab789a53b349eb1",
+        "stagedBlob": "85f672bed744c5c951def6619a6a6ad07d58e2fd"
+      },
+      {
+        "path": "src/memory/TopicMemory.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "15a2fbd748ba4d32c0f8787915884145d2e8199a",
+        "stagedBlob": "b988c50a6870a3d6553ad12639c78e34ae5ac32a"
+      },
+      {
+        "path": "src/server/conversationMeaningSearch.ts",
+        "added": 32,
+        "deleted": 14,
+        "baseBlob": "2e89f24368c691928f0a4c7834cbc39e1dbc7103",
+        "stagedBlob": "57d86a2d39fb5d17540e97baa620aaaed700a17c"
+      },
+      {
+        "path": "src/server/mobileConversationSearchRoutes.ts",
+        "added": 120,
+        "deleted": 45,
+        "baseBlob": "a85ee324486c9291d2756e1ec58c9649aba278c0",
+        "stagedBlob": "6f52cddb382a820087c139a7791ae05745a12925"
+      }
+    ]
+  }
+}

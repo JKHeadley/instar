@@ -1413,6 +1413,12 @@ a.machine-line-link:hover { border-color: var(--accent); color: var(--text); }
 .chat-row.open { background: var(--accent-wash); }
 /* Search over all conversations: while an answer is shown it stands in place of the list. */
 .chat-search { margin: var(--s-2) 0; }
+.chat-search-filters { margin-top: var(--s-1); }
+.chat-search-filters summary { cursor: pointer; line-height: 44px; color: var(--accent); }
+.chat-search-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: var(--s-2); }
+.chat-search-fields label { min-width: 0; }
+.chat-search-fields select, .chat-search-fields input { display: block; box-sizing: border-box; margin-top: var(--s-1); width: 100%; min-width: 0; min-height: 44px; border-radius: var(--r-md); border: 1px solid var(--hairline-strong); background: var(--surface-solid); color: var(--text); font: inherit; font-size: 16px; }
+.chat-search-filters button { margin-top: var(--s-2); min-height: 44px; }
 .chat-search-form { display: flex; gap: var(--s-2); }
 .chat-search-input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border-radius: var(--r-md); border: 1px solid var(--hairline-strong); background: var(--surface-solid); color: var(--text); font: inherit; font-size: 16px; }
 .chat-search-form .btn-quiet, .chat-search-modes .chip { min-height: 44px; }

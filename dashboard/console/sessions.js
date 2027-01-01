@@ -43,9 +43,9 @@ function setShowInternal(on) { try { localStorage.setItem(SHOW_INTERNAL_KEY, on 
 function bearer() { try { return localStorage.getItem('instar_token') || ''; } catch { return ''; } }
 
 /** A write that keeps the status and the server's body. */
-async function send(method, path, body, extraHeaders = {}) {
+async function send(method, path, body, extraHeaders = {}, signal) {
   try {
-    const r = await fetch(path, { method, headers: { Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json', ...extraHeaders }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
+    const r = await fetch(path, { method, signal, headers: { Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json', ...extraHeaders }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
     const data = await r.json().catch(() => ({}));
     return { ok: r.ok, status: r.status, data };
   } catch { return { ok: false, status: 0, data: {} }; }
@@ -65,8 +65,20 @@ const st = {
   switching: new Map(), // tmuxSession → 'switching…' while a door switch lands
   // Composer drafts per open-session key (§3e of native-conversation-any-machine-access):
   // kept for the life of the page, so leaving a session never drops a draft.
-  inputs: new Map(), // key → { tracker, s }
+  inputs: new Map(), // terminal key → current session and its composer
 };
+
+export function forgetSessionInputs() {
+  for (const x of st.inputs.values()) x.controller.abort();
+  st.inputs.clear();
+  st.ask = null;
+  leaveView();
+  closeWs();
+}
+
+function sameSession(a, b) {
+  return a.machineId === b.machineId && a.remote === b.remote && a.tmuxSession === b.tmuxSession && a.id === b.id;
+}
 
 export async function renderSessions(main, ctx) {
   st.main = main; st.ctx = ctx;
@@ -102,13 +114,24 @@ function paint() {
   const m = currentModel();
   if (!m) return;
   st.model = m;
+  // A terminal can be reused while a different session is on screen.
+  if (m.ok) for (const row of m.allRows) {
+    const old = st.inputs.get(row.key);
+    if (old && !sameSession(old.s, row.session)) {
+      old.controller.abort();
+      st.inputs.delete(row.key);
+    }
+  }
   const key = wantKey();
   page.classList.toggle('has-open', Boolean(key));
   paintList(page.querySelector('.sess-list'), m, key);
   const v = page.querySelector('.sess-view');
   if (!key) { if (st.view) leaveView(); setKids(v, el('p', { class: 'empty-line sess-pick', text: 'Pick a session to watch it and type to it.' })); return; }
   const row = m.ok ? m.allRows.find((r) => r.key === key) : null;
-  if (st.view && st.view.key === key) { if (row) updateViewTitle(row); else markEnded(); return; }
+  if (st.view && st.view.key === key && (!row || sameSession(st.view.s, row.session))) {
+    if (row) updateViewTitle(row); else markEnded();
+    return;
+  }
   if (st.view) leaveView();
   if (!row) {
     setKids(v, el('div', { class: 'sess-gone' }, el('a', { class: 'link-btn', href: listHref, text: '‹ All sessions' }),
@@ -239,12 +262,12 @@ function inputFrame(msg) {
 
 /** The composer's draft tracker for one session, made once per page. */
 function inputFor(key, s) {
-  let x = st.inputs.get(key);
-  if (x) { x.s = s; return x; }
-  x = { s, tracker: null };
+  const existing = st.inputs.get(key);
+  if (existing && sameSession(existing.s, s)) return existing;
+  const x = { s, tracker: null, unsent: '', revision: 0, controller: new AbortController() };
   x.tracker = createInputTracker({
-    send: (extra) => wsSend(frame('key' in extra ? 'key' : 'input', x.s, extra)),
-    onChange: () => { if (st.view && st.view.key === key && st.view.paintInput) st.view.paintInput(); },
+    send: (extra) => st.inputs.get(key) === x && wsSend(frame('key' in extra ? 'key' : 'input', x.s, extra)),
+    onChange: () => { if (st.inputs.get(key) === x && st.view && st.view.key === key && st.view.paintInput) st.view.paintInput(); },
   });
   st.inputs.set(key, x);
   return x;
@@ -273,7 +296,6 @@ const stripAnsi = (s) => String(s).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').rep
 function updateViewTitle(row) {
   const v = st.view;
   v.s = { ...v.s, ...row.session };
-  const x = st.inputs.get(v.key); if (x) x.s = v.s;
   const sw = st.switching.get(v.s.tmuxSession);
   v.titleSub.textContent = sw ? `${v.s.machineNickname} · ${sw}` : titleLine(v.s);
 }
@@ -292,7 +314,6 @@ function openView(box, row) {
   const resume = el('button', { class: 'btn-primary btn-inline sess-resume', type: 'button', text: '▼ Back to live', hidden: true });
   const more = el('button', { class: 'btn-quiet sess-more', type: 'button', 'aria-label': 'More', text: '⋯', 'data-more': '1' });
   const input = el('textarea', { class: 'reason-input sess-input', rows: '1', placeholder: 'Message…', 'aria-label': 'Message to the session' });
-  if (st.ask) { input.value = st.ask; input.rows = composerRows(st.ask); st.ask = null; }
   const sendBtn = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Send', 'data-send': '1' });
   const keysBtn = el('button', { class: 'btn-quiet', type: 'button', text: 'Keys', 'aria-expanded': 'false', 'data-keys': '1' });
   // Attach: a screenshot or file, picked, pasted or dropped. Saved on this machine, so a
@@ -331,6 +352,18 @@ function openView(box, row) {
   const view = { key: row.key, s, titleSub, statusLine, termBox, historyBox, history: null, resume, following: true, pending: null, loaded: HISTORY_FIRST, exhausted: false, loading: false, term: null, fit: null, pre: null };
   st.view = view;
   const input$ = inputFor(row.key, s);
+  const resize = () => {
+    input.rows = composerRows(input.value);
+    // Count soft wraps too, once the box has its actual width.
+    while (input.rows < 6 && input.scrollHeight > input.clientHeight + 1) input.rows++;
+  };
+  const remember = () => {
+    input$.revision++;
+    input$.unsent = input.value;
+    resize();
+  };
+  if (input$.unsent) input.value = input$.unsent;
+  else if (st.ask) { input.value = st.ask; st.ask = null; }
   let wasSending = false;
   let typingOff = false; // the machine said that typing into this session is switched off
   // What Copy did, one line per draft: the element is kept, so a repaint of the drafts does not lose it.
@@ -356,8 +389,8 @@ function openView(box, row) {
   view.paintInput = () => {
     if (st.view !== view) return;
     const m = input$.tracker.view();
-    if (m.sending) { input.value = m.sending.text; input.rows = composerRows(m.sending.text); }
-    else if (m.returned) { input.value = m.returned.text; input.rows = composerRows(m.returned.text); }
+    if (m.sending) { input.value = m.sending.text; resize(); }
+    else if (m.returned) { input.value = m.returned.text; remember(); }
     else if (wasSending) { input.value = ''; input.rows = 1; }
     wasSending = Boolean(m.sending);
     input.readOnly = m.composer.readOnly || attaching;
@@ -398,7 +431,7 @@ function openView(box, row) {
 
   const hold = (on) => { attaching = on; sendBtn.disabled = on; input.readOnly = on; };
   /** Upload this message's files: their paths, or null after saying why, with every file back in the tray. */
-  const attach = async (batch) => {
+  const attach = async (batch, current) => {
     let name = '', why = '';
     hold(true); setStatus(`Attaching ${batch.length === 1 ? batch[0].name : `${batch.length} files`}…`);
     try {
@@ -406,14 +439,17 @@ function openView(box, row) {
       for (const f of batch) {
         name = f.name; why = 'the file could not be read';
         const dataBase64 = await toBase64(f.file);
-        const r = await send('POST', `/sessions/${encodeURIComponent(view.s.tmuxSession)}/attachments`, { filename: f.name, dataBase64 });
+        if (!current()) return null;
+        const r = await send('POST', `/sessions/${encodeURIComponent(view.s.tmuxSession)}/attachments`, { filename: f.name, dataBase64 }, {}, input$.controller.signal);
+        if (!current()) return null;
         why = r.data?.error || `status ${r.status}`;
         if (!r.ok || !r.data?.path) throw new Error(why);
         paths.push(r.data.path);
       }
-      setStatus('');
+      if (st.view === view) setStatus('');
       return paths;
     } catch {
+      if (!current() || st.view !== view) return null;
       files.unshift(...batch); paintChips();
       setStatus(`Not sent: ${name} could not be attached (${why}). Your message is still here.`);
       return null;
@@ -424,20 +460,27 @@ function openView(box, row) {
     let text = input.value;
     if (!text.trim() && !files.length) return;
     if (!st.wsUp) { setStatus('Not sent: live updates were paused. Your text is still here.'); return; }
+    const revision = ++input$.revision;
     if (files.length) {
       // This message's own files leave the tray; one added from here on waits for the next message.
       const batch = files.splice(0); paintChips();
-      const paths = await attach(batch);
-      if (!paths) return;
+      // A reopened box can be edited back to empty, or another send can overtake this one.
+      const current = () => !input$.controller.signal.aborted && input$.revision === revision && onPage() && !view.ended
+        && st.model.ok && st.model.allRows.some((r) => sameSession(r.session, s));
+      const paths = await attach(batch, current);
+      if (!paths || !current()) return;
       text = attachmentMessage(text, paths);
     }
     const r = input$.tracker.sendText(text);
     if (!r.ok) {
       // Nothing was sent. Uploaded attachments are named in the text, which stays in the box.
-      input.value = text; input.rows = composerRows(text);
-      setStatus(r.words); return;
+      input.value = text; remember();
+      if (st.view === view) setStatus(r.words);
+      return;
     }
-    // The text stays in the box, marked as sending, until its own answer arrives.
+    // The tracker now owns the text, including while this view is closed.
+    input$.unsent = '';
+    if (st.view !== view) return;
     if (notSentLine()) setStatus('');
     if (r.unresolved) { input.value = ''; input.rows = 1; }
     view.paintInput();
@@ -454,7 +497,7 @@ function openView(box, row) {
     t.addEventListener('drop', (e) => { if (!e.dataTransfer || !e.dataTransfer.files.length) return; e.preventDefault(); composer.classList.remove('dropping'); addFiles([...e.dataTransfer.files]); });
   }
   sendBtn.addEventListener('click', sendText);
-  input.addEventListener('input', () => { input.rows = composerRows(input.value); });
+  input.addEventListener('input', remember);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendText(); } });
   more.addEventListener('click', () => moreSheet(view));
   resume.addEventListener('click', () => backToLive());
@@ -480,6 +523,7 @@ function openView(box, row) {
     draftsBox,
     composer,
     tray));
+  resize();
 
   if (s.remote) setStatus(`Streaming from ${s.machineNickname}…`);
   view.paintInput();

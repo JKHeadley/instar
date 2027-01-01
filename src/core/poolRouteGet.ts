@@ -167,7 +167,13 @@ const ROUTES: readonly RouteRule[] = [
         mode: /^(?:keyword|meaning)$/, limit: /^(?:[1-9]|[1-4]\d|50)$/,
         q: { test: (v) => v === v.trim() && /^[^\u0000-\u001f\u007f-\u009f]{1,200}$/.test(v) },
       },
-      optional: { ref: { test: (v) => canonicalConversationRef(v) === v } },
+      optional: {
+        ref: { test: (v) => canonicalConversationRef(v) === v },
+        kind: /^(?:app|telegram|slack)$/, sender: /^(?:user|agent)$/,
+        media: /^(?:photo|video|voice|file)$/,
+        startAt: /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/, before: /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/,
+        from: /^\d{4}-\d\d-\d\d$/, through: /^\d{4}-\d\d-\d\d$/,
+      },
     }],
   },
   {

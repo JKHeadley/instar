@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-kept-drafts-and-search-filters",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T11:52:50.392Z",
+  "artifactPath": "upgrades/side-effects/group-kept-drafts-and-search-filters.md",
+  "artifactSha256": "0b22d50b15bee42d6b87d5e05f13f43e8e7d865a15aa460d22bbb703ea976f6e",
+  "coveredFiles": [
+    "dashboard/console/chat-search.js",
+    "dashboard/console/console.css",
+    "dashboard/console/console.js",
+    "dashboard/console/sessions-model.js",
+    "dashboard/console/sessions.js",
+    "src/core/poolRouteGet.ts",
+    "src/data/awareness/web-chat-search.md",
+    "src/memory/ConversationEmbeddingIndex.ts",
+    "src/memory/TopicMemory.ts",
+    "src/server/conversationMeaningSearch.ts",
+    "src/server/mobileConversationSearchRoutes.ts",
+    "tests/e2e/conversation-search-alive.test.ts",
+    "tests/integration/conversation-search.test.ts",
+    "tests/unit/console-chat-list-states.test.ts",
+    "tests/unit/console-session-attachment-race.test.ts",
+    "tests/unit/console-session-status-line.test.ts",
+    "tests/unit/conversation-search.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One correction and one addition in the dashboard. The correction keeps unsent text in the open page, one text for each session, and clears it when signing out. The addition narrows a search that a person starts, on the server and on the other computers, over messages that this person may read already. Neither sends a message, starts work or gives a right. No secret store is touched.",
+  "eli16Path": "upgrades/side-effects/kept-drafts-and-search-filters.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-kept-drafts-and-search-filters.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9829d504c992c489e15738576aa7af3563f2209521f32472766ecc3e6add7f31",
+    "excludedPaths": [],
+    "withheldPathCount": 17,
+    "checkedAt": "2027-01-01T11:52:51.580Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both act only when a person types, returns or searches."
+  }
+}
