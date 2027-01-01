@@ -32,3 +32,42 @@ describe('MomentumPrioritySuggestions', () => {
     expect(c.need).toContain('Nothing changes unless you set it');
   });
 });
+
+describe('priority evidence', () => {
+  type View = import('../../src/core/ProjectMomentumFold.js').ProjectMomentumView;
+  const view = (key: string): View => ({
+    conversationKey: key, roots: ['garden'], cycleNodes: [],
+    nodes: [{ nodeId: 'garden', parentId: null, status: 'active' } as View['nodes'][number]],
+    waits: [{ waitId: 'capacity', reason: 'quota-throttle', reviewDeadline: new Date(5000).toISOString(),
+      evidence: [{ type: 'quota-reading', ref: 'sample' }], hlc: { physical: 50 },
+      standing: { ended: false, unjudged: false, blockedNodes: ['garden'] } } as View['waits'][number]],
+  });
+  it('requires a completed root confirmed by the judge', async () => {
+    const { priorityReasons } = await import('../../src/core/MomentumPrioritySuggestions.js');
+    const v = view('a');
+    Object.assign(v.nodes[0], { status: 'done', completedAt: new Date(100).toISOString(), doneProvisional: true });
+    expect(priorityReasons([v], 200).size).toBe(0);
+    v.nodes[0].doneProvisional = false;
+    expect(priorityReasons([v], 200).get('a')?.at).toBe(100);
+    v.nodes[0].parentId = 'parent';
+    expect(priorityReasons([v], 200).size).toBe(0);
+  });
+
+  it('requires two different projects with live confirmed waits for the same subscription', async () => {
+    const { priorityReasons } = await import('../../src/core/MomentumPrioritySuggestions.js');
+    const a = view('a'), b = view('b');
+    expect(priorityReasons([a, a], 200).size).toBe(0);
+    const pair = priorityReasons([a, b], 200);
+    expect(pair.size).toBe(2);
+    expect(JSON.stringify([...pair])).not.toContain('sample');
+    expect(priorityReasons([a, b], 5000).size).toBe(0);
+    b.waits[0].standing.unjudged = true;
+    expect(priorityReasons([a, b], 200).size).toBe(0);
+    b.waits[0].standing.unjudged = false;
+    b.waits[0].standing.ended = true;
+    expect(priorityReasons([a, b], 200).size).toBe(0);
+    b.waits[0].standing.ended = false;
+    b.waits[0].evidence[0].ref = 'different';
+    expect(priorityReasons([a, b], 200).size).toBe(0);
+  });
+});

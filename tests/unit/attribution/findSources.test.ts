@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AttributionJudge } from '../../../src/core/attribution/AttributionJudge.js';
 import { ChannelReaders } from '../../../src/core/attribution/channelReaders.js';
 import { findSources, searchWords } from '../../../src/core/attribution/findSources.js';
+import { lookupSources } from '../../../src/core/attribution/sourceLookup.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 
 const row = { messageId: 5, topicId: 9, text: 'please never spawn on the laptop today', fromUser: true, telegramUserId: 42, forwarded: false, provenance: 'user', timestamp: '2026-10-08T00:00:00.000Z' };
@@ -81,6 +82,48 @@ describe('find', () => {
     expect(result.warnings?.join(' ')).toMatch(/own words/);
     expect(JSON.stringify(result.warnings)).not.toContain('garden');
   });
+
+  it('shows the messages that share words when the model says that none supports the claim, and calls them that', async () => {
+    write([{ ...row, text: 'the greenhouse needs a second heater' }, { ...row, messageId: 6, text: 'garden path' }]);
+    const evaluate = vi.fn().mockResolvedValueOnce('{"phrases":["who ordered the greenhouse heater"]}').mockResolvedValueOnce('{"ranked":[]}');
+    const result = await lookup(evaluate).find({ person: 'Mira', claim: 'who ordered the greenhouse heater?' });
+    expect(result.suggestions.map(s => s.ref.message)).toEqual(['5']);
+    expect(result.suggestions[0].notice).toBe('Word match only, no proof who said it. Suggestion only.');
+    expect(result.warnings).toEqual(['No message was found that clearly supports this. These only share words with it or with a rewording of it.']);
+    expect(evaluate).toHaveBeenCalledTimes(2);
+  });
+
+  it('says that nothing was found only when no message shares a word', async () => {
+    write([{ ...row, text: 'garden path' }]);
+    const result = await lookup(async () => '{"phrases":["glass house"],"ranked":[]}').find({ person: 'Mira', claim: 'greenhouse heater' });
+    expect(result).toMatchObject({ suggestions: [], note: 'no-literal-match', warnings: ['Nothing found. That does not prove it was never said.'] });
+  });
+
+  it('answers with word matches when the model is late', async () => {
+    write([{ ...row, text: 'garden' }]);
+    const never = { reword: () => new Promise(() => {}), rerank: () => new Promise(() => {}) } as unknown as AttributionJudge;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const noAnswer = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 10_000); }); // fixed-wait-ok: a limit, not a wait; cleared as soon as the answer is there
+    const result = await Promise.race([lookupSources({ ...deps(''), identity: () => 'Mira', judge: never }, { person: 'Mira', claim: 'garden' }, 20), noAnswer]);
+    clearTimeout(timer);
+    expect(result, 'no answer after ten seconds').not.toBeNull();
+    expect(result?.suggestions.map(s => s.ref.message)).toEqual(['5']);
+    expect(result?.warnings).toEqual([expect.stringContaining('Rewording unavailable'), expect.stringContaining('Ranking unavailable')]);
+  }, 20_000);
+
+  it('gives the ranking the time that the rewording left over', async () => {
+    write([{ ...row, text: 'garden' }, { ...row, messageId: 6, text: 'garden path' }]);
+    const slow = { reword: async () => ({ phrases: [], date: null }), rerank: () => new Promise(resolve => { setTimeout(() => resolve([1]), 40); }) } as unknown as AttributionJudge;
+    // The clock that measures the rest stands still, so a pause of the test computer changes nothing: 40 comes before 60.
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      const result = await lookupSources({ ...deps(''), identity: () => 'Mira', judge: slow }, { person: 'Mira', claim: 'garden' }, 30);
+      expect(result.suggestions).toHaveLength(1);
+      expect(result.warnings).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+  }, 5_000);
 
   it('does not ask a provider that cannot rule out metered fallback', async () => {
     write([{ ...row, text: 'garden' }]);

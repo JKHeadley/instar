@@ -51,6 +51,17 @@ describe('POST /autonomous/register start status (enforcing liveness on Echo)', 
     expect(new AutonomousRunStore(project.stateDir).getByPair('9210', res.body.runId)?.status).toBe('active');
   });
 
+  // The autonomous skill renews a run on the owner's lasting yes this way, before its time is over.
+  it('takes a new run in the same topic once the earlier one was closed as renewed', async () => {
+    const first = await register(9211);
+    const again = { topicId: 9211, condition: 'ship it', workDir: project.dir };
+    await auth(request(server.getApp()).post('/autonomous/register')).send(again).expect(409);
+    await auth(request(server.getApp()).post('/autonomous/9211/run-end')).send({ runId: first.body.runId, reason: 'renewed' }).expect(200);
+    const second = await register(9211);
+    expect(second.body.initialStatus).toBe('active');
+    expect(second.body.runId).not.toBe(first.body.runId);
+  });
+
   it('prepares while an open window has a free liveness slot', async () => {
     const ledger = createLedger({ agentId: 'echo', scope: 'echo-window-lifecycle', windowId: 'w-open', compiled: { hashes: {}, byteLengths: {}, operativeLines: [], obligations: [] } });
     ledger.state = 'active_start';

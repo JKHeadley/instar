@@ -28,13 +28,18 @@ const TS = 'e2e-studio.tail1234.ts.net';
 const servers: AgentServer[] = [];
 const dirs: string[] = [];
 
-function boot(opts: { developmentAgent: boolean }) {
+function boot(opts: { developmentAgent: boolean; trial?: 'expiring' | 'backfilled' | 'kept' }) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'mmr-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
   for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
-  fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
+  const createdAt = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
+  const disk = opts.trial === 'backfilled' ? { throwawayAgent: { createdAt, expiresAt, reasons: ['boot-backfill'] } } : {};
+  fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify(disk));
   const config = {
+    ...(opts.trial === 'kept' ? { throwawayAgent: { createdAt, keep: true } } : {}),
+    ...(opts.trial === 'expiring' ? { throwawayAgent: { createdAt, expiresAt } } : {}),
     projectName: 'mmr-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: opts.developmentAgent,
     tunnel: { enabled: true, type: 'named', token: 'x', hostname: CF },
     sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
@@ -46,6 +51,7 @@ function boot(opts: { developmentAgent: boolean }) {
   const execCalls: string[][] = [];
   const tailscaleExec: TailscaleExec = async (args) => {
     execCalls.push(args);
+    if (opts.trial && args[0] === 'serve') return '{}';
     return args[0] === 'status'
       ? JSON.stringify({ BackendState: 'Running', Self: { DNSName: `${TS}.` }, CertDomains: [TS] })
       : JSON.stringify({ TCP: { '443': { HTTPS: true } }, Web: { [`${TS}:443`]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:0' } } } } });
@@ -72,6 +78,30 @@ afterAll(async () => {
 });
 
 describe('mobile multi-route — production wiring', () => {
+  it('a trial that expires leaves 443 free and explains why after probing', async () => {
+    const { server, app, execCalls } = boot({ developmentAgent: true, trial: 'expiring' });
+    const names = server.mobilePairing!.ownNames!;
+    expect(await names.ensureServe()).toBe('none');
+    await names.tick();
+    const reads = [['status', '--json'], ['serve', 'status', '--json']];
+    expect(execCalls).toEqual([...reads, ...reads]);
+    const health = await request(app).get('/health').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'mmr-e2e');
+    expect(health.body.mobileRoutes.tailscaleServe).toMatchObject({ state: 'none', detail: expect.stringContaining('throwaway') });
+    expect(names.listed().map((n) => n.host)).toEqual([CF]);
+  });
+
+  it('a trial marked on disk after config load leaves 443 free on its first boot', async () => {
+    const { server, execCalls } = boot({ developmentAgent: true, trial: 'backfilled' });
+    expect(await server.mobilePairing!.ownNames!.ensureServe()).toBe('none');
+    expect(execCalls).toEqual([['status', '--json'], ['serve', 'status', '--json']]);
+  });
+
+  it('an agent set up to be kept still claims a free 443', async () => {
+    const { server, execCalls } = boot({ developmentAgent: true, trial: 'kept' });
+    expect(await server.mobilePairing!.ownNames!.ensureServe()).toBe('configured');
+    expect(execCalls.at(-1)).toEqual(['serve', '--bg', '--https=443', expect.stringMatching(/^http:\/\/(127\.0\.0\.1|localhost):\d+$/)]);
+  });
+
   it('a server booted with two own names accepts one device on both', async () => {
     const { server, app, dir } = boot({ developmentAgent: true });
     const mp = server.mobilePairing!;

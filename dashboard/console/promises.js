@@ -13,7 +13,7 @@ import { topicNameMap } from './topic-names.js';
 // Only the next Chats mount can claim this draft. It never enters history or storage.
 let pendingQuestion = null;
 
-function prepareQuestion(ref, question) {
+export function prepareQuestion(ref, question) {
   const destination = hashFor(ref);
   const draft = { destination, question };
   pendingQuestion = draft;

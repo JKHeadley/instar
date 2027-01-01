@@ -1,0 +1,151 @@
+{
+  "ts": "2026-12-31T21:45:35.934Z",
+  "slug": "group-fewer-things-to-do-again-by-hand",
+  "headCommit": "501c618b6c2da46ff46caf5c0636ae060563330e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 316,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/promises.js",
+      "dashboard/console/work.js",
+      "src/core/MobileOwnNames.ts",
+      "src/core/MomentumPrioritySuggestionService.ts",
+      "src/core/MomentumPrioritySuggestions.ts",
+      "src/core/approvalWhereRequiredSkillText.ts",
+      "src/core/attribution/sourceLookup.ts",
+      "src/server/mobilePairingRoutes.ts",
+      "src/server/projectMomentumRuntime.ts"
+    ],
+    "addedLines": 255,
+    "deletedLines": 61
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "03838880b29bc22ba813a9c24189764e5dd9a1eb9f08a232eaea4f2d7f73f110",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A run is renewed only by the agent itself after it has looked at everything again, and the look for priorities stays once a day, now from 9 in the morning."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Five corrections. One is text in a skill and two entries in a table: an agent may start a run without asking where its verified owner has already allowed repeated runs; every unclear case asks as before, a run lasts at most 48 hours, and a stop of the owner ends it. Another takes one write away from temporary servers. One lets the priority card appear only with a reason that is read again before it opens; the owner decides as before. One gives an opened card a button to the chat of its project; nothing is sent without the tap of the person. One shows the matches of a search that the program would have kept back, marked as not ranked. No access token is read, no setting is added, and nobody gets a new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-31T21-45-13-641Z-group-fewer-things-to-do-again-by-hand-b6dd7979.json",
+      "hash": "d51a4dbd5fdbea46f44f3641d101ac6d83b6abca",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-fewer-things-to-do-again-by-hand.md",
+      "hash": "32101ee87e3d33c6eacde94690f0a2a3adffaaef",
+      "stagedHash": "32101ee87e3d33c6eacde94690f0a2a3adffaaef"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 252
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 803
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1066
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/promises.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f82a42d58fcd35e52ce5d1a208fcbdff2e1a3ffb",
+        "stagedBlob": "810696c39ba64f8bb017631a158edfedb22c544a"
+      },
+      {
+        "path": "dashboard/console/work.js",
+        "added": 74,
+        "deleted": 6,
+        "baseBlob": "ff63157845bfaf08bb4194e3c2ac930332248da3",
+        "stagedBlob": "e0905e030f231b3cad424acce83dee1332fa0820"
+      },
+      {
+        "path": "src/core/MobileOwnNames.ts",
+        "added": 14,
+        "deleted": 7,
+        "baseBlob": "62ea9bfc10c7dfbd3b703ac0657bc7c204a8df14",
+        "stagedBlob": "48b6249341f6a70025018f4c2ac69e86158c474b"
+      },
+      {
+        "path": "src/core/MomentumPrioritySuggestionService.ts",
+        "added": 58,
+        "deleted": 23,
+        "baseBlob": "1b56a06d60aca2d60829395e2393a00d78bdbae5",
+        "stagedBlob": "83f6d079dfc63ce876f69ed151e0a0b72078353a"
+      },
+      {
+        "path": "src/core/MomentumPrioritySuggestions.ts",
+        "added": 40,
+        "deleted": 0,
+        "baseBlob": "1133f71ea5e9aa50a74bcd8e3dd7214d8e1ca520",
+        "stagedBlob": "6e48004a384db2cdd0c9c868386c06c8d540eccb"
+      },
+      {
+        "path": "src/core/approvalWhereRequiredSkillText.ts",
+        "added": 34,
+        "deleted": 6,
+        "baseBlob": "75c4c244ede3dfa1c0d68cc6f8121e2e7fe677f7",
+        "stagedBlob": "e9ebd15d4dff7a1b33c4c27747b8643c0ec06eb5"
+      },
+      {
+        "path": "src/core/attribution/sourceLookup.ts",
+        "added": 23,
+        "deleted": 4,
+        "baseBlob": "9e69ca2073049d71576b79c90057e7c9a7af22ba",
+        "stagedBlob": "4055efbe2082f5fb8b96c20cab9bf7af56742630"
+      },
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "7ab75b9b544241595dd4e3fd014d94235ff2b1a7",
+        "stagedBlob": "1812e9c911b1bc3feed97e3d4c48673851550031"
+      },
+      {
+        "path": "src/server/projectMomentumRuntime.ts",
+        "added": 7,
+        "deleted": 14,
+        "baseBlob": "e3e1695cb2b46d2249bfa714540362867567a16f",
+        "stagedBlob": "2a4f39137de2562356bc08448639afcd68d901f1"
+      }
+    ]
+  }
+}

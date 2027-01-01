@@ -30,7 +30,7 @@ The wake-up piece works like this. At the end of every turn, the server looks at
 
 The hand-over piece makes the old 15-minute idle checker step back for each project Momentum is looking after, as long as Momentum shows it is alive and up to date. If Momentum goes quiet, the old checker takes over again for those projects and tells the Chief of Staff. A project never gets the same nudge twice, even when both try at once. Codex sessions are covered the same way as Claude ones.
 
-The priority piece shows each project's priority, the one the owner set, next to how the evening purpose review rated it. Once a day it may suggest changes, all on one card. A suggestion is only a suggestion: nothing changes until the owner sets the priority themselves. If the owner says no to a suggestion, it isn't raised again unless something new happens.
+The daily priority review starts at 9 a.m. local time or later. A project can qualify when it reaches its goal or when two projects need the same limited subscription. A delay alone never triggers a suggestion. Each morning’s suggestions share one card. If a reason expires before the card opens, the card stays closed. A refusal still holds if someone files the same wait again. Only the owner can change a priority. Replies to earlier cards still count at any hour.
 
 
 The rehearsal piece replays 51 situations from this spec before Momentum runs on any real project. Four of them are the real stalls from 27 and 28 Nov. Each situation's expected outcome is written down before it runs. The rehearsal runs the real Momentum code and the real Chief of Staff pacing. Only the AI model's answers and the outside reads are scripted.

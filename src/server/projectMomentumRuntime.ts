@@ -504,6 +504,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   const { foldProjectMomentum } = await import('../core/ProjectMomentumFold.js');
   const { latestFreshness, momentumRetryObservation, actionableStall } = await import('../core/MomentumCaptureService.js');
   const pacific = (fmt: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-CA', { timeZone: (d.config as { timezone?: string }).timezone || 'America/Los_Angeles', ...fmt });
+  const { priorityReasons } = await import('../core/MomentumPrioritySuggestions.js');
   const suggestions = new MomentumPrioritySuggestionService({
     enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
     holdsLease: () => d.holdsLease(),
@@ -514,26 +515,18 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
       return d.emitter.emit(_pmRecords.PROJECT_MOMENTUM_STORE_KEY, recordKey, _pmRecords.buildMomentumRecordData({ type: r.type, writerRole: r.writerRole, conversationKey: r.conversationKey, recordKey, body: r.body })) as { outcome: string };
     },
     register: () => {
-      const cos = d.cosLoop() as unknown as { priorityRegister?: () => { available: boolean; priorities: Map<string, import('../core/MomentumPriorityRegister.js').PriorityRecord> }; projectsSummary?: () => Array<{ conversationKey: string; title: string }> } | null;
+      const cos = d.cosLoop() as unknown as { isOwnerPaused?: (key: string) => boolean; priorityRegister?: () => { available: boolean; priorities: Map<string, import('../core/MomentumPriorityRegister.js').PriorityRecord> }; projectsSummary?: () => Array<{ conversationKey: string; title: string }> } | null;
       if (!cos?.priorityRegister || !cos.projectsSummary) throw new Error('chief-of-staff-unavailable');
-      return { ...cos.priorityRegister(), projects: cos.projectsSummary().map((p) => ({ conversationKey: p.conversationKey, title: p.title })) };
+      return { ...cos.priorityRegister(), projects: cos.projectsSummary().filter(p => !cos.isOwnerPaused?.(p.conversationKey)).map((p) => ({ conversationKey: p.conversationKey, title: p.title })) };
     },
     purposeReview: () => readPurposeReview(d.liveConfig.get<string | undefined>('projectMomentum.purposeReview.dir', undefined) ?? null, Date.now()),
     // S11 §7, F20: the use-time access filter, keyed on the configured dir being S11's dispatch folder (not on the flag).
     accessFilter: (r) => purposeReviewHub.accessFilter(r, d.liveConfig.get<string | undefined>('projectMomentum.purposeReview.dir', undefined) ?? null, d.config.stateDir),
     reviewConfigured: () => !!d.liveConfig.get<string | undefined>('projectMomentum.purposeReview.dir', undefined),
-    evidence: (k, entries) => {
-      const r = { entries };
-      const v = foldProjectMomentum(k, r.entries, Date.now());
-      const out: string[] = [];
-      const late = v.nodes.filter((n) => n.status !== 'done' && Date.parse(n.target) < Date.now());
-      // Categories, not counts: the evidence fingerprint behind a refusal must not change with a count.
-      if (late.length) out.push('steps past their target');
-      // Open, project-filed waits only: an ended wait, or one the fold derives (a dependency, nothing runnable), is not the project's own wait.
-      if (v.waits.some((w) => !w.synthetic && !w.standing.ended)) out.push('open waits');
-      const f = latestFreshness(r.entries, k);
-      if (f && (f.verdict === 'stalled' || f.verdict === 'drifting')) out.push(`Momentum's last assessment: ${String(f.verdict)}`);
-      return out;
+    lookWithoutReview: () => true,
+    reasons: (keys, entries) => {
+      const now = Date.now();
+      return priorityReasons(keys.map(key => foldProjectMomentum(key, entries, now)), now);
     },
     ask: async (prompt) => {
       if (!d.intelligence) return { kind: 'refused', why: 'no-intelligence' };
