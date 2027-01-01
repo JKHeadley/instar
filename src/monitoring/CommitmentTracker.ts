@@ -122,6 +122,8 @@ export interface Commitment {
   sourceConversationKey?: string;
   /** The inbound message the request is; the durable row the gate looks up. */
   sourceMessageId?: string;
+  /** Verified later in the same conversation. These links never create work cards. */
+  answersMessages?: string[];
   /** Verified at recording time on the recording machine from the durable row; replicates, never upgraded elsewhere. */
   sourceVerified?: boolean;
   sourceUnverifiedReason?: string;
