@@ -102,3 +102,22 @@ describe('a message whose conversation went to another machine', () => {
     expect(crossMachineReplyEvidence(asked, received, ['dead'], [], ['dead'], false, true)).toBe('unknown');
   });
 });
+
+describe('did a session on the owner answer the last message, when the person writes in the app as well', () => {
+  const APP = 4_600_000_000_000_000; // the app gives far higher numbers than Telegram
+  const at = (minute: number) => `2026-12-25T10:${String(minute).padStart(2, '0')}:00Z`;
+  const asked = (messageId: number, minute: number) => ({ messageId, fromUser: true, text: 'Is the gate shut?', timestamp: at(minute) });
+  const answer = (messageId: number, minute: number) => ({ messageId, fromUser: false, provenance: 'agent' as const, text: 'Yes, it is shut.', timestamp: at(minute), origin: { recorded: true, kind: 'session', machine: { value: 'shed', status: 'observed' } } });
+  const answered = async (...rows: Array<ReturnType<typeof asked> | ReturnType<typeof answer>>) => (await import('../../src/core/ForwardedTopicContext.js')).ownerAnsweredLastMessage(rows, { machineId: 'm_shed', name: 'shed' }, () => false);
+
+  it('sees the answer to a message from the app', async () => {
+    expect(await answered(asked(APP, 1), answer(41, 2))).toBe(true);
+    expect(await answered(asked(APP, 1), asked(41, 2), answer(42, 3))).toBe(true);
+  });
+
+  it('takes no earlier answer for one, whichever way the last message came', async () => {
+    expect(await answered(asked(40, 1), answer(41, 2), asked(APP, 3))).toBe(false);
+    expect(await answered(asked(APP, 1), answer(41, 2), asked(42, 3))).toBe(false);
+    expect(await answered(answer(41, 2), asked(APP, 2))).toBe(false); // the same second: not known, so no answer
+  });
+});

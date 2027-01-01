@@ -1,3 +1,4 @@
+import { topicMessagePrecedes } from './topicMessageOrder.js';
 import { checkOwnerPauseSource, type OwnerPauseSourceDeps } from './cosOwnerPauseSource.js';
 import { parseMarkers, type SourceRef } from './attribution/marker.js';
 import type { OwnerWordRow } from './attribution/ownerWords.js';
@@ -70,7 +71,8 @@ async function original(s: ChoiceSources, source: string, owner: boolean): Promi
 }
 
 function precedes(a: Message, b: Message) {
-  return a.ref.conversation === b.ref.conversation && Number(a.ref.message) < Number(b.ref.message) && a.at <= b.at;
+  return a.ref.conversation === b.ref.conversation && a.at <= b.at
+    && topicMessagePrecedes(Number(a.ref.message), Number(b.ref.message), Date.parse(a.at), Date.parse(b.at));
 }
 
 /** Only the picked block. Later paragraphs can link to every other project in the account. */

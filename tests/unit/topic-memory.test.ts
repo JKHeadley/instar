@@ -764,6 +764,23 @@ describe('TopicMemory', () => {
       expect(messages[0].messageId).toBe(5);
       expect(messages[4].messageId).toBe(9);
     });
+
+    // A message typed in the app has a far higher number than any Telegram message.
+    const APP = 4_600_000_000_000_000;
+    const put = (messageId: number, minute: number) => topicMemory.insertMessage({ messageId, topicId: 100, text: `Msg ${messageId}`, fromUser: true, timestamp: new Date(2026, 0, 1, 12, minute).toISOString(), sessionName: null });
+    const since = () => topicMemory.getMessagesSinceSummary(100).map((m) => m.messageId);
+
+    it('a summary that ends with an app message does not hide the later Telegram ones, also in the same second', () => {
+      put(5, 1); put(APP, 2); put(6, 2); put(7, 3);
+      topicMemory.saveTopicSummary(100, 'Summary', 2, APP);
+      expect(since()).toEqual([6, 7]);
+    });
+
+    it('an app message that a summary covers does not come again', () => {
+      put(APP, 1); put(5, 2); put(6, 3);
+      topicMemory.saveTopicSummary(100, 'Summary', 2, 5);
+      expect(since()).toEqual([6]);
+    });
   });
 
   // ── Topic Metadata ──────────────────────────────────────────
