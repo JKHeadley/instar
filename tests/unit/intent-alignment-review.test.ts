@@ -303,6 +303,116 @@ describe('IntentReview — a question is done when it is answered in the convers
   const only = () => [...store.fold(false).requests.values()][0];
   const say = async (id: number, text: string, fromUser = true) => { const r = intake.receipt(row(id, text, fromUser)); await intake.queue.drain(); return r; };
 
+  const linkedPromise = (status = 'pending'): CommitmentView => ({
+    originMachineId: 'm1', id: 'CMT-seat', status, createdAt: new Date(now).toISOString(),
+    agentResponse: 'I will check the price', topicId: 42, sourceMessageId: '1',
+  });
+  async function answered() {
+    await say(1, 'Can you confirm whether both seats cost the same?');
+    await say(2, 'Both seats cost the same', false);
+    stateAnswer = byReply;
+    const fold = store.fold(false);
+    const req = fold.requests.get(only().id)!;
+    const check = () => review.evaluate(req, fold, review.linkCommitments(fold), true);
+    return { req, check };
+  }
+
+  it('asks for a complete informational answer and keeps repairs separate', async () => {
+    const { check } = await answered();
+    await check();
+    expect(judged[0]).toContain('look into a matter and report the finding');
+    expect(judged[0]).toContain('every part of that answer');
+    expect(judged[0]).toContain('The repair is asked for too');
+    expect(judged[0]).toContain('Nor is the agent\'s own "yes" enough when the person asks to confirm that something is repaired, finished or works');
+    expect(only().state).toBe('done');
+  });
+
+  it('keeps a request open while its linked commitment is pending', async () => {
+    const { check } = await answered();
+    promised = [linkedPromise()];
+    await check();
+    expect(only().state).not.toBe('done');
+    expect(only().evidence.find(e => e.readId === 'open-promise')?.summary).toBe('A promise for this request is still open.');
+  });
+
+  it('keeps a missing pending commitment through a failed read until delivery', async () => {
+    const { check } = await answered();
+    promised = [linkedPromise()];
+    await check();
+    const fold = store.fold(false);
+    await review.evaluate(fold.requests.get(only().id)!, fold, { byRequest: new Map(), fresh: false }, true);
+    expect(only().state).not.toBe('done');
+    promised = [linkedPromise('delivered')];
+    await review.run('full');
+    expect(only().state).toBe('done');
+  });
+
+  it('keeps a finished answer without a pending promise through a failed read', async () => {
+    const { check } = await answered();
+    promised = [linkedPromise('delivered')];
+    await check();
+    const fold = store.fold(false);
+    await review.evaluate(fold.requests.get(only().id)!, fold, { byRequest: new Map(), fresh: false }, true);
+    expect(only().state).toBe('done');
+  });
+
+  it('reopens without counting an unreadable release as delivery', async () => {
+    const id = await askAndMerge();
+    compareStatus = 'ahead';
+    stateAnswer = () => JSON.stringify({ state: 'done', cite: ['release-pr4321'], expectedHours: 24, reason: 'live' });
+    await review.run('full');
+    expect(only().state).toBe('done');
+    const previous = only().lastOutcomeChangeAt;
+    now += 60000;
+    githubDown = true;
+    const fold = store.fold(false);
+    const req = fold.requests.get(id)!;
+    req.promises.push({ replySourceKey: 'followup', at: new Date(now).toISOString(), dueAt: new Date(now + 60000).toISOString(), claim: false, commitment: null });
+    await review.evaluate(req, fold, review.linkCommitments(fold), true);
+    expect(only()).toMatchObject({ state: 'open', lastOutcomeChangeAt: previous, rankReason: 'A promise for this request is still open.' });
+    now += 60001;
+    const later = store.fold(false);
+    later.requests.get(id)!.promises = req.promises;
+    expect(review.stuck(later, false)).toHaveLength(1);
+  });
+
+  it('blocks completion until a promised time passes even with unchanged reads', async () => {
+    const { req, check } = await answered();
+    req.promises = [{ replySourceKey: 'seat', at: new Date(now).toISOString(), dueAt: new Date(now + 60000).toISOString(), claim: false, commitment: null }];
+    await check();
+    expect(only().state).not.toBe('done');
+    now += 60001;
+    await check();
+    expect(only().state).toBe('done');
+  });
+
+  it('accepts a complete answer after the promised time and delivery', async () => {
+    const { req, check } = await answered();
+    promised = [linkedPromise('delivered')];
+    req.promises = [{ replySourceKey: 'seat', at: new Date(now - 90000).toISOString(), dueAt: new Date(now - 60000).toISOString(), claim: false, commitment: null }];
+    await check();
+    expect(only().state).toBe('done');
+  });
+
+  it('accepts later personal confirmation despite a pending commitment', async () => {
+    const { req, check } = await answered();
+    promised = [linkedPromise()];
+    req.confirmedAt = new Date(now).toISOString();
+    await check();
+    expect(only().state).toBe('done');
+    expect(judged).toHaveLength(0);
+  });
+
+  it('reopens an answered request when a pending commitment is linked', async () => {
+    const { check } = await answered();
+    await check();
+    expect(only().state).toBe('done');
+    promised = [linkedPromise()];
+    await review.run('full');
+    expect(only().state).not.toBe('done');
+    expect(only().evidence.some(e => e.readId === 'open-promise')).toBe(true);
+  });
+
   it('the judge reads the answer that followed the question, and may call it done by it', async () => {
     await say(1, 'Does the window seat cost more?');
     await say(2, 'No, both seats have the same price', false);
@@ -1035,6 +1145,16 @@ describe('IntentReview — a request closes by a proof that somebody opened', ()
   const entry = (request: string, over: object = {}) => ({ request, verdict: 'finished', reader: 'echo-harbour', worker: 'echo-tiles', day: '2026-12-02', rows: [part(), part({ proof: 'https://example.invalid/tide' })], ...over });
   const file = (requests: unknown[], over: object = {}) => { checkedFile = JSON.stringify({ requests, ...over }); };
   const night = async () => { now += 24 * 60 * 60_000; await review.run('full'); };
+
+  it('accepts an independently checked result despite a pending commitment', async () => {
+    const id = await ask(3, 'Show the tide on the tile');
+    promised = [{ originMachineId: 'm1', id: 'CMT-tide', status: 'pending', createdAt: new Date(now).toISOString(), agentResponse: 'I will add the tide', topicId: 42, sourceMessageId: '3' }];
+    file([entry(id)]);
+    await review.run('full');
+    expect(get(id).state).toBe('done');
+    expect(get(id).link.commitment).toBe('m1/CMT-tide');
+    expect(judged).toHaveLength(0);
+  });
 
   it('closes without a judge, says who checked it and that the person has not confirmed it, and tells the person that day', async () => {
     const id = await ask(3, 'Show the tide on the tile');
