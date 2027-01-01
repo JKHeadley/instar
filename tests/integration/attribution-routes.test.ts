@@ -108,7 +108,7 @@ describe('imported source suggestions', () => {
     const { url } = await fixture(false, false, ['greenhouse seedlings'], []);
     const result = await getJson(url + '/attribution/find?person=Mira&claim=' + encodeURIComponent('Who ordered the greenhouse seedlings?'));
     expect(result.body.suggestions).toMatchObject([{ ref: { message: '11' }, notice: expect.stringMatching(/^Word match only, no proof who said it\..*not proven/) }]);
-    expect(result.body.warnings).toEqual(['No message was found that clearly supports this. These only share words with it or with a rewording of it.']);
+    expect(result.body.warnings).toEqual(['No message was found that clearly supports this. These only share words with it or with a rewording of it. A name, place or date from the message helps.']);
   });
 
   it('says that an empty answer proves nothing, and that a machine could not be asked', async () => {
