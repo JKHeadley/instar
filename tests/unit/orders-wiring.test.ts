@@ -204,6 +204,43 @@ describe('buildTopicStartPath', () => {
     return { d, calls };
   }
 
+  it('a Slack channel and its thread keep separate routing keys and refuse every unsafe start', async () => {
+    const thread = 'CDEMO:' + '1'.repeat(10) + '.' + '2'.repeat(6);
+    const spawn = vi.fn(async (_id: string, _brief: string) => true);
+    let block = '';
+    const start = buildTopicStartPath(deps({
+      isAlive: () => true,
+      pickupTarget: key => block === 'gone' ? null : ({
+        starting: () => block === 'starting',
+        session: () => block === 'live' ? 'busy' : null,
+        stopped: () => block === 'unreadable' ? 'unknown' : block === 'stopped',
+        standDown: () => block === 'paused' ? 'intent' : null,
+        bindingMatches: () => block !== 'bound',
+        claim: () => block === 'peer' ? 'owned-elsewhere' : 'already-owned',
+        spawn: async (brief, recheck) => {
+          if (block === 'racing') block = 'starting';
+          return recheck() && spawn(key.id, brief);
+        },
+      }),
+    }).d);
+    for (const id of ['CDEMO', thread]) {
+      const run = () => start('slack:TDEMO:' + id, 'Inspect clay.', { since: new Date().toISOString() });
+      for (const [cause, expected] of Object.entries({
+        starting: 'already starting', racing: 'declined the start',
+        live: 'already running', stopped: 'operator stopped', unreadable: 'could not be read',
+        paused: 'stood this conversation down', bound: 'another project', peer: 'owned-elsewhere', gone: 'unavailable',
+      })) {
+        block = cause;
+        expect(await run()).toEqual({ started: false, reason: expect.stringContaining(expected) });
+      }
+      expect(spawn).not.toHaveBeenCalled();
+      block = '';
+      expect((await run()).started).toBe(true);
+      expect(spawn).toHaveBeenCalledWith(id, expect.stringContaining('Write nothing in the conversation'));
+      spawn.mockClear();
+    }
+  });
+
   it('restarts a dead registered session and spawns a never-started topic', async () => {
     const a = deps({ sessionForTopic: () => 'echo-x' });
     expect(await buildTopicStartPath(a.d)('telegram:5', 'brief')).toEqual({ started: true, reason: 'restarted its session' });

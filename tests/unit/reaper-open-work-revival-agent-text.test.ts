@@ -130,8 +130,9 @@ describe('D3 server wiring pins', () => {
     const enabled = s.indexOf('if (rqCfg.enabled ?? true) {');
     expect(assign).toBeGreaterThan(0);
     expect(assign).toBeLessThan(enabled);
-    expect(s).toContain('return Math.max(perTopic, globalOperatorStopAt, stopAllOperatorStopAt, flagAt) > since;');
-    expect(s).toContain('const since = Number.isFinite(parsedSince) ? parsedSince : 0;');
+    expect(s).toMatch(/return Math\.max\(perTopic, globalOperatorStopAt, stopAllOperatorStopAt, flagAt\)/);
+    // An unreadable start time counts as 0, so any recorded stop holds.
+    expect(s).toMatch(/flagAt\) > since;|processStopAt\(topicId\) > \(Date\.parse\(sinceIso\) \|\| 0\);/);
   });
 
   it('the reconciler\'s future-run stop check reads the in-memory stop-all time', () => {

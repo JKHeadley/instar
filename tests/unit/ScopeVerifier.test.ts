@@ -54,6 +54,14 @@ describe('ScopeVerifier', () => {
     vi.restoreAllMocks();
   });
 
+  it('a silent start distinguishes missing bindings from a damaged project map', () => {
+    const gate = new ScopeVerifier(makeConfig(projectDir, stateDir));
+    expect(gate.loadTopicBindings(true)).toEqual({});
+    fs.writeFileSync(path.join(stateDir, 'topic-project-bindings.json'), '{');
+    expect(() => gate.loadTopicBindings(true)).toThrow();
+    expect(gate.loadTopicBindings()).toEqual({});
+  });
+
   describe('check() — basic operation', () => {
     it('returns a valid CoherenceCheckResult', () => {
       const gate = new ScopeVerifier(makeConfig(projectDir, stateDir));

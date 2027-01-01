@@ -284,3 +284,224 @@ describe('gating', () => {
     expect(tracker._rows.get('CMT-1')?.checkInReminderSentAt).toBeUndefined();
   });
 });
+
+describe('silent pickup before a promise falls due', () => {
+  const at = (hours: number) => new Date(NOW + hours * 3600_000).toISOString();
+  const row = (topicId: number, fields: Partial<Commitment>) => commitment({
+    id: `promise-${topicId}`, topicId, checkInAt: undefined, createdAt: at(-2),
+    agentResponse: 'Check the clay samples.', ownerMachineId: 'east', ...fields,
+  });
+  function setup(rows: Commitment[]) {
+    const tracker = fakeTracker(rows);
+    const pickup = {
+      inspect: vi.fn(async (_topic: number | string): Promise<'none' | 'live' | 'unknown' | 'paused'> => 'none'),
+      visible: () => true,
+      stopped: () => false,
+      manualClose: vi.fn(() => null),
+      start: vi.fn(async (_topic: number | string, _brief: string) => ({ started: true })),
+      startBlocked: vi.fn((_key: string): string | null => null),
+      tellChief: vi.fn(async (_lines: string[]) => {}),
+    };
+    const send = vi.fn();
+    const hold = vi.fn((_topic: number) => false);
+    const pass = (selfMachineId = 'east', dryRun = false) => new CheckInReminderReconciler({
+      tracker: tracker as never, pickup, send, promiseStopHolds: hold, now: () => NOW,
+      lateEpoch: { read: () => NOW, writeOnce: ms => ms },
+    }, { enabled: true, dryRun, selfMachineId }).runPass();
+    return { tracker, pickup, send, hold, pass };
+  }
+
+  it('reports hidden, unverified and team promises once without naming their conversations', async () => {
+    const due = at(24);
+    const app = { sourceConversationKey: 'app:abcdabcd-abcd-4abc-8abc-abcdabcdabcd', sourceVerified: true, hardDeadlineAt: due };
+    const { pickup, pass, send } = setup([
+      row(-1, app),
+      row(-2, { ...app, sourceConversationKey: 'slack:TDEMO:CDEMO', sourceVerified: false }),
+      row(-3, { ...app, requesterIsOwner: false }),
+      row(-4, { topicId: undefined, hardDeadlineAt: due }),
+    ]);
+    pickup.visible = () => false;
+    await pass();
+    expect(pickup.start).not.toHaveBeenCalled();
+    pickup.visible = () => true;
+    await pass();
+    expect(pickup.tellChief.mock.calls).toEqual([[[1, 2, 3].map(n =>
+      `Promise promise--${n} is due at ${due}. Its conversation cannot be started or named here. Look at the record.`,
+    )]]);
+    expect(pickup.start.mock.calls.map(([key]) => key)).toEqual([app.sourceConversationKey]);
+    expect(pickup.start.mock.calls[0][1]).toContain('promise--1');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('replaces a collected line if its Slack conversation disappears before delivery', async () => {
+    const due = at(24);
+    const { pickup, pass } = setup([
+      row(-1, { sourceConversationKey: 'slack:TDEMO:CDEMO', sourceVerified: true, hardDeadlineAt: due }),
+    ]);
+    pickup.stopped = () => true;
+    pickup.inspect.mockImplementation(async () => {
+      pickup.visible = () => false;
+      return 'none' as const;
+    });
+    await pass();
+    await pass();
+    expect(pickup.tellChief.mock.calls).toEqual([[[
+      `Promise promise--1 is due at ${due}. Its conversation cannot be started or named here. Look at the record.`,
+    ]]]);
+    expect(pickup.start).not.toHaveBeenCalled();
+  });
+
+  it('only a verified source matching the pinned Slack thread may start it', async () => {
+    const threadTs = '1'.repeat(10) + '.' + '2'.repeat(6);
+    const key = 'slack:TDEMO:CDEMO:' + threadTs;
+    const pinned = {
+      sourceVerified: true, sourceConversationKey: key, hardDeadlineAt: at(24),
+      boundTuple: { platform: 'slack' as const, channelId: 'CDEMO', threadTs },
+    };
+    const { pickup, pass, send } = setup([
+      row(-1, { ...pinned, sourceVerified: false }),
+      row(-2, { ...pinned, sourceConversationKey: 'slack:TDEMO:CDEMO' }),
+      row(-3, pinned),
+    ]);
+    await pass();
+    await pass();
+    expect(pickup.start.mock.calls.map(([address]) => address)).toEqual([key]);
+    expect(pickup.start.mock.calls[0][1]).toContain('promise--3');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('reserves the earliest three starts across passes and defers a later next update', async () => {
+    const { pickup, pass, send } = setup([
+      row(4, { checkInAt: at(9) }), row(3, { softDeadlineAt: at(8) }),
+      row(2, { hardDeadlineAt: at(7), checkInAt: at(6), softDeadlineAt: at(5) }),
+      row(1, { nextUpdateDueAt: at(4) }), row(5, { nextUpdateDueAt: at(25), hardDeadlineAt: at(1) }),
+    ]);
+    await pass();
+    await pass();
+    expect(pickup.start.mock.calls.map(([id]) => id)).toEqual([1, 2, 3]);
+    expect(pickup.start.mock.calls[1][1]).toContain(at(5));
+    expect(pickup.inspect).not.toHaveBeenCalledWith(5);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('only the owning machine picks up a hard deadline at the day boundary', async () => {
+    const original = row(8, { hardDeadlineAt: at(24) });
+    const east = setup([original]), west = setup([original]);
+    await east.pass('east', true);
+    expect(east.pickup.start).not.toHaveBeenCalled();
+    await Promise.all([east.pass(), west.pass('west')]);
+    expect(west.pickup.start).not.toHaveBeenCalled();
+    expect(east.pickup.start).toHaveBeenCalledTimes(1);
+    expect(east.send).not.toHaveBeenCalled();
+  });
+
+  it('leaves a saved stop open and retries an unknown conversation only after it clears', async () => {
+    const { pickup, pass, tracker, hold } = setup([row(6, { nextUpdateDueAt: at(1) }), row(7, { checkInAt: at(2) })]);
+    hold.mockImplementation(topic => topic === 6);
+    pickup.inspect.mockImplementation(async topic => topic === 7 ? 'unknown' as const : 'none' as const);
+    await pass();
+    pickup.inspect.mockImplementation(async topic => topic === 7 ? 'live' as const : 'none' as const);
+    await pass();
+    pickup.inspect.mockResolvedValue('none');
+    expect(pickup.start).not.toHaveBeenCalled();
+    expect(pickup.tellChief).toHaveBeenCalledTimes(1);
+    expect(pickup.tellChief.mock.calls[0][0]).toEqual([expect.stringContaining('A person ended this. Leave it ended; the promise is still open.')]);
+    expect(tracker.getAll()[0].status).toBe('pending');
+    await pass();
+    expect(pickup.start.mock.calls.map(([id]) => id)).toEqual([7]);
+    hold.mockReturnValue(false);
+    await pass();
+    expect(pickup.start.mock.calls.map(([id]) => id)).toEqual([7, 6]);
+  });
+
+  it('changing the time within the same due day cannot start a second session', async () => {
+    const { pickup, pass, tracker } = setup([row(8, { nextUpdateDueAt: at(1) })]);
+    await pass();
+    await tracker.mutate('promise-8', c => ({ ...c, nextUpdateDueAt: at(2) }));
+    await pass();
+    expect(pickup.start).toHaveBeenCalledTimes(1);
+    await tracker.mutate('promise-8', c => ({ ...c, nextUpdateDueAt: at(24) }));
+    await pass();
+    expect(pickup.start).toHaveBeenCalledTimes(2);
+  });
+
+  it('a refused start reaches the chief once even when the pass runs again', async () => {
+    const { pickup, pass, send } = setup([row(9, { hardDeadlineAt: at(3) })]);
+    pickup.start.mockResolvedValue({ started: false });
+    await pass();
+    await pass();
+    expect(pickup.tellChief).toHaveBeenCalledTimes(1);
+    expect(pickup.tellChief.mock.calls[0][0]).toEqual([expect.stringContaining('The session could not be started.')]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('groups the fourth and fifth promises in one limit letter across repeated passes', async () => {
+    const { pickup, pass } = setup([5, 4, 3, 2, 1].map(n => row(n, { nextUpdateDueAt: at(n) })));
+    await pass();
+    await pass();
+    expect(pickup.start.mock.calls.map(([id]) => id)).toEqual([1, 2, 3]);
+    expect(pickup.tellChief).toHaveBeenCalledTimes(1);
+    expect(pickup.tellChief.mock.calls[0][0]).toEqual([
+      expect.stringMatching(/promise-4 .*limit/), expect.stringMatching(/promise-5 .*limit/),
+    ]);
+  });
+
+  it('rechecks unread and blocked conversations until the final tick without spending a start', async () => {
+    const { pickup, pass, tracker } = setup([row(1, { nextUpdateDueAt: at(1) }), row(2, { nextUpdateDueAt: at(1) })]);
+    pickup.inspect.mockImplementation(async topic => topic === 1 ? 'unknown' as const : 'none' as const);
+    pickup.startBlocked.mockReturnValue('the scheduler is paused');
+    await pass();
+    expect(pickup.tellChief).not.toHaveBeenCalled();
+    for (const c of tracker.getAll()) await tracker.mutate(c.id, p => ({ ...p, nextUpdateDueAt: at(1 / 12) }));
+    await pass();
+    await pass();
+    expect(pickup.start).not.toHaveBeenCalled();
+    expect(pickup.tellChief).toHaveBeenCalledTimes(1);
+    expect(pickup.tellChief.mock.calls[0][0]).toEqual([
+      expect.stringContaining('could not be located'), expect.stringContaining('scheduler is paused'),
+    ]);
+    pickup.inspect.mockResolvedValue('none');
+    pickup.startBlocked.mockReturnValue(null);
+    await pass();
+    expect(pickup.start).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports missed dates once through seven days back without waking old conversations', async () => {
+    const { pickup, pass, send } = setup([-169, -168, -1].map((h, n) => row(n + 1, { nextUpdateDueAt: at(h), createdAt: at(-192) })));
+    await pass();
+    await pass();
+    expect(pickup.tellChief).toHaveBeenCalledTimes(1);
+    expect(pickup.tellChief.mock.calls[0][0]).toEqual([
+      expect.stringMatching(/promise-2 .*The due time has passed and no session is running\./), expect.stringMatching(/promise-3 .*passed/),
+    ]);
+    expect(pickup.start).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('a start that ended without keeping the promise brings one letter once the time has passed', async () => {
+    const { pickup, pass, tracker } = setup([row(8, { nextUpdateDueAt: at(1) }), row(9, { nextUpdateDueAt: at(1) })]);
+    await pass();
+    await tracker.mutate('promise-9', c => ({ ...c, status: 'delivered' }));
+    await pass();
+    expect(pickup.tellChief).not.toHaveBeenCalled();
+    await tracker.mutate('promise-8', c => ({ ...c, nextUpdateDueAt: at(-1 / 60) }));
+    await pass();
+    await pass();
+    expect(pickup.start).toHaveBeenCalledTimes(2);
+    expect(pickup.tellChief).toHaveBeenCalledTimes(1);
+    expect(pickup.tellChief.mock.calls[0][0]).toEqual([expect.stringMatching(/promise-8 .*The due time has passed and no session is running\./)]);
+  });
+
+  it('retries a refused letter after a failed start without spending another start', async () => {
+    const { pickup, pass } = setup([row(8, { hardDeadlineAt: at(3) })]);
+    pickup.start.mockResolvedValue({ started: false });
+    pickup.tellChief.mockRejectedValueOnce(new Error('no destination'));
+    const first = await pass();
+    expect(first.errors).toEqual([{ id: 'promise-pickup', error: expect.stringMatching(/no destination.*promise-8/) }]);
+    await pass();
+    await pass();
+    expect(pickup.start).toHaveBeenCalledTimes(1);
+    expect(pickup.tellChief).toHaveBeenCalledTimes(2);
+    expect(pickup.tellChief.mock.calls[0]).toEqual(pickup.tellChief.mock.calls[1]);
+  });
+});
