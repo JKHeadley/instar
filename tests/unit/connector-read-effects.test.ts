@@ -45,6 +45,22 @@ describe('engine-neutral connector effects', () => {
     expect(deriveEffect(name, {})?.operation).not.toBe('read');
     expect(admission(name).verdict).toBe('ask');
   });
+  it.each(['mcp__codex_apps__github__fetch_workflow_run_jobs', 'mcp__codex_apps__github_fetch_workflow_run_jobs'])('listing workflow jobs with %s needs no grant', (name) => {
+    expect(deriveEffect(name, { repo_full_name: 'owner/repo', run_id: 1 })).toMatchObject({ service: 'codex_apps', operation: 'read', kind: 'codex_apps.read' });
+    expect(admission(name)).toEqual({ verdict: 'not-gated', why: 'read' });
+  });
+  it.each([
+    'mcp__codex_apps__github__run_workflow',
+    'mcp__codex_apps__github__rerun_workflow_run_jobs',
+    'mcp__codex_apps__github_rerun_failed_workflow_run_jobs',
+    'mcp__codex_apps__github__cancel_workflow_run',
+    'mcp__codex_apps__github__fetch_workflow_run_jobs_and_rerun',
+    'mcp__codex_apps__github__fetch_workflow_run',
+    'mcp__other_engine__github__fetch_workflow_run_jobs',
+  ])('%s beside the job list still asks', (name) => {
+    expect(deriveEffect(name, {})?.operation).not.toBe('read');
+    expect(admission(name).verdict).toBe('ask');
+  });
   it('the exact read enrolls no grant route: same-level proof for codex_apps reads is unchanged', () => {
     for (const level of ['log', 'autonomous']) expect(requiresOwnerProofForSameLevelGrant('codex_apps', 'read', level)).toBe(false);
     // Existing proof behaviour beside it is unchanged.

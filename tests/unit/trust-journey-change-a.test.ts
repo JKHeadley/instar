@@ -65,8 +65,8 @@ const send = (agentId: string, message: string) => oneAction('mcp__threadline__t
 describe('Change A (1): setup-state tool requests reach the owner chat', () => {
   it.each([true, false])('SEC-229: without a chat acceptance a tool call is refused to its session; no request, no message (phone in setup: %s)', async (setup) => {
     const r = rig({ setup });
-    // Three observed calls that are still held: the trust tool, a label and the job list of a workflow run.
-    for (const [tool, kind] of [['mcp__threadline__threadline_trust', 'threadline.modify'], ['mcp__codex_apps__github__add_issue_labels', 'codex_apps.modify'], ['mcp__codex_apps__github__fetch_workflow_run_jobs', 'codex_apps.modify']]) {
+    // Three calls that are held: the trust tool, a label and opening a pull request.
+    for (const [tool, kind] of [['mcp__threadline__threadline_trust', 'threadline.modify'], ['mcp__codex_apps__github__add_issue_labels', 'codex_apps.modify'], ['mcp__codex_apps__github__create_pull_request', 'codex_apps.write']]) {
       const ask = await r.svc.proposeForAdmission(oneAction(tool, kind, { id: '1' }), 'owner', { raisedBy: 'sid:one' });
       expect(ask.status).toBe('no-approver');
       const shown = approvalPresentation(ask);
