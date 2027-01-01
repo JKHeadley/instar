@@ -85,6 +85,14 @@ export class IntentStore {
         } catch { this.stats.invalidLines++; /* @silent-fallback-ok — a torn last line from a crash is skipped and counted */ }
       }
     }
+    // A verdict can move between logs. Resolve the pair before coverage expires, or
+    // a restart after retention brings the earlier pending receipt back to life.
+    for (const [key, row] of this.coverage) {
+      const own = this.own.get(key);
+      if (!own) continue;
+      if (row.at > own.at) this.own.delete(key);
+      else this.coverage.delete(key);
+    }
     this.pruneCoverage();
     this.ownGen++;
   }

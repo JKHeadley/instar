@@ -118,11 +118,15 @@ export function checkIntake(raw: Record<string, unknown> | null, text: string, c
     if (!a || typeof a !== 'object') return { ok: false, reason: 'bad-ask' };
     const x = a as Record<string, unknown>;
     // A go-ahead to work we offered is a request like any other. Its piece of our message must really stand there; one that does not is left out, the request stays.
-    const goAhead = x.kind === 'go-ahead';
-    const kind = (goAhead ? 'new-request' : x.kind) as AskKind;
+    const bracket = typeof x.kind === 'string' ? /^([a-z-]+)\(([^()]+)\)$/.exec(x.kind) : null;
+    const explicit = typeof x.id === 'string' && x.id && x.id !== 'null' ? x.id : null;
+    if (bracket && (!candidateIds.has(bracket[2]) || (explicit && explicit !== bracket[2]))) return { ok: false, reason: 'bad-kind' };
+    const label = bracket ? bracket[1] : x.kind;
+    const goAhead = label === 'go-ahead';
+    const kind = (goAhead ? 'new-request' : label) as AskKind;
     const proposed = goAhead ? pieces(x.proposed, agentLines) : [];
     if (!(ASK_KINDS as readonly string[]).includes(kind)) return { ok: false, reason: 'bad-kind' };
-    const id = typeof x.id === 'string' && x.id && x.id !== 'null' ? x.id : null;
+    const id = bracket ? bracket[2] : explicit;
     if (TARGETED_KINDS.has(kind) && (!id || !candidateIds.has(id))) return { ok: false, reason: 'id-not-candidate' };
     if (kind === 'answer-or-approval' && id && !candidateIds.has(id)) return { ok: false, reason: 'id-not-candidate' };
     const quotes = strArr(x.quotes ?? [], 8); const priorityWords = strArr(x.priorityWords ?? [], 8);

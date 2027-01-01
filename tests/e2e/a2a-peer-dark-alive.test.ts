@@ -24,6 +24,9 @@ import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { InboundIdLedger } from '../../src/threadline/InboundIdLedger.js';
+import { ThreadLog } from '../../src/threadline/ThreadLog.js';
+import { createThreadReplyChecks } from '../../src/threadline/ThreadReplyReconciler.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { InstarConfig } from '../../src/core/types.js';
@@ -170,5 +173,55 @@ describe('§3 dark peer — E2E lifecycle (feature is alive)', () => {
     } finally {
       SafeFsExecutor.safeRmSync(projectDir, { recursive: true, force: true, operation: 'tests/e2e/a2a-peer-dark-alive.test.ts' });
     }
+  });
+
+  it('a replacement session inherits a waiting request and the peer cooldown survives reopening the ledger', async () => {
+    const peer = 'cd'.repeat(16);
+    const log = new ThreadLog(stateDir);
+    let now = Date.now();
+    let session: string | null = null;
+    const delivered: string[] = [];
+    const pass = async (id?: string) => {
+      const tracker = A2ADeliveryTracker.open('parcel-test', stateDir);
+      const inboundLedger = InboundIdLedger.openMemory();
+      try {
+        if (id) {
+          const at = new Date(now - 25 * H).toISOString();
+          const row = { messageId: id, threadId: 'thread-parcel', peerFp: peer, sentAt: at, askedForReply: true };
+          tracker.recordSent(row);
+          tracker.recordSelectedReceipt(peer, 'thread-parcel', id, at);
+          log.append({ threadId: 'thread-parcel', messageId: id, direction: 'outbound', peerFingerprint: peer,
+            contentDigest: 'a'.repeat(64), textRef: { kind: 'inline', text: '' }, createdAt: at, at });
+        }
+        const deps = {
+          tracker, now: () => now,
+          ...createThreadReplyChecks({ tracker, threadLog: log, inboundLedger }),
+          senderNotice: {
+            conversation: () => ({ peerFingerprint: peer, boundTopicId: 7 }),
+            sessionFor: () => session, topicFor: () => 7, running: () => !!session,
+            send: async (to: string) => { delivered.push(to); return { phase: 'delivered' }; },
+          },
+        };
+        await new A2ARedeliverySentinel(deps, { peerDark: { enabled: true, dryRun: false } }).tick();
+      } finally { inboundLedger.close(); tracker.close(); }
+    };
+    await pass('first');
+    session = 'desk-new';
+    await pass();
+    expect(delivered).toEqual(['desk-new']);
+    await pass('second');
+    now += 12 * H - 1;
+    await pass();
+    expect(delivered).toHaveLength(1);
+    now++;
+    await pass();
+    expect(delivered).toEqual(['desk-new', 'desk-new']);
+    // A new inbound leg without authenticated evidence makes the history inconclusive.
+    now += 12 * H;
+    const at = new Date(now).toISOString();
+    log.append({ threadId: 'thread-parcel', messageId: 'unverified', direction: 'inbound', peerFingerprint: peer,
+      contentDigest: 'b'.repeat(64), textRef: { kind: 'inline', text: '' }, createdAt: at, at });
+    await pass('third');
+    expect(delivered).toHaveLength(2);
   });
 });

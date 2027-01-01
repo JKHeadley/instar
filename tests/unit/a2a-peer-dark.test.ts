@@ -892,6 +892,29 @@ describe('Migration parity — §3', () => {
     return s.slice(i, end === -1 ? undefined : end).trim();
   };
 
+  it('replaces the old owner item promise in existing guides and matches a fresh install', () => {
+    const old = "The operator hears about it ONCE per peer (item `a2a-peer-dark:<agent>:<peer>`, 12 h cooldown) only after the awake machine reconnected its relay, refreshed the presence map and re-checked; a peer that answered on any of my machines is not dark, and the item resolves naming the messages that expired unacknowledged. Ships dry-run (`threadline.peerDarkNotice`): the fields are live, the worded sentence and the item wait for `dryRun: false`.";
+    const prior = '### A2A dark peers (did my message arrive?)\n\nLocal guidance. ' + old + '\n';
+    const shadow = path.join(projectDir, 'GEMINI.md');
+    for (const file of [claudeMdPath, shadow]) fs.writeFileSync(file, prior);
+    const fresh = section(generateClaudeMd('test', 'Test', 4040, false));
+    expect(fresh).toContain('sending session can receive a private report');
+    expect(fresh).not.toContain('ONCE per peer');
+    const guide = fresh.slice(fresh.indexOf('With `threadline.peerDarkNotice`'), fresh.indexOf(' **When to use**'));
+    const migrator = new PostUpdateMigrator({ projectDir, stateDir: path.join(projectDir, '.instar'), port: 4321, hasTelegram: false, projectName: 'test' });
+    for (let pass = 0; pass < 2; pass++) {
+      const result = run();
+      (migrator as unknown as { migrateFrameworkShadowCapabilities(r: MigrationResult): void }).migrateFrameworkShadowCapabilities(result);
+      expect(result.errors).toEqual([]);
+      for (const file of [claudeMdPath, shadow]) {
+        const saved = fs.readFileSync(file, 'utf-8');
+        expect(saved).toContain('Local guidance. ' + guide);
+        expect(saved).not.toContain('ONCE per peer');
+        expect(saved.split(guide)).toHaveLength(2);
+      }
+    }
+  });
+
   it('CLAUDE.md: the section lands once (idempotent) and equals the template wording', () => {
     fs.writeFileSync(claudeMdPath, '# CLAUDE.md\n');
     const r1 = run();
@@ -927,5 +950,131 @@ describe('Migration parity — §3', () => {
     const fleet: Record<string, unknown> = { developmentAgent: false };
     applyDefaults(fleet, getMigrationDefaults('standalone'));
     expect(resolvePeerDarkNoticeConfig(fleet as never).enabled).toBe(false);
+  });
+});
+
+describe('Private reports to the sending conversation', () => {
+  const peer = 'ab'.repeat(16);
+  let now: number;
+  let topic: number | undefined;
+  let running: boolean;
+  let answered: boolean;
+  let reports: string[];
+  let items: number;
+  let audit: Array<Record<string, unknown>>;
+
+  beforeEach(() => {
+    audit = [];
+    tracker = A2ADeliveryTracker.openMemory();
+    now = NOW;
+    topic = 7;
+    running = true;
+    answered = false;
+    reports = [];
+    items = 0;
+  });
+
+  function seed(id: string, age: number, receipt = true, asked = true) {
+    const sentAt = iso(NOW - age);
+    const row = { messageId: id, threadId: 'thread-parcel', peerFp: peer, sentAt, askedForReply: asked, transport: 'relay' };
+    tracker.recordSent(row);
+    if (receipt) tracker.recordSelectedReceipt(peer, 'thread-parcel', id, sentAt);
+    else tracker.recordRelayStatus({ messageId: id, status: 'queued', ttlSec: 86400 }, sentAt);
+  }
+
+  function sweep(dryRun = false, connected: boolean | null = null) {
+    const deps = {
+      tracker, now: () => now, sleep: async () => {}, peerMayBeReportedSilent: () => true,
+      raiseAttention: async () => { items++; },
+      audit: (row: Record<string, unknown>) => { audit.push(row); },
+      peerConnectedNow: () => connected,
+      noticeReading: (e: { handedOffAt?: string | null }) =>
+        answered ? { kind: 'answered', reason: 'exact-reference', at: iso(now) } as const
+          : e.handedOffAt ? { kind: 'received', reason: 'proven-receipt', at: e.handedOffAt } as const
+          : { kind: 'pending', reason: 'complete-history' } as const,
+      senderNotice: {
+        conversation: () => topic ? { peerFingerprint: peer, boundTopicId: topic } : null,
+        sessionFor: (id: number) => 'desk-' + id, topicFor: () => topic ?? null,
+        running: () => running,
+        send: async (session: string, summary: string) => {
+          reports.push(session + ' ' + summary);
+          return { phase: 'delivered' };
+        },
+      },
+    };
+    return new A2ARedeliverySentinel(deps, { peerDark: { enabled: true, dryRun } }).tick();
+  }
+
+  it('reports a queued message privately at two hours without an owner item', async () => {
+    seed('box', 2 * H, false);
+    now--;
+    await sweep();
+    expect(reports).toHaveLength(0);
+    now++;
+    await sweep();
+    expect([reports.length, items]).toEqual([1, 0]);
+  });
+
+  it('counts only requested replies at one day and combines them with queued messages', async () => {
+    seed('question', 24 * H);
+    seed('report', 25 * H, true, false);
+    now--;
+    await sweep();
+    expect(reports).toHaveLength(0);
+    now++;
+    seed('box', 3 * H, false);
+    await sweep();
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toContain('confirmed delivery: 1');
+    expect(reports[0]).toContain('recorded answer: 1');
+    expect(reports[0]).toContain('Decide in that thread whether to ask again.');
+    expect(audit.find(row => row.kind === 'raised' && 'rowsRead' in row)).toMatchObject({ channel: 'sender', hasQueued: true, connectedNow: null, rowsRead: 2, passMs: expect.any(Number) });
+  });
+
+  it('discards a late answer while the sender sleeps', async () => {
+    running = false;
+    seed('question', 25 * H);
+    await sweep();
+    answered = true;
+    running = true;
+    await sweep();
+    expect(reports).toHaveLength(0);
+  });
+
+  it('expires a sleeping report seven days after it became due', async () => {
+    running = false;
+    seed('question', 24 * H);
+    await sweep();
+    now += 7 * 24 * H;
+    running = true;
+    await sweep();
+    expect(reports).toHaveLength(0);
+  });
+
+  it('keeps a waiting report away from a different conversation', async () => {
+    running = false;
+    seed('question', 25 * H);
+    await sweep();
+    running = true;
+    topic = 8;
+    await sweep();
+    expect(reports).toHaveLength(0);
+    topic = 7;
+    await sweep();
+    expect(reports).toEqual([expect.stringMatching(/^desk-7 /)]);
+    const receipt = audit.find(row => row.kind === 'raised' && row.channel === 'sender');
+    expect(receipt).toMatchObject({ queuedCount: 0, outstandingReplies: 1 });
+    expect(receipt).not.toHaveProperty('connectedNow');
+    expect(receipt).not.toHaveProperty('hasQueued');
+    expect(receipt).not.toHaveProperty('peerFp');
+  });
+
+  it('keeps an unresolved sender and practice mode out of both inboxes', async () => {
+    seed('box', 3 * H, false);
+    await sweep(true, true);
+    expect(audit.find(row => row.kind === 'would-raise' && 'rowsRead' in row) ?? null).toMatchObject({ channel: 'sender', hasQueued: true, connectedNow: true, rowsRead: 1, passMs: expect.any(Number) });
+    topic = undefined;
+    await sweep();
+    expect([reports, items]).toEqual([[], 0]);
   });
 });
