@@ -1265,10 +1265,15 @@ export class QueueDrainLoop {
     this.d.store.markReceiptInjected(sessionKey, messageId, 'remote');
   }
 
-  /** Peer-side CAUGHT inject failure after receipt-commit (round-9): report at
-   *  error time + counter; marker stays unflipped (prune backstop re-covers). */
-  reportPeerInjectError(sessionKey: string, messageId: string, error: string): void {
+  /** When the conversation owner handles notices, neither boot nor pruning
+   * should add a second warning. The injected marker remains independent. */
+  reportPeerInjectError(sessionKey: string, messageId: string, error: string, reporter: 'queue' | 'owner' = 'queue'): void {
     this.d.store.incrementCounter('possiblyNotInjected');
+    if (reporter === 'owner') {
+      this.d.store.markReceiptReported(sessionKey, messageId, 'remote');
+      this.d.log('[inbound-queue] Forwarded delivery unconfirmed. The conversation owner handles notices.');
+      return;
+    }
     this.d.reportPossiblyNotInjected([
       { sessionKey, messageId, enqueuedAt: new Date(this.d.now()).toISOString(), reason: `peer-inject-error: ${error.slice(0, 200)}` },
     ]);
