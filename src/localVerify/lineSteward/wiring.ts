@@ -59,6 +59,8 @@ export interface LineStewardWiringOpts {
   selfMemoryHold?: () => boolean;
   /** The previous install here is under custody; true ⇒ the peer half installs nothing. */
   selfCustodyHold?: () => boolean;
+  /** This machine has too little disk space for an install; true ⇒ the peer half installs nothing. */
+  selfSpaceHold?: () => boolean;
   /** The URL this machine reaches another machine's server at (the pool's own addresses). */
   peerUrl?: (machineId: string) => string | null;
   /** The agent-message sender; `delivered`/`read` is sent. */
@@ -272,6 +274,7 @@ export function buildLineSteward(o: LineStewardWiringOpts): LineStewardRuntime {
     stateDir: o.stateDir, machineId: o.machineId, config, now, lease: o.lease,
     leadBlock, selfComponents: () => components, installedVersion: o.installedVersion, runningVersion: o.runningVersion,
     fences, memoryHold: () => o.selfMemoryHold?.() === true, custodyHold: () => o.selfCustodyHold?.() === true,
+    spaceHold: () => o.selfSpaceHold?.() === true,
     drained: () => {
       const svc = o.service();
       if (!svc) return true; // no service: nothing can be running here

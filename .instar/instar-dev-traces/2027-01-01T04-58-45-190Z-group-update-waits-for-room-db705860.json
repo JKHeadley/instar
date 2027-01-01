@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-update-waits-for-room",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T04:58:45.190Z",
+  "artifactPath": "upgrades/side-effects/group-update-waits-for-room.md",
+  "artifactSha256": "27796f3a9f4764cc3d3cdc7e24cf3108fec6290ad1cb080a2efb9968efec7b37",
+  "coveredFiles": [
+    "src/commands/install.ts",
+    "src/commands/server.ts",
+    "src/core/AutoUpdater.ts",
+    "src/core/UpdateChecker.ts",
+    "src/core/installDiskSpace.ts",
+    "src/localVerify/lineSteward/PeerSteward.ts",
+    "src/localVerify/lineSteward/lineStewardRoutes.ts",
+    "src/localVerify/lineSteward/wiring.ts",
+    "src/server/routes.ts",
+    "tests/e2e/update-native-candidate-lifecycle.test.ts",
+    "tests/integration/update-apply.test.ts",
+    "tests/unit/line-steward-peer.test.ts",
+    "tests/unit/update-disk-space.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing check is asked at one more place. No new right, no setting and no timer, and reverting the commit brings back the old behaviour.",
+  "eli16Path": "upgrades/side-effects/update-waits-for-room.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-update-waits-for-room.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e9c22347f16478b83aa2803e0be8bc4b95ba358fa098b6cb73e505cd38381635",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T04:58:45.909Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

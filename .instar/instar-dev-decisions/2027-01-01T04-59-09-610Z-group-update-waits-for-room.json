@@ -1,0 +1,165 @@
+{
+  "ts": "2027-01-01T04:59:09.610Z",
+  "slug": "group-update-waits-for-room",
+  "headCommit": "7f816cf3aaebcdd05ab3df7faa213771f32c4d28",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 95,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/install.ts",
+      "src/commands/server.ts",
+      "src/core/AutoUpdater.ts",
+      "src/core/UpdateChecker.ts",
+      "src/core/installDiskSpace.ts",
+      "src/localVerify/lineSteward/PeerSteward.ts",
+      "src/localVerify/lineSteward/lineStewardRoutes.ts",
+      "src/localVerify/lineSteward/wiring.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 76,
+    "deletedLines": 19
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e9c22347f16478b83aa2803e0be8bc4b95ba358fa098b6cb73e505cd38381635",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One existing check is asked at one more place. No new right, no setting and no timer, and reverting the commit brings back the old behaviour.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T04-58-45-190Z-group-update-waits-for-room-db705860.json",
+      "hash": "bc6eb223dbbe3a0edfea3d86f03ad356302e11fd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-update-waits-for-room.md",
+      "hash": "dd6fe11f742af79da5fbc1d8adc8c310a5f9bdae",
+      "stagedHash": "dd6fe11f742af79da5fbc1d8adc8c310a5f9bdae"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 151
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 130
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 176
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 55
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 174
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 171
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 193
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 94
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 952
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/install.ts",
+        "added": 3,
+        "deleted": 4,
+        "baseBlob": "70bb37833b4cb7b45b374819d0f0f10c2566a0d2",
+        "stagedBlob": "5df675dfd77cecd9f679cd0f424b80927e6e4ab3"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "8231cb44b1aefc0b8e5459812b729c7c6a9fbb57",
+        "stagedBlob": "e6f65294a4de682b2d871c160614b88809e02c03"
+      },
+      {
+        "path": "src/core/AutoUpdater.ts",
+        "added": 21,
+        "deleted": 6,
+        "baseBlob": "5179ba6f47f020f5fe27cc043e20ad29db3615bb",
+        "stagedBlob": "bd4caff9fda91756702eed2dc11978431f387df3"
+      },
+      {
+        "path": "src/core/UpdateChecker.ts",
+        "added": 27,
+        "deleted": 0,
+        "baseBlob": "fe60d2c8b4529756015039aba5980ca90fe33c2b",
+        "stagedBlob": "41762e6da901f77fa34ae43f758342f2329de47a"
+      },
+      {
+        "path": "src/core/installDiskSpace.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6b92c6fce1850d9ef000cae8cb0e214acf0268d8"
+      },
+      {
+        "path": "src/localVerify/lineSteward/PeerSteward.ts",
+        "added": 9,
+        "deleted": 6,
+        "baseBlob": "6fb39e66d4ba80ca3288b951a1ad587270ac4f4a",
+        "stagedBlob": "a158e4acd21a0f21b19ecb21be056ff8aeac057b"
+      },
+      {
+        "path": "src/localVerify/lineSteward/lineStewardRoutes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5e93fd2889ec73ae56ecf9bab236f0125f7bec05",
+        "stagedBlob": "3dbdcc5f5fb17cb676f384782e6a27268bfd5c1e"
+      },
+      {
+        "path": "src/localVerify/lineSteward/wiring.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "80de4e81bc8a9532da9196675678fda5ae917353",
+        "stagedBlob": "a204ed7a8168d9a468ae8cd0c48ff1059d60fa17"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "bbf859427abcc486b9944595735a8d3aab7fd4fe",
+        "stagedBlob": "028b58202f9c094cb0fc68ebba0db48479ae8a98"
+      }
+    ]
+  }
+}
