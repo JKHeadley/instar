@@ -185,12 +185,12 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
       stopped: true, stillReading: 'Stop reading', reset: true, gone: true, calls: [words, 'stop', words, 'stop', words, words, 'stop'] });
   }, 60_000);
 
-  it('wraps the linked condition inside a phone without exposing the check key', async () => {
+  const measureMilestone = (width: number, words: string, measureLine: string) => {
     longCondition = true;
-    const result = await browser.runInPage<any>(`(async () => {
+    return browser.runInPage<any>(`(async () => {
       localStorage.setItem('instar_token', 'made-up');
       const f = document.createElement('iframe');
-      f.style.cssText = 'border:0;width:390px;height:844px';
+      f.style.cssText = 'border:0;width:${width}px;height:844px';
       f.src = '/dashboard/console/#/work/board';
       document.body.replaceChildren(f);
       const until = Date.now() + 15000;
@@ -200,13 +200,20 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
       }
       const doc = f.contentDocument;
       f.contentWindow.fetch = async () => new Response(JSON.stringify({ view: 'full', complete: true,
-        momentum: { nodes: [{ title: 'Plan the beds', status: 'active', doneItemId: 'private-check' }] } }));
+        momentum: { nodes: [{ title: 'Plan the beds', status: 'active', doneItemId: 'private-check', result: ${JSON.stringify(words)} }] } }));
       const section = doc.querySelector('.projects-section');
       section.querySelector('.project-row').open = true;
       while (!section.querySelector('.project-milestones li')) {
         if (Date.now() > until) throw new Error('no milestone');
         await new Promise(r => requestAnimationFrame(r));
       }
+      await doc.fonts.ready;
+      ${measureLine}
+    })()`);
+  };
+
+  it('wraps the linked condition inside a phone without exposing the check key', async () => {
+    const result = await measureMilestone(390, '', `
       const condition = section.querySelector('.milestone-condition');
       // A scrollbar can narrow the frame. Clipped text need not widen the document.
       const page = doc.documentElement;
@@ -216,8 +223,25 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
       const wrapped = fits();
       condition.style.whiteSpace = 'nowrap';
       return { label: condition.textContent, exposed: section.textContent.includes('private-check'), wrapped, forcedLine: fits() };
-    })()`);
+    `);
     expect(result).toEqual({ label: 'Check passed · ' + 'A'.repeat(180), exposed: false, wrapped: true, forcedLine: false });
+  }, 60_000);
+
+  it.each([390, 1280])('folds the project result to two lines and expands it on tap at %i px', async width => {
+    const words = 'The beds have labels. ' + 'W'.repeat(360);
+    const measured = await measureMilestone(width, words, `
+      const line = section.querySelector('.milestone-result');
+      if (!line) return null;
+      const height = () => line.getBoundingClientRect().height;
+      const limit = 2 * parseFloat(f.contentWindow.getComputedStyle(line).lineHeight);
+      const folded = height();
+      line.click();
+      const whole = height() > limit && line.scrollHeight <= line.clientHeight + 1 &&
+        doc.documentElement.scrollWidth <= doc.documentElement.clientWidth;
+      line.click();
+      return { label: line.textContent, folded: folded > 0 && folded <= limit + 1, whole, restored: height() === folded };
+    `);
+    expect(measured).toEqual({ label: 'Done when · Set by the project · ' + words, folded: true, whole: true, restored: true });
   }, 60_000);
 
   it('shows eight whole projects above the bottom bar when nothing is to decide, each big enough to tap', async () => {

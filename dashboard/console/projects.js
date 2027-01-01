@@ -136,6 +136,10 @@ function milestonesBox(p) {
       el('div', { class: 'project-dates' },
         el('span', { class: 'need-sub', text: m.target }),
         m.text ? el('details', {}, el('summary', { class: 'link-btn', text: m.forecast }), el('p', { class: 'need-sub', text: m.text })) : el('span', { class: 'need-sub', text: m.forecast })),
+      m.result ? el('button', {
+        type: 'button', class: 'link-btn milestone-result', 'aria-expanded': 'false',
+        onclick: ({ currentTarget: line }) => line.setAttribute('aria-expanded', String(line.getAttribute('aria-expanded') !== 'true')),
+      }, el('span', { text: `Done when · Set by the project · ${m.result}` })) : null,
       condition(m)))), ...(note ? [note] : []));
   };
   /** True once the owner's view is drawn. */
