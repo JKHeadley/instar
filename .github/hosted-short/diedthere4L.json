@@ -1,0 +1,1 @@
+{"rows": [{"label": "diedthere4LG", "head": "84a276c8b055b9f68e37ac58e3a7a55d491ad1df", "base": "d1eb76b507741cf96e0b20d271beb7be6b38ca69", "files": ["tests/e2e/codex-session-lifecycle-reliability.test.ts", "tests/e2e/fold-coordinator-crash-lifecycle.test.ts", "tests/unit/session-pool-activation-wiring.test.ts"]}]}
