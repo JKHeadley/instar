@@ -33,6 +33,18 @@ const RISKY = ['npx prisma db push', 'npx prisma migrate deploy'];
 const ALLOWED = ['npx prisma generate', 'npx prisma migrate dev --name add_users', 'npx prisma studio'];
 
 describe.each(['migrated', 'template'])('%s guard — database schema rules', (name) => {
+  it('holds no Python text that a later Python would refuse', () => {
+    const check = String.raw`import re, sys, warnings
+warnings.simplefilter('error')
+with open(sys.argv[1], encoding='utf-8') as f: text = f.read()
+parts = re.findall(r"<<'(INSTAR_\w+_PY)'[^\n]*\n(.*?)\n\1\n", text, re.S)
+for name, body in parts: compile(body, name, 'exec')
+print(len(parts))`;
+    const r = spawnSync('python3', ['-c', check, scripts[name]], { encoding: 'utf-8' });
+    expect(r.stderr).toBe('');
+    expect(Number(r.stdout)).toBeGreaterThan(1);
+  });
+
   it.each(ALWAYS)('always blocks: %s', (command) => {
     const r = run(scripts[name], command);
     expect(r.status).toBe(2);
