@@ -34,6 +34,7 @@ import { parseAutoExpiryHold } from './AutoExpiryLedger.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import type { WorkBoardRequestGate } from './WorkBoardRequestGate.js';
 import type { Commitment, CommitmentTracker } from '../monitoring/CommitmentTracker.js';
 
 export const DEFAULT_OPKEY_TTL_DAYS = 7;
@@ -64,6 +65,7 @@ export interface CommitmentMutatePayload {
 }
 
 export interface MutateOutcome {
+  card?: ReturnType<WorkBoardRequestGate['onDeliver']> | { error: string };
   verdict: MutateVerdict;
   /** Set when the caller acted on a stale view (observedStatus mismatch). */
   staleObservation?: boolean;
@@ -106,6 +108,20 @@ export function promiseTimeChange(
   } };
 }
 
+type DeliveryGate = Pick<WorkBoardRequestGate, 'onDeliver'>;
+
+/** Local and forwarded deliveries both touch the board on the owner only. */
+export function deliveryCard(gate: DeliveryGate | null | undefined, row: Commitment, origin: string,
+  input: { itemId?: string; deliveryMessageId?: string; evidence?: string }, followUp: boolean): MutateOutcome['card'] {
+  if (!gate || (row.source !== 'agent' && row.source !== 'manual')) return;
+  if (followUp && !(input.itemId && (input.evidence?.trim() || input.deliveryMessageId?.trim()))) return;
+  try {
+    return gate.onDeliver({ ...row, originMachineId: row.originMachineId ?? origin } as Parameters<DeliveryGate['onDeliver']>[0], input, followUp);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 /**
  * Apply one op through the UNCHANGED tracker state machine, returning a
  * DISTINCT verdict. The tracker's own methods stay byte-identical — this
@@ -114,6 +130,7 @@ export function promiseTimeChange(
 export async function applyOwnerMutation(
   tracker: CommitmentTracker,
   payload: CommitmentMutatePayload,
+  gate?: DeliveryGate | null,
 ): Promise<MutateOutcome> {
   const existing = tracker.getAll().find((c) => c.id === payload.id);
   if (!existing) return { verdict: 'not-found' };
@@ -121,20 +138,21 @@ export async function applyOwnerMutation(
 
   switch (payload.op) {
     case 'deliver': {
-      if (existing.status === 'delivered') {
-        return { verdict: 'idempotent-noop', status: existing.status, ...(stale ? { staleObservation: true } : {}) };
-      }
-      if (TERMINAL.has(existing.status)) {
+      const followUp = existing.status === 'delivered';
+      if (!followUp && TERMINAL.has(existing.status)) {
         return { verdict: 'invalid-transition', status: existing.status, ...(stale ? { staleObservation: true } : {}) };
       }
-      const r = tracker.deliver(
-        payload.id,
-        typeof payload.args?.deliveryMessageId === 'string' ? payload.args.deliveryMessageId : undefined,
-        typeof payload.args?.evidence === 'string' ? payload.args.evidence : undefined,
-      );
-      return r
-        ? { verdict: 'applied', status: r.status, ...(stale ? { staleObservation: true } : {}) }
-        : { verdict: 'invalid-transition', status: existing.status };
+      const { deliveryMessageId, evidence, itemId } = payload.args ?? {};
+      const input = {
+        deliveryMessageId: typeof deliveryMessageId === 'string' ? deliveryMessageId : undefined,
+        evidence: typeof evidence === 'string' ? evidence : undefined,
+        itemId: typeof itemId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(itemId) ? itemId : undefined,
+      };
+      const row = followUp ? existing : tracker.deliver(payload.id, input.deliveryMessageId, input.evidence);
+      if (!row) return { verdict: 'invalid-transition', status: existing.status };
+      const card = deliveryCard(gate, row, payload.origin, input, followUp);
+      return { verdict: followUp ? 'idempotent-noop' : 'applied', status: row.status,
+        ...(card ? { card } : {}), ...(stale ? { staleObservation: true } : {}) };
     }
     case 'withdraw': {
       if (existing.status === 'withdrawn') {

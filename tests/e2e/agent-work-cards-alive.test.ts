@@ -261,6 +261,14 @@ describe('Agent work cards E2E (feature is alive)', () => {
         expect(card.body.card).toMatchObject({ projectKey: 'telegram:42', projectTitle: 'Harbour Lights' });
         const projects = await request(server.getApp()).get('/work/projects').set(auth());
         expect(projects.body.projects.find((p: { key: string }) => p.key === 'telegram:42').cards.map((c: { id: string }) => c.id)).toEqual([kept.body.cardId]);
+        const result = await request(server.getApp()).post(`/commitments/${kept.body.id}/deliver`).set(auth())
+          .send({ evidence: 'The corrected list is in the folder.' }).expect(200);
+        expect(result.body.card).toMatchObject({
+          cardId: kept.body.cardId, noted: true, evidenced: false, claimed: false,
+          request: OWNER_TEXT, openItems: [{ id: 'm1', text: expect.any(String) }],
+          question: expect.stringContaining('Is everything the person asked for done?'),
+        });
+        expect(rig.runtime.svc.view(kept.body.cardId)!.card).toMatchObject({ done: false, evidence: [], claims: [] });
       } finally { await server.stop(); }
     } finally { try { rig.runtime.stop(); } finally { rig.journal.close(); } }
   }, 60_000);

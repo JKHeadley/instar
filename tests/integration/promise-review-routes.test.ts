@@ -107,6 +107,16 @@ describe('promise review + priority (integration)', () => {
     expect((await auth(request(app).post('/commitments/review/apply').send({ runId: 'bad id', decisions: [] }))).status).toBe(400);
   });
 
+  it('a promise too old to open again says what to do instead', async () => {
+    const c = await open();
+    await auth(request(app).post(`/commitments/${c.id}/deliver`).send({ evidence: 'the first half is done' })).expect(200);
+    await tracker.mutate(c.id, (x) => ({ ...x, resolvedAt: '2020-01-01T00:00:00.000Z' }));
+    const late = await auth(request(app).post(`/commitments/${c.id}/reopen`).send({ reason: 'the other half is still open' }));
+    expect(late.status).toBe(409);
+    expect(late.body.error).toBe('reopen-window-passed');
+    expect(late.body.detail).toContain('Record a new promise for the same message');
+  });
+
   it('on the fleet (no developmentAgent) the review is dark: queue says disabled, apply is 409', async () => {
     const q = await auth(request(fleetApp).get('/commitments/review/queue?peek=1'));
     expect(q.body).toEqual({ enabled: false, due: 0, runnable: false });

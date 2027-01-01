@@ -314,6 +314,17 @@ describe('28 December 2026: a new leader, main unknown, one finished change, nob
     expect(f.verifyResults.filter((r) => (r.result as { status?: string }).status === 'queued')).toHaveLength(1);
   });
 
+  it('a head that failed under the leader before is left alone, the next one is tested, and a repeat ordered by hand still runs', async () => {
+    const own = (state: string, description: string) => ({ context: 'instar/local-verify', state, description, creator: { login: 'EchoOfDawn' } });
+    // As GitHub listed #5709 that morning: the new leader's own notes stand over the red.
+    const f = setup({ verified: [], held: only155.held.filter((n) => n !== 153), newLeader: { mainRecord: null },
+      statuses: { 153: [own('pending', 'awaiting-verify'), own('failure', 'failed · 25m21s · unit 103459t/1f')] } });
+    await twoMinutes(f);
+    expect(f.verifyResults).toMatchObject([{ pr: 155, result: { ok: true, status: 'queued' } }]);
+    expect(f.auditLines().filter((l) => l.event === 'verify-not-requested').map((l) => l.pr)).toEqual([153]);
+    expect(await f.verifyService.request(153, { explicit: true })).toMatchObject({ ok: true, status: 'queued' });
+  });
+
   it('main turns red between two requests of one look: the first is taken, the second refused as always', async () => {
     const f = setup({ verified: [], held: only155.held.filter((n) => n !== 153), newLeader: { mainRecord: null } });
     const ask = f.verifyHook.requestVerify;

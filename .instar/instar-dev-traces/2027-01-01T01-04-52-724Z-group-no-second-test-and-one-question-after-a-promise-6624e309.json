@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-no-second-test-and-one-question-after-a-promise",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T01:04:52.724Z",
+  "artifactPath": "upgrades/side-effects/group-no-second-test-and-one-question-after-a-promise.md",
+  "artifactSha256": "f9741c044ec284445a95c1e8bb5728290c81ebad8e3df08410a790d32d574eb3",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/CommitmentMutation.ts",
+    "src/core/WorkBoardRequestGate.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "src/server/routes.ts",
+    "tests/e2e/agent-work-cards-alive.test.ts",
+    "tests/helpers/watcher-paging-fixture.ts",
+    "tests/integration/agent-work-cards-routes.test.ts",
+    "tests/integration/green-pr-watcher-paging.test.ts",
+    "tests/integration/promise-review-routes.test.ts",
+    "tests/unit/agent-work-cards-gate.test.ts",
+    "tests/unit/green-pr-automerge-wiring.test.ts",
+    "tests/unit/green-pr-local-floor.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two small corrections. One reads a public result before an existing request and falls back to the behaviour of before at every doubt. The other adds one question to an existing answer and accepts proof later; the checks that close a request are unchanged. No access token is read, no setting is added, and nobody gets a new authority.",
+  "eli16Path": "upgrades/side-effects/no-second-test-and-one-question-after-a-promise.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-no-second-test-and-one-question-after-a-promise.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "43af37d103c24596a6c63ccd191f74c956d748847d4e9a1dd284fec038a999c3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T01:04:53.487Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One read and one question."
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "ts": "2027-01-01T01:05:22.677Z",
+  "slug": "group-no-second-test-and-one-question-after-a-promise",
+  "headCommit": "501c618b6c2da46ff46caf5c0636ae060563330e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 171,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/CommitmentMutation.ts",
+      "src/core/WorkBoardRequestGate.ts",
+      "src/monitoring/GreenPrAutoMerger.ts",
+      "src/monitoring/greenPrAutomergeWiring.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 129,
+    "deletedLines": 42
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "43af37d103c24596a6c63ccd191f74c956d748847d4e9a1dd284fec038a999c3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One read and one question."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two small corrections. One reads a public result before an existing request and falls back to the behaviour of before at every doubt. The other adds one question to an existing answer and accepts proof later; the checks that close a request are unchanged. No access token is read, no setting is added, and nobody gets a new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T01-04-52-724Z-group-no-second-test-and-one-question-after-a-promise-6624e309.json",
+      "hash": "2769493419318755097f73c601a3efe0d46bda7b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-no-second-test-and-one-question-after-a-promise.md",
+      "hash": "2d2e163b528dd644395b6db06362fc04b60e33ec",
+      "stagedHash": "2d2e163b528dd644395b6db06362fc04b60e33ec"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 73
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "da4c95fcd11235f504141b0ed179601a577bd63f",
+        "stagedBlob": "cbd8bdf54fae5283630e7c9937021acc584b198a"
+      },
+      {
+        "path": "src/core/CommitmentMutation.ts",
+        "added": 30,
+        "deleted": 12,
+        "baseBlob": "08615b49abf28bdca3062737ed197cb4fb78bde9",
+        "stagedBlob": "5ec29005d45a60264d927edbbd9cd2d72ecd53bb"
+      },
+      {
+        "path": "src/core/WorkBoardRequestGate.ts",
+        "added": 41,
+        "deleted": 17,
+        "baseBlob": "ce73b9fac5b67e01ab906767b7623ae14a5198d1",
+        "stagedBlob": "104a1d91574137ee6c9e3e5c26d2b5ea9e376bca"
+      },
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 36,
+        "deleted": 4,
+        "baseBlob": "e1b12593ef63766ddbdf708ff01cbba4e3842194",
+        "stagedBlob": "552e623a8bdbb9483d06f4a5099f63857e19bb8f"
+      },
+      {
+        "path": "src/monitoring/greenPrAutomergeWiring.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "7b17d95e4adabc1f7e4f09b973377748c5707006",
+        "stagedBlob": "bf8d53d8d92b88a9dc71f3cd98d39da7934ff2fa"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 9,
+        "deleted": 9,
+        "baseBlob": "8a6968f849679e5cdb50838492124ca384b077ea",
+        "stagedBlob": "1bdd93f2b4c49c1801c7a4b22e7b3042b8555772"
+      }
+    ]
+  }
+}

@@ -31,6 +31,8 @@ export interface PagingFixtureOpts {
   held?: number[];
   /** A machine that has just taken the lead: what its own main record says (null: it has none yet). Default: healthy. */
   newLeader?: { mainRecord: Record<string, unknown> | null };
+  /** GitHub's list of statuses for a PR's current head, newest first. Default: an answer that is no list. */
+  statuses?: Record<number, unknown[]>;
 }
 
 export type PagingFault = 'http-502' | 'rate-limit' | 'loop-cursor' | 'viewer-change' | 'malformed-node' | 'conflicting-duplicate' | 'corrupt-check' | 'null-check';
@@ -99,6 +101,8 @@ export function watcherPagingFixture(home: string, o: PagingFixtureOpts = {}) {
       const viewer = fault === 'viewer-change' ? 'someone-else' : PAGING_LOGIN;
       return { code: 0, stderr: '', stdout: JSON.stringify({ data: { viewer: { login: viewer }, repository: { pullRequests: { pageInfo: { hasNextPage, endCursor }, nodes } } } }) };
     }
+    const listed = Object.keys(o.statuses ?? {}).find((n) => args[0] === 'api' && String(args[1]).endsWith(`/commits/${headOf(Number(n))}/statuses?per_page=100`));
+    if (listed) return { code: 0, stdout: JSON.stringify(o.statuses![Number(listed)]), stderr: '' };
     if (args[0] === 'pr' && args[1] === 'view') {
       const n = Number(args[2]);
       const row = node(n);
