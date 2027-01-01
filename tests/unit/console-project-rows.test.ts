@@ -161,7 +161,7 @@ describe('the section', () => {
     expect(body).toContain('Latest report: Every automatic check passes; the items only you can judge are waiting for you.');
   });
   it('a stopped project: its sign folded, the reason and the report once opened; a paused one shows the refusal in place of the button', async () => {
-    const s = await section(row({ parked: true, lastVerdict: 'stalled', restartsWithoutProgress: 3, lastReport: { at: new Date(T0).toISOString(), note: 'The build fails at signing.', verdict: 'stalled' } }));
+    const s = await section(row({ doneItems: { pr: 'fail' }, parked: true, lastVerdict: 'stalled', restartsWithoutProgress: 3, lastReport: { at: new Date(T0).toISOString(), note: 'The build fails at signing.', verdict: 'stalled' } }));
     expect(s.querySelector('.project-summary').textContent).not.toContain('I restarted it');
     expect(s.querySelector('.project-mark').textContent).toBe('■');
     expect(s.querySelector('.project-body').textContent.split('I restarted it 3 times without progress').length - 1).toBe(1);
@@ -201,7 +201,7 @@ describe('the section', () => {
   it('what needs you comes first, then stopped, then stalled, then the rest; two projects with one name stay two', async () => {
     const { projectsSection } = await import(path.join(CONSOLE, 'projects.js'));
     const at = (n: number, title: string, over: Partial<CosProjectRow> = {}) => row({ conversationKey: `telegram:${n}`, title, lastVerdict: 'moving', ...over });
-    const s = projectsSection(composeProjects([at(1, 'Kites'), at(2, 'Kites'), at(3, 'Boats', { lastVerdict: 'stalled' }), at(4, 'Bread', { parked: true, lastVerdict: 'stalled', restartsWithoutProgress: 3 }), at(5, 'Shelf', { lastVerdict: 'waiting-on-user' })], null, ctxNow));
+    const s = projectsSection(composeProjects([at(1, 'Kites'), at(2, 'Kites'), at(3, 'Boats', { lastVerdict: 'stalled' }), at(4, 'Bread', { doneItems: { pr: 'fail' }, parked: true, lastVerdict: 'stalled', restartsWithoutProgress: 3 }), at(5, 'Shelf', { lastVerdict: 'waiting-on-user' })], null, ctxNow));
     const rows = [...s.querySelectorAll('.project-row')].map((d: any) => [d.getAttribute('data-project'), d.querySelector('.project-mark').textContent]);
     expect(rows.slice(0, 3)).toEqual([['telegram:5', '!'], ['telegram:4', '■'], ['telegram:3', '×']]);
     expect(rows.slice(3).map((r) => r[0]).sort()).toEqual(['telegram:1', 'telegram:2']);
