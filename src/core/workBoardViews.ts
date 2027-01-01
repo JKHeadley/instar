@@ -132,9 +132,13 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     return { ...base, title: `Removed by ${byName(c.redacted.by, name)}`, removed: { by: byJson(c.redacted.by, name), at: c.redacted.at, note: 'The text is hidden from every read. Its bytes stay in the journal until compaction, and a backup taken earlier still holds it.' } };
   }
   const ownerish = viewer.isOwner || viewer.isAgent;
+  const showTeamDetails = ownerish || !agentInternal;
+  const assignment = showTeamDetails ? svc.assignment?.(c.cardId) : undefined;
   const pending = v.pickups.filter((p) => p.status === 'pending' || p.status === 'parked');
   const out: Record<string, unknown> = {
     ...base,
+    ...(assignment ? { cardOwner: principalJson(assignment.to, name), ownerRevision: assignment.id,
+      ownerChangedBy: byJson(assignment.by, name), ownerChangedAt: assignment.at } : {}),
     title: c.title, titleHash: sha256Hex(c.title), need: c.need, recommendation: c.recommendation, whyYou: c.whyYou, act: c.act, doneWhen: c.doneWhen,
     // A server-owned card's structured summary (display only; older clients keep reading `need`). Absent when none.
     ...(c.brief ? { brief: c.brief } : {}),

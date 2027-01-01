@@ -37,6 +37,7 @@ import { isAgentInternalCard, isCardId, isRestrictingTap, type WorkRecordType } 
 import { boardPolicyRaises, raiseRefusal } from '../core/TrustRaiseGuard.js';
 import type { CardAskResult } from '../core/MobilePush.js';
 import { createPinReason, editPinReason, missingForPhone, MISSING_FOR_PHONE_WORDS, tapPinReason, type PageProof, type PinReason } from './everydayCards.js';
+import { passCardFromDevice } from './everydayPhoneTap.js';
 // agent-work-cards-default: POST /work-board/cards/:id/notes (agent / scoped session bound to the card or its source);
 // POST /work-board/not-started/approve and /approve-and-widen (the team owner's aggregated-row controls, PIN).
 
@@ -49,7 +50,7 @@ export type ResolvedCaller =
   | { kind: 'bearer' }
   /** `placeKey`: the session's raw binding (`app:<key>`, `telegram:<topic>`, …), for the source-conversation admission (agent-work-cards-default §2). */
   | { kind: 'session'; conversationKey: string | null; placeKey?: string | null }
-  | { kind: 'device'; personKey: string | null; isOwner: boolean; mayRead: (conversationKey: string) => boolean }
+  | { kind: 'device'; team?: boolean; personKey: string | null; isOwner: boolean; mayRead: (conversationKey: string) => boolean }
   | { kind: 'none' };
 
 /** Does a scoped session's binding name this source conversation (`telegram:<n>` ↔ `telegram:<n>` / `telegram:topic:<n>`; an app key ↔ `app:<key>`)? */
@@ -68,6 +69,7 @@ export interface WorkBoardRouteDeps {
   settings: () => WorkBoardSettings;
   /** How the request authenticated (the middleware's principal). */
   caller: (req: Request) => ResolvedCaller;
+  memberCanRead?: (key: string, conversation: string) => boolean;
   /** The team owner's personKey. */
   ownerPersonKey: () => string | null;
   /** Dashboard PIN check (createMandatePinCheck). Writes the refusal and returns false when it fails. */
@@ -385,12 +387,27 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
     res.status(201).json({ cardId: r.cardId, conversationKey: r.conversationKey, card: cardJson(svc, v, viewerFor(deps.caller(req))!, deps.displayName), ...(p.kind === 'agent' && missingForPhone(v.card) ? { missingForPhone: MISSING_FOR_PHONE_WORDS } : {}), ...(r.overSoftBudget ? { overSoftBudget: r.overSoftBudget } : {}), ...lessons });
   });
 
+  router.post('/mobile/work-board/cards/:id/owner', (req, res) => {
+    const svc = gate(res); if (!svc) return;
+    send(res, passCardFromDevice(svc, deps, req));
+  });
+
   router.post('/work-board/cards/:id/records', async (req, res) => {
     const svc = gate(res); if (!svc) return;
     const body = (req.body ?? {}) as Record<string, unknown>;
     const kind = body.kind ?? body.recordType;
     if (kind === 'dispatching' || kind === 'dispatched' || kind === 'policy' || kind === 'tap' || kind === 'created') {
       res.status(400).json({ error: 'record-kind-not-allowed', message: 'Pickup records are written only by the pickup controller, the policy only by the settings route, and taps only by the tap route.' });
+      return;
+    }
+    if (kind === 'owner') {
+      const p = writerOf(req, res, 'Enter your dashboard PIN to pass this card', () => null); if (!p) return;
+      if (p.kind === 'session') {
+        const card = svc.view(String(req.params.id));
+        if (!card || card.card.conversationKey !== p.conversationKey) { res.status(404).json({ error: 'not-found' }); return; }
+      }
+      if (deps.phoneOnlyCard?.(String(req.params.id))) { res.status(403).json({ error: 'server-owned-card' }); return; }
+      send(res, svc.passOwner(p, String(req.params.id), body.previous, body.to, deps.memberCanRead ?? (() => false)));
       return;
     }
     if (deps.phoneOnlyCard?.(String(req.params.id))) {

@@ -6,7 +6,10 @@
 import { versionAtLeast } from '../core/poolSignedReads.js';
 import { deviceFingerprint, deviceKeyOf, isBrowserDevice, keyHashOf } from '../core/MobileDeviceKeys.js';
 import { ledgerRowId } from '../core/MobileDeviceKeyLedger.js';
-import { SHOWN_CARD_TAPS } from '../core/WorkCardStore.js';
+import type { Request } from 'express';
+import type { WorkBoardService } from '../core/WorkBoardService.js';
+import type { WorkBoardRouteDeps } from './workBoardRoutes.js';
+import { isAgentInternalCard, isCardId, SHOWN_CARD_TAPS } from '../core/WorkCardStore.js';
 import { parseLevel1Endorsement, type Level1Endorsement } from '../core/Level1EndorsementReplicatedStore.js';
 import { currentActivationKeyHash, endorsementCovers, verifyLevel1Endorsement, type EndorsementVerdict } from './level1EndorsementReader.js';
 import { tapPinReason, type CardScope } from './everydayCards.js';
@@ -40,6 +43,20 @@ export interface EverydayPhoneDeps {
 /** What the phone's Face ID key has to confirm once, so that this phone's pairing key counts. */
 export interface EndorseOffer { agentId: string; activationRowId: string; keyFingerprint: string }
 export type TapProof = { proof: 'device'; key: string } | { proof: 'presence'; endorse?: EndorseOffer };
+
+/** Attribute only this handoff to the signed device. No tap or reusable approval proof leaves this check. */
+export function passCardFromDevice(svc: WorkBoardService, deps: WorkBoardRouteDeps, req: Request): ReturnType<WorkBoardService['passOwner']> {
+  const c = deps.caller(req);
+  if (c.kind !== 'device' || (!c.isOwner && !c.team) || !c.personKey) return { ok: false, status: 403, error: 'team-device-required' };
+  const id = String(req.params.id);
+  const v = isCardId(id) ? svc.view(id) : null;
+  if (!v?.card.created || v.card.redacted || v.joinedInto || (!c.isOwner && (isAgentInternalCard(v.card) || !c.mayRead(v.card.conversationKey)))) {
+    return { ok: false, status: 404, error: 'not-found' };
+  }
+  if (deps.phoneOnlyCard?.(id)) return { ok: false, status: 403, error: 'server-owned-card' };
+  return svc.passOwner({ kind: 'person', personKey: c.personKey, isOwner: c.isOwner, proof: 'device' },
+    id, req.body?.previous, req.body?.to, deps.memberCanRead ?? (() => false));
+}
 
 function everydayAct(action: PermissionAction, deps: EverydayPhoneDeps): boolean {
   if (action.kind === 'project-pause' || action.kind === 'project-item-check' || action.kind === 'project-finish') return true;
