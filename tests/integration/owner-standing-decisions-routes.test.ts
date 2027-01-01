@@ -56,9 +56,9 @@ describe('GET /owner-standing-decisions/session-context', () => {
     fs.writeFileSync(file, page('- "Water the beds early." (42)'));
     for (const [name, o] of Object.entries({
       'owner, protection on, several people': { enabled: true, telegram: [11, 12], session: { memoryAudience: 'owner' } },
-      'scheduled run, protection on, several people': { enabled: true, telegram: [11, 12], session: { jobSlug: 'watering' } },
+      'scheduled run, protection on, several people': { enabled: true, telegram: [11, 12], session: { jobSlug: 'watering', triggeredBy: 'scheduler:cron' } },
       'no marker, protection off, one person': { enabled: false },
-      'scheduled run, protection off': { enabled: false, session: { jobSlug: 'watering' } },
+      'scheduled run, protection off': { enabled: false, session: { jobSlug: 'watering', triggeredBy: 'scheduler:cron' } },
     })) {
       const r = await agent(o)();
       expect(r.present, name).toBe(true);
@@ -67,16 +67,30 @@ describe('GET /owner-standing-decisions/session-context', () => {
     }
   });
 
+  it('refuses a conversation that supplies a job name without a scheduler start', async () => {
+    fs.writeFileSync(file, page('- Prune in spring.'));
+    const read = agent({ enabled: true, telegram: [11, 12], session: { jobSlug: 'watering' } });
+    expect(await read({ 'X-Instar-Memory-Scope': 'system' })).toEqual(EMPTY);
+  });
+
+  it('takes nothing away when a start proof matches no live run', async () => {
+    fs.writeFileSync(file, page('- Prune in spring.'));
+    const unmatched = { 'X-Instar-Memory-Scope': 'system', 'X-Instar-Standing-Page-Token': 'matches-no-run' };
+    expect((await agent({ enabled: true })(unmatched)).present, 'one person, protection on').toBe(true);
+    expect((await agent({ enabled: false })(unmatched)).present, 'one person, protection off').toBe(true);
+    expect(await agent({ enabled: true, telegram: [11, 12] })(unmatched), 'several people').toEqual(EMPTY);
+  });
+
   it('gives every other caller nothing, and no hint that there is a page', async () => {
     fs.writeFileSync(file, page('- "Water the beds early." (42)'));
     const several = { enabled: true, telegram: [11, 12] };
     expect((await agent({ ...several, session: { memoryAudience: 'owner' } })()).present).toBe(true); // the page is there
     for (const [name, o, headers] of [
       ['somebody else', { ...several, session: { memoryAudience: 'person:u2' } }],
-      ['a scheduled run in a place of its own', { ...several, session: { jobSlug: 'watering', memoryScopeDir: '/x' } }],
+      ['a scheduled run in a place of its own', { ...several, session: { jobSlug: 'watering', triggeredBy: 'scheduler:cron', memoryScopeDir: '/x' } }],
       ['no marker, several people', several],
       ['protection off, but the settings name two people', { enabled: false, telegram: [11, 12] }],
-      ['a scheduled run, protection off, two people', { enabled: false, telegram: [11, 12], session: { jobSlug: 'watering' } }],
+      ['a scheduled run, protection off, two people', { enabled: false, telegram: [11, 12], session: { jobSlug: 'watering', triggeredBy: 'scheduler:cron' } }],
       ['protection off, and the list of people cannot be read', { enabled: false, telegram: 'broken' as const }],
       ['protection not connected yet', { enabled: true, wired: false }],
       ['a narrower audience that the caller states', { enabled: false }, { 'X-Instar-Memory-Scope': 'person' }],

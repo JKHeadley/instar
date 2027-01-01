@@ -2579,6 +2579,21 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return flags;
   }
 
+  /** A scheduler start can prove its own run to the page hook without changing
+   * conversation binding. A colon cannot occur in a tmux session name. */
+  private standingPageEnvFlags(sessionId: string, options: Parameters<SessionManager['spawnSession']>[0]): string[] {
+    let token = '';
+    if (!options.omitAuthEnv && !options.confinement && !options.memorySessionToken
+      && options.jobSlug && options.triggeredBy?.startsWith('scheduler:')) {
+      try {
+        token = this.config.mintBindToken?.(`standing:${sessionId}`, []) ?? '';
+      } catch {
+        // @silent-fallback-ok: no proof means no scheduled access. The job still starts.
+      }
+    }
+    return ['-e', `INSTAR_STANDING_PAGE_TOKEN=${token}`];
+  }
+
   private memorySystemEnvFlags(): string[] {
     const privacy = this.memoryPrivacyWiring?.privacy;
     return privacy?.enabled && privacy.isMultiPerson() ? ['-e', 'INSTAR_MEMORY_SCOPE=system'] : [];
@@ -7381,6 +7396,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         '-e', `INSTAR_SERVER_URL=http://localhost:${this.config.port}`,
         '-e', `INSTAR_AUTH_TOKEN=${options.omitAuthEnv ? '' : this.config.authToken}`,
         ...this.memorySystemEnvFlags(),
+        ...this.standingPageEnvFlags(sessionId, options),
         ...headlessThreadline.secretEnvFlags, // threadline-mcp-local-http D2 (flag on only; blank when stripped)
         // Long waits (threadline-mcp-local-http "Bounds", deadline 5): the client
         // outlasts the 300 s reply wait on every claude-code spawn, stdio and HTTP alike.
@@ -7916,6 +7932,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         '-e', `INSTAR_SERVER_URL=http://localhost:${this.config.port}`,
         '-e', `INSTAR_AUTH_TOKEN=${omitAuth ? '' : this.config.authToken}`,
         ...this.memorySystemEnvFlags(),
+        ...this.standingPageEnvFlags(sessionId, options),
         ...reroutedThreadline.secretEnvFlags, // threadline-mcp-local-http D2 (flag on only; blank when stripped)
         ...CLAUDE_MCP_TOOL_TIMEOUT_ENV_FLAGS, // long waits: the client outlasts the 300 s reply wait
         '-e', `INSTAR_AGENT_ID=${this.config.projectName}`,
@@ -12027,6 +12044,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         '-e', 'DATABASE_URL=',
         '-e', 'DIRECT_DATABASE_URL=',
         ...paidSessionKeyTmuxArgs(),
+        '-e', 'INSTAR_STANDING_PAGE_TOKEN=',
         '-e', 'DATABASE_URL_PROD=',
         '-e', 'DATABASE_URL_DEV=',
         '-e', 'DATABASE_URL_TEST=',
@@ -13063,6 +13081,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // metered key for ANY provider resident here defeats the same
         // invariant ANTHROPIC_API_KEY= was added for.
         ...paidSessionKeyTmuxArgs(),
+        '-e', 'INSTAR_STANDING_PAGE_TOKEN=',
         '-e', 'DATABASE_URL=',
         '-e', 'DIRECT_DATABASE_URL=',
         '-e', 'DATABASE_URL_PROD=',

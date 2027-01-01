@@ -129,7 +129,7 @@ import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
 import { mountProjectsRoutes, readRegistryTopics } from './workProjectsRoutes.js';
 import { writtenChoiceReader } from './writtenChoiceReader.js';
 import { mountProjectMomentumRoutes } from './projectMomentumRoutes.js';
-import { resolveSessionConversations, type SessionBindingLookups } from '../core/ProjectMomentumSessionBinding.js';
+import { resolveSessionConversations, TOKEN_SPAWN_SLACK_MS, type SessionBindingLookups } from '../core/ProjectMomentumSessionBinding.js';
 import { isOwnersOwnWords } from '../core/ownerWords.js';
 import { readStandingPage, standingDecisionsBlock } from '../core/standingDecisionsPage.js';
 import { mountProjectMomentumWriteRoutes } from './projectMomentumWriteRoutes.js';
@@ -41193,10 +41193,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if ((req as unknown as { instarPrincipal?: unknown }).instarPrincipal || res.locals.memorySession) return false;
     if (!['', 'open', 'owner', 'system'].includes(req.get('X-Instar-Memory-Scope') ?? '')) return false;
     try {
-      const session = provenSession(req);
+      // Only this page accepts the scheduler proof. Match the run id, since two
+      // successive runs can have the same tmux name even within the spawn slack.
+      // It only adds: a proof that matches no live run counts as no proof.
+      const pageToken = req.get('X-Instar-Standing-Page-Token');
+      const proof = pageToken ? sessionProof.verifyBindToken(pageToken) : null;
+      const scheduled = proof && !proof.bootstrapConversationIds.length
+        ? ctx.sessionManager.listRunningSessions().find(s => proof.sessionName === `standing:${s.id}`
+          && Date.parse(proof.mintedAt) >= Date.parse(s.startedAt) - TOKEN_SPAWN_SLACK_MS)
+        : undefined;
+      const session = scheduled ?? provenSession(req);
       if (session?.memoryScopeDir || session?.memoryAudience) return false;
       const enabled = ctx.sessionManager?.memoryPrivacyStatus?.().enabled;
-      if (enabled === true) return Boolean(session?.jobSlug);
+      if (enabled === true) return Boolean(session?.jobSlug && session.triggeredBy?.startsWith('scheduler:'));
       return enabled === false && ctx.sessionManager.settingsNameSeveralPeople() === false;
     } catch { return false; } // @silent-fallback-ok: a caller that cannot be checked reads nothing, and no hint
   };
