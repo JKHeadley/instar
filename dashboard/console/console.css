@@ -1942,6 +1942,9 @@ a.needs-row:hover { background: var(--surface-raised); }
 .projects-section .project-done .done-waiting .done-mark { color: var(--attn); }
 .projects-section .project-dates { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); }
 .projects-section .project-dates p { margin: 6px 0; white-space: pre-line; }
+.projects-section .milestone-result button { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
+.projects-section .milestone-result span { display: block; overflow-wrap: anywhere; }
+.projects-section .milestone-result button[aria-expanded="false"] > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .project-measured { margin: 4px 0 8px; }
 .project-measured p { margin: 6px 0; }
 .project-measured .project-restore { display: inline-flex; margin: 4px 0 8px; text-decoration: none; }
