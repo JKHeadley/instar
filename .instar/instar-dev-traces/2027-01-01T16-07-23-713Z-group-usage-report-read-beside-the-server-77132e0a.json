@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-usage-report-read-beside-the-server",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T16:07:23.713Z",
+  "artifactPath": "upgrades/side-effects/group-usage-report-read-beside-the-server.md",
+  "artifactSha256": "fe95716cae5ebdf8069d80a29d9dfc0619a2b8470330adaf30a1e61c8584de52",
+  "coveredFiles": [
+    "src/monitoring/FeatureMetricsLedger.ts",
+    "src/monitoring/MaturationLadderService.ts",
+    "src/monitoring/SqliteRead.worker.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/metrics-features-lifecycle.test.ts",
+    "tests/unit/FeatureMetricsLedger.test.ts",
+    "tests/unit/MaturationLadderService.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One report is read in another place by a helper that exists already. Tests compare the numbers with the old way, and cover the shared answer, a helper that fails and the three callers.",
+  "eli16Path": "upgrades/side-effects/usage-report-read-beside-the-server.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-usage-report-read-beside-the-server.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "de3a6710ab4c372a70d30ba450221262cdbe2dd4d680e5349e287517676d183a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T16:07:24.269Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -33,6 +33,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import Database from 'better-sqlite3';
+import { SqliteReadOffThread } from './sqliteReadOffThread.js';
 import { getInstarVersion } from '../core/Config.js';
 import { registerSqliteHandle } from '../core/SqliteRegistry.js';
 import { isLlmErrorClass } from '../core/llmErrorClass.js';
@@ -934,14 +935,71 @@ function dayStartMs(day: string): number {
   return Date.parse(`${day}T00:00:00.000Z`);
 }
 
-function percentile(sortedAsc: number[], p: number): number {
-  if (sortedAsc.length === 0) return 0;
-  if (sortedAsc.length === 1) return sortedAsc[0];
-  // Nearest-rank on a 0..1 fraction.
-  const rank = Math.ceil(p * sortedAsc.length);
-  const idx = Math.min(sortedAsc.length - 1, Math.max(0, rank - 1));
-  return sortedAsc[idx];
-}
+const summarySql = {
+  features: `
+    SELECT
+      feature,
+      COUNT(*)                                           AS calls,
+      SUM(CASE WHEN kind='llm'   THEN 1 ELSE 0 END)      AS llmCalls,
+      SUM(CASE WHEN kind='llm' AND outcome!='shed' THEN 1 ELSE 0 END) AS realLlmCalls,
+      SUM(CASE WHEN kind='event' THEN 1 ELSE 0 END)      AS events,
+      COALESCE(SUM(tokens_in), 0)                        AS tokensIn,
+      COALESCE(SUM(tokens_out), 0)                       AS tokensOut,
+      COALESCE(SUM(tokens_cached), 0)                    AS tokensCached,
+      SUM(CASE WHEN outcome='fired' THEN 1 ELSE 0 END)   AS fired,
+      SUM(CASE WHEN outcome='noop'  THEN 1 ELSE 0 END)   AS noop,
+      SUM(CASE WHEN outcome='unclassified' THEN 1 ELSE 0 END) AS unclassified,
+      SUM(CASE WHEN outcome='error' THEN 1 ELSE 0 END)   AS errors,
+      SUM(CASE WHEN kind='llm' AND outcome='error' THEN 1 ELSE 0 END) AS llmErrors,
+      SUM(CASE WHEN outcome='shed'  THEN 1 ELSE 0 END)   AS shed,
+      SUM(waited)                                        AS waitedCalls,
+      COALESCE(AVG(CASE WHEN waited=1 THEN wait_ms END), 0) AS avgWaitMs,
+      COALESCE(AVG(latency_ms), 0)                       AS avgLatencyMs,
+      COALESCE(MAX(latency_ms), 0)                       AS maxLatencyMs
+    FROM feature_metrics
+    WHERE ts >= ?
+    GROUP BY feature
+    ORDER BY calls DESC`,
+  // Nearest-rank percentiles, one row per feature. The sum of the cut value and the comparison rounds up as Math.ceil does.
+  // As in reliability(), +feature lets SQLite search by time.
+  latencies: `
+    SELECT feature,
+      MAX(CASE WHEN i = MIN(n, MAX(1, CAST(0.5 * n AS INTEGER) + (0.5 * n > CAST(0.5 * n AS INTEGER)))) THEN latency_ms END) AS p50,
+      MAX(CASE WHEN i = MIN(n, MAX(1, CAST(0.95 * n AS INTEGER) + (0.95 * n > CAST(0.95 * n AS INTEGER)))) THEN latency_ms END) AS p95
+    FROM (
+      SELECT feature, latency_ms,
+        ROW_NUMBER() OVER (PARTITION BY +feature ORDER BY latency_ms) AS i,
+        COUNT(*) OVER (PARTITION BY +feature) AS n
+      FROM feature_metrics
+      WHERE ts >= ? AND latency_ms IS NOT NULL
+    )
+    GROUP BY feature`,
+  errors: `
+    SELECT feature, COALESCE(error_class, 'unrecorded') AS errorClass, COUNT(*) AS n
+      FROM feature_metrics
+     WHERE ts >= ? AND kind='llm' AND outcome='error'
+     GROUP BY +feature, errorClass`,
+  models: `
+    SELECT
+      feature,
+      model,
+      framework,
+      COUNT(*)                                                          AS calls,
+      COALESCE(SUM(tokens_in), 0)                                       AS tokensIn,
+      COALESCE(SUM(tokens_out), 0)                                      AS tokensOut,
+      COALESCE(SUM(tokens_cached), 0)                                   AS tokensCached,
+      SUM(CASE WHEN outcome='fired' THEN 1 ELSE 0 END)                  AS fired,
+      SUM(CASE WHEN outcome='noop'  THEN 1 ELSE 0 END)                  AS noop,
+      SUM(CASE WHEN outcome='unclassified' THEN 1 ELSE 0 END)           AS unclassified,
+      SUM(CASE WHEN outcome='error' THEN 1 ELSE 0 END)                  AS errors,
+      SUM(CASE WHEN outcome='shed'  THEN 1 ELSE 0 END)                  AS shed,
+      COUNT(CASE WHEN outcome IN ('fired','noop','unclassified') THEN tokens_in END) AS successRowsWithUsage,
+      COUNT(CASE WHEN outcome='error' THEN tokens_in END)               AS errorRowsWithUsage
+    FROM feature_metrics
+    WHERE ts >= ? AND kind='llm'
+    GROUP BY feature, model, framework
+    ORDER BY tokensIn + tokensOut DESC, calls DESC`,
+};
 
 export class FeatureMetricsLedger {
   private db: BetterSqliteDatabase;
@@ -966,7 +1024,12 @@ export class FeatureMetricsLedger {
   private lastQualityReconcileMsValue: number | null = null;
   private closed = false;
 
+  private readonly reads: SqliteReadOffThread | null;
+  private readonly pendingSummaries = new Map<number, Promise<FeatureMetricsSummary>>();
+
   constructor(opts: FeatureMetricsLedgerOptions) {
+    this.reads = opts.dbPath === ':memory:' || opts.databaseFactory
+      ? null : new SqliteReadOffThread(opts.dbPath, 'Feature metrics');
     this.now = opts.now ?? (() => Date.now());
     this.maintainSpendRollup = opts.maintainSpendRollup === true;
     this.rawRetentionDays = typeof opts.rawRetentionDays === 'number' && opts.rawRetentionDays > 0 ? opts.rawRetentionDays : 90;
@@ -1343,53 +1406,12 @@ export class FeatureMetricsLedger {
   private byFeatureCore(
     sinceMs: number,
     o: { includeProviderScan: boolean },
+    snapshot?: unknown[][],
   ): FeatureRollup[] {
-    const agg = this.db
-      .prepare(
-        `SELECT
-           feature,
-           COUNT(*)                                           AS calls,
-           SUM(CASE WHEN kind='llm'   THEN 1 ELSE 0 END)      AS llmCalls,
-           SUM(CASE WHEN kind='llm' AND outcome!='shed' THEN 1 ELSE 0 END) AS realLlmCalls,
-           SUM(CASE WHEN kind='event' THEN 1 ELSE 0 END)      AS events,
-           COALESCE(SUM(tokens_in), 0)                        AS tokensIn,
-           COALESCE(SUM(tokens_out), 0)                       AS tokensOut,
-           COALESCE(SUM(tokens_cached), 0)                    AS tokensCached,
-           SUM(CASE WHEN outcome='fired' THEN 1 ELSE 0 END)   AS fired,
-           SUM(CASE WHEN outcome='noop'  THEN 1 ELSE 0 END)   AS noop,
-           SUM(CASE WHEN outcome='unclassified' THEN 1 ELSE 0 END) AS unclassified,
-           SUM(CASE WHEN outcome='error' THEN 1 ELSE 0 END)   AS errors,
-           SUM(CASE WHEN kind='llm' AND outcome='error' THEN 1 ELSE 0 END) AS llmErrors,
-           SUM(CASE WHEN outcome='shed'  THEN 1 ELSE 0 END)   AS shed,
-           SUM(waited)                                        AS waitedCalls,
-           COALESCE(AVG(CASE WHEN waited=1 THEN wait_ms END), 0) AS avgWaitMs,
-           COALESCE(AVG(latency_ms), 0)                       AS avgLatencyMs,
-           COALESCE(MAX(latency_ms), 0)                       AS maxLatencyMs
-         FROM feature_metrics
-         WHERE ts >= ?
-         GROUP BY feature
-         ORDER BY calls DESC`,
-      )
-      .all(sinceMs) as Array<Record<string, number | string>>;
+    const agg = (snapshot?.[1] ?? this.db.prepare(summarySql.features).all(sinceMs)) as Array<Record<string, number | string>>;
 
-    // Percentiles in JS from the per-feature latency lists (bounded by the
-    // window). This is the one full-row-materializing query and stays
-    // single-keyed — a future per-model percentile must reuse one
-    // composite-key query, never a second full-window load.
-    // As in reliability(), +feature lets SQLite search by time for both latency and error classes.
-    const latRows = this.db
-      .prepare(
-        `SELECT feature, latency_ms FROM feature_metrics
-          WHERE ts >= ? AND latency_ms IS NOT NULL
-          ORDER BY +feature, latency_ms ASC`,
-      )
-      .all(sinceMs) as Array<{ feature: string; latency_ms: number }>;
-    const latByFeature = new Map<string, number[]>();
-    for (const row of latRows) {
-      const arr = latByFeature.get(row.feature) ?? [];
-      arr.push(row.latency_ms);
-      latByFeature.set(row.feature, arr);
-    }
+    const latRows = (snapshot?.[2] ?? this.db.prepare(summarySql.latencies).all(sinceMs)) as Array<{ feature: string; p50: number; p95: number }>;
+    const latByFeature = new Map(latRows.map((row) => [row.feature, row]));
 
     // Distinct provider/model per feature in the window (Observable
     // Intelligence). Skipped when the caller derives these from the
@@ -1421,14 +1443,7 @@ export class FeatureMetricsLedger {
     // in the window only; legacy rows without the column value read 'unrecorded'.
     const errClassByFeature = new Map<string, Record<string, number>>();
     try {
-      const ecRows = this.db
-        .prepare(
-          `SELECT feature, COALESCE(error_class, 'unrecorded') AS errorClass, COUNT(*) AS n
-             FROM feature_metrics
-            WHERE ts >= ? AND kind='llm' AND outcome='error'
-            GROUP BY +feature, errorClass`,
-        )
-        .all(sinceMs) as Array<{ feature: string; errorClass: string; n: number }>;
+      const ecRows = (snapshot?.[3] ?? this.db.prepare(summarySql.errors).all(sinceMs)) as Array<{ feature: string; errorClass: string; n: number }>;
       for (const row of ecRows) {
         const m = errClassByFeature.get(row.feature) ?? {};
         m[row.errorClass] = Number(row.n) || 0;
@@ -1446,7 +1461,7 @@ export class FeatureMetricsLedger {
       const shed = Number(a.shed) || 0;
       const realCalls = calls - shed;
       const realLlmCalls = Number(a.realLlmCalls) || 0;
-      const lats = latByFeature.get(String(a.feature)) ?? [];
+      const latency = latByFeature.get(String(a.feature));
       return {
         feature: String(a.feature),
         calls,
@@ -1472,8 +1487,8 @@ export class FeatureMetricsLedger {
           ? (Number(a.llmErrors) || 0) / realLlmCalls
           : null,
         avgLatencyMs: Math.round(Number(a.avgLatencyMs) || 0),
-        p50LatencyMs: percentile(lats, 0.5),
-        p95LatencyMs: percentile(lats, 0.95),
+        p50LatencyMs: latency?.p50 ?? 0,
+        p95LatencyMs: latency?.p95 ?? 0,
         maxLatencyMs: Number(a.maxLatencyMs) || 0,
         waitedCalls: Number(a.waitedCalls) || 0,
         avgWaitMs: Math.round(Number(a.avgWaitMs) || 0),
@@ -1492,32 +1507,13 @@ export class FeatureMetricsLedger {
    * mask N null rows). No latency percentiles on this dimension.
    */
   byFeatureModel(opts: { sinceHours?: number } = {}): FeatureModelRollup[] {
-    const sinceMs = this.sinceMsFrom(opts);
+    return this.modelRows(this.sinceMsFrom(opts));
+  }
+
+  private modelRows(sinceMs: number, snapshot?: unknown[][]): FeatureModelRollup[] {
     let rows: Array<Record<string, number | string | null>>;
     try {
-      rows = this.db
-        .prepare(
-          `SELECT
-             feature,
-             model,
-             framework,
-             COUNT(*)                                                          AS calls,
-             COALESCE(SUM(tokens_in), 0)                                       AS tokensIn,
-             COALESCE(SUM(tokens_out), 0)                                      AS tokensOut,
-             COALESCE(SUM(tokens_cached), 0)                                   AS tokensCached,
-             SUM(CASE WHEN outcome='fired' THEN 1 ELSE 0 END)                  AS fired,
-             SUM(CASE WHEN outcome='noop'  THEN 1 ELSE 0 END)                  AS noop,
-             SUM(CASE WHEN outcome='unclassified' THEN 1 ELSE 0 END)           AS unclassified,
-             SUM(CASE WHEN outcome='error' THEN 1 ELSE 0 END)                  AS errors,
-             SUM(CASE WHEN outcome='shed'  THEN 1 ELSE 0 END)                  AS shed,
-             COUNT(CASE WHEN outcome IN ('fired','noop','unclassified') THEN tokens_in END) AS successRowsWithUsage,
-             COUNT(CASE WHEN outcome='error' THEN tokens_in END)               AS errorRowsWithUsage
-           FROM feature_metrics
-           WHERE ts >= ? AND kind='llm'
-           GROUP BY feature, model, framework
-           ORDER BY tokensIn + tokensOut DESC, calls DESC`,
-        )
-        .all(sinceMs) as Array<Record<string, number | string | null>>;
+      rows = (snapshot?.[0] ?? this.db.prepare(summarySql.models).all(sinceMs)) as Array<Record<string, number | string | null>>;
     } catch {
       // @silent-fallback-ok: identical failure envelope to byFeature on a DB
       // whose ALTER was swallowed — degrade to [] rather than throw.
@@ -1596,6 +1592,34 @@ export class FeatureMetricsLedger {
    */
   private static readonly USAGE_EXEMPT_FRAMEWORKS = new Set(['gemini-cli']);
 
+  /** Share only outstanding requests. Each new report chooses its own exact cutoff. */
+  summaryAsync(opts: { sinceHours?: number } = {}): Promise<FeatureMetricsSummary> {
+    const hours = opts.sinceHours && opts.sinceHours > 0 ? opts.sinceHours : 0;
+    const pending = this.pendingSummaries.get(hours);
+    if (pending) return pending;
+    const run = this.readSummary(hours).finally(() => this.pendingSummaries.delete(hours));
+    this.pendingSummaries.set(hours, run);
+    return run;
+  }
+
+  private async readSummary(sinceHours: number): Promise<FeatureMetricsSummary> {
+    if (!this.reads) return this.summary({ sinceHours });
+    const sinceMs = this.sinceMsFrom({ sinceHours });
+    let snapshot: unknown[][];
+    try {
+      snapshot = await this.reads.read(
+        [summarySql.models, summarySql.features, summarySql.latencies, summarySql.errors]
+          .map(sql => ({ sql: sql.replace('?', '@sinceMs'), params: { sinceMs } })),
+      );
+    } catch (error) {
+      if (this.closed) throw error;
+      // Preserve the local reader's handling of unavailable or older databases.
+      return this.summary({ sinceHours });
+    }
+    return this.assembleSummary(sinceMs, this.modelRows(sinceMs, snapshot),
+      this.byFeatureCore(sinceMs, { includeProviderScan: false }, snapshot));
+  }
+
   /** Totals + per-feature rollup, enriched with the per-model partition. */
   summary(opts: { sinceHours?: number } = {}): FeatureMetricsSummary {
     const sinceMs = this.sinceMsFrom(opts);
@@ -1605,6 +1629,10 @@ export class FeatureMetricsLedger {
     const partition = this.byFeatureModel(opts);
     const features = this.byFeatureCore(sinceMs, { includeProviderScan: false });
 
+    return this.assembleSummary(sinceMs, partition, features);
+  }
+
+  private assembleSummary(sinceMs: number, partition: FeatureModelRollup[], features: FeatureRollup[]): FeatureMetricsSummary {
     // Derive per-feature byModel + frameworks/models from the partition
     // (scan-neutral: subsumes the DISTINCT provider scan).
     const byFeaturePartition = new Map<string, FeatureModelRollup[]>();
@@ -3179,6 +3207,7 @@ export class FeatureMetricsLedger {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.reads?.close();
     if (this.bootTimer) clearTimeout(this.bootTimer);
     this.bootTimer = undefined;
     try { this.db.close(); } catch { /* ignore */ }

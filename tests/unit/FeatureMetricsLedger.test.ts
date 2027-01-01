@@ -3,7 +3,8 @@
  * Spec: docs/specs/llm-feature-metrics-spec.md (Phase 1a).
  */
 
-import { describe, it, expect, afterEach } from 'vitest';
+import { SqliteReadOffThread } from '../../src/monitoring/sqliteReadOffThread.js';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -23,6 +24,69 @@ afterEach(() => {
 });
 
 describe('FeatureMetricsLedger', () => {
+  it('shares an outstanding window and returns the exact local report without a local scan', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'summary-read-'));
+    let now = 36_000_000;
+    const l = new FeatureMetricsLedger({ dbPath: path.join(dir, 'sample.db'), now: () => now });
+    const reads = vi.spyOn(SqliteReadOffThread.prototype, 'read');
+    const local = vi.spyOn(l, 'summary');
+    try {
+      l.record({ feature: 'orchard', outcome: 'noop', latencyMs: 7 });
+      now++;
+      l.record({ feature: 'orchard', outcome: 'error', latencyMs: 9, errorClass: 'timeout' });
+      now += 3_600_000;
+      l.record({ feature: 'grove', outcome: 'fired', tokensIn: 37, model: 'leaf' });
+      const expected = l.summary({ sinceHours: 1 });
+      local.mockClear();
+      const first = l.summaryAsync({ sinceHours: 1 });
+      now++;
+      const other = l.summaryAsync({ sinceHours: 1 });
+      const all = l.summaryAsync();
+      expect(await Promise.all([first, other])).toEqual([expected, expected]);
+      expect((await all).totals.calls).toBe(3);
+      expect(reads).toHaveBeenCalledTimes(2);
+      // One latency row per feature: single calls handed over by the reader could exhaust its memory on a long window.
+      expect((await reads.mock.results[1]!.value)[2]).toEqual([{ feature: 'orchard', p50: 7, p95: 9 }]);
+      expect(local).not.toHaveBeenCalled();
+      expect((await l.summaryAsync({ sinceHours: 1 })).totals.calls).toBe(1);
+    } finally {
+      reads.mockRestore();
+      local.mockRestore();
+      l.close();
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/FeatureMetricsLedger.test.ts:cleanup' });
+    }
+  }, 20_000);
+
+  it('takes the nearest-rank percentiles for every list length, and zero without a latency', () => {
+    const l = newLedger();
+    const sizes = [1, 2, 3, 19, 20, 21, 40, 60, 100, 101];
+    for (const n of sizes) for (let i = 0; i < n; i++) l.record({ feature: `list-${n}`, outcome: 'noop', latencyMs: ((i * 7) % n) * 3 + 1 });
+    l.record({ feature: 'silent', outcome: 'noop' });
+    const rows = new Map(l.summary().features.map((f) => [f.feature, [f.p50LatencyMs, f.p95LatencyMs]]));
+    for (const n of sizes) {
+      const sorted = Array.from({ length: n }, (_, i) => ((i * 7) % n) * 3 + 1).sort((a, b) => a - b);
+      expect([n, rows.get(`list-${n}`)]).toEqual([n, [0.5, 0.95].map((p) => sorted[Math.ceil(p * n) - 1])]);
+    }
+    expect(rows.get('silent')).toEqual([0, 0]);
+  });
+
+  it('uses the original report after a reader failure and retries on the next request', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'summary-retry-'));
+    const l = new FeatureMetricsLedger({ dbPath: path.join(dir, 'sample.db') });
+    const reads = vi.spyOn(SqliteReadOffThread.prototype, 'read').mockRejectedValueOnce(new Error('no reply'));
+    try {
+      l.record({ feature: 'orchard', outcome: 'fired' });
+      expect(await l.summaryAsync()).toEqual(l.summary());
+      l.record({ feature: 'orchard', outcome: 'noop' });
+      expect(await l.summaryAsync()).toEqual(l.summary());
+      expect(reads).toHaveBeenCalledTimes(2);
+    } finally {
+      reads.mockRestore();
+      l.close();
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/FeatureMetricsLedger.test.ts:cleanup' });
+    }
+  }, 20_000);
+
   it('rolls up cost + hit-rate per feature', () => {
     const l = newLedger();
     l.record({ feature: 'MessagingToneGate', outcome: 'noop', tokensIn: 100, tokensOut: 20, latencyMs: 500, model: 'fast' });

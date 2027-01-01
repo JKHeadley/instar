@@ -135,6 +135,19 @@ describe('subjects (the scorer input)', () => {
 });
 
 describe('projections', () => {
+  it('waits for feature evidence before publishing a projection', async () => {
+    const metric = { ...ran, source: 'feature-metrics', ref: { feature: 'orchard', field: 'realLlmCalls' } };
+    const entry = { ...xEntry, rungs: {
+      'dev-agent-live': { ...devRung, metrics: [metric, harm] },
+      fleet: { ...fleetRung, metrics: [metric, harm] },
+    } };
+    const { svc, registered } = make({ entries: [entry], deps: {
+      featureMetrics: async () => [{ feature: 'orchard', realLlmCalls: 7 }],
+    } });
+    await svc.refresh();
+    expect([...registered.values()].map(read => read())).toContainEqual({ value: 7, samples: 7 });
+  });
+
   it('registers one per metric, serves cached numbers, and clamps to the ledger limit', async () => {
     const { svc, registered, log, state } = make();
     expect(registered.size).toBe(2);
