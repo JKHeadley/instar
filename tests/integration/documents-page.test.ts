@@ -51,7 +51,9 @@ function setup(markdown = '# Plan\n\nWe ship the viewer on Friday.\n') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docpage-')); tmp.push(dir);
   const assets = fs.mkdtempSync(path.join(os.tmpdir(), 'docpage-assets-')); tmp.push(assets);
   fs.writeFileSync(path.join(assets, 'doc-page.js'), 'export {};\n');
-  const team: TeamView = { personMay: () => false, ownerOnly: (ref) => ref === OWN, sessionInPlace: () => false, teamRefusal: () => null, sendReachesOwner: () => false };
+  const readable = new Set<string>();
+  const reader = { ok: true, role: 'team', userId: 'fern', tier: 'guest', name: 'Fern' };
+  const team: TeamView = { personMay: (key, ref) => key === 'fern' && readable.has(ref), ownerOnly: (ref) => ref === OWN, sessionInPlace: () => false, teamRefusal: () => null, sendReachesOwner: () => false };
   const owner = deviceKey();
   const stranger = deviceKey();
   const presence = deviceKey();
@@ -67,8 +69,10 @@ function setup(markdown = '# Plan\n\nWe ship the viewer on Friday.\n') {
   let cfg: Record<string, unknown> = { developmentAgent: true };
   const deps: DocPageDeps = {
     config: () => cfg, service: () => service, store: () => store, teamVector: () => ({}),
-    grantsOf: () => [], ownsConversation: () => false, ownerConversation: () => OWN, deviceApprovedVia: () => 'phone',
+    grantsOf: () => [], ownsConversation: (key, ref) => key === 'fern' && readable.has(ref), ownerConversation: () => OWN, deviceApprovedVia: () => 'phone',
     device: (id) => id === 'owner-phone' ? { person: { ok: true, role: 'owner', userId: null, name: 'Justin', telegramUserId: null } as never, client: 'phone', publicKey: owner.raw, approvedVia: 'phone' }
+      : id === 'leaf' ? { person: reader as never, client: 'phone', publicKey: stranger.raw, approvedVia: 'phone' }
+      : id === 'plum' ? { person: { ok: true, role: 'owner', userId: null, name: 'Plum', telegramUserId: null } as never, client: 'browser', publicKey: stranger.raw, approvedVia: 'dashboard-pin' }
       : id === 'stranger' ? { person: null, client: 'phone', publicKey: stranger.raw, approvedVia: null } : null,
     isOwnHost: (h) => h === HOST, stableOrigin: () => origin, assetsDir: assets,
     // 'home-phone': an owner phone with a presence key that the production lookup answers null for
@@ -83,6 +87,9 @@ function setup(markdown = '# Plan\n\nWe ship the viewer on Friday.\n') {
       (req as unknown as Record<string, unknown>).instarPrincipal = { kind: 'device', deviceId: req.headers['x-test-device'] };
       (req as unknown as Record<string, unknown>).instarDevicePerson = { ok: true, role: 'owner', userId: null, name: 'Justin' };
       // The tunnel's TLS ends at cloudflared on loopback (not for a direct loopback call).
+      if (req.headers['x-test-device'] === 'leaf') {
+        (req as unknown as Record<string, unknown>).instarDevicePerson = reader;
+      }
       if (!req.headers['x-test-direct']) req.headers['x-forwarded-proto'] = 'https';
     }
     next();
@@ -91,7 +98,7 @@ function setup(markdown = '# Plan\n\nWe ship the viewer on Friday.\n') {
   a.use(createDocumentPageRoutes(deps));
   const bearer: Caller = { principal: { kind: 'bearer' }, actor: { type: 'agent', placeKey: 'owner-reach' }, access: {}, reader: { kind: 'owner' } };
   const { id } = service.create(bearer, { title: 'Plan', markdown, primary: OWN });
-  return { a, id, owner, stranger, presence, store, service, setOrigin: (o: string | null) => { origin = o; }, setConfig: (c: Record<string, unknown>) => { cfg = c; } };
+  return { a, id, deps, readable, reader, bearer, owner, stranger, presence, store, service, setOrigin: (o: string | null) => { origin = o; }, setConfig: (c: Record<string, unknown>) => { cfg = c; } };
 }
 
 function signedHeaders(key: ReturnType<typeof deviceKey>, deviceId: string, docId: string, op: string, payload: Record<string, unknown>, host = HOST) {
@@ -105,8 +112,8 @@ function signedHeaders(key: ReturnType<typeof deviceKey>, deviceId: string, docI
   };
 }
 
-async function openCookie(s: ReturnType<typeof setup>): Promise<string> {
-  const open = await request(s.a).post(`/mobile/docs/${s.id}/open`).set('x-test-device', 'owner-phone').send({});
+async function openCookie(s: ReturnType<typeof setup>, device = 'owner-phone'): Promise<string> {
+  const open = await request(s.a).post(`/mobile/docs/${s.id}/open`).set('x-test-device', device).send({});
   expect(open.status).toBe(200);
   expect(open.body.url).toBe(`https://${HOST}/docs/${s.id}`);
   const sess = await request(s.a).post(`/docs/${s.id}/session`).set('X-Instar-Request', '1').send({ code: open.body.code });
@@ -117,6 +124,41 @@ async function openCookie(s: ReturnType<typeof setup>): Promise<string> {
 }
 
 describe('document page', () => {
+  it('returns only readable discussion names to a guest and reserves destinations for the owner', async () => {
+    const s = setup();
+    const chat = 'app:44444444-4444-4444-8444-444444444444';
+    s.deps.telegramChats = () => ({ chatId: '-10042' });
+    s.readable.add(OWN);
+    s.readable.add('telegram:12');
+    s.deps.conversationName = ref => ref === OWN ? 'Grove' : ref === 'telegram:12' ? 'Trees' : 'Hidden garden';
+    for (const to of ['telegram:12', chat]) {
+      s.service.link(s.id, s.bearer, { to, kind: 'discusses' }, () => true);
+    }
+    const page = async (device: string) => (await request(s.a).get('/docs/' + s.id + '/page-data')
+      .set('Cookie', await openCookie(s, device)).expect(200)).body;
+    const guest = await page('leaf');
+    expect(guest.discussions).toEqual([{ name: 'Trees' }]);
+    expect(guest.primary.name).toBe('Grove');
+    expect(JSON.stringify(guest)).not.toMatch(/telegram:|Hidden garden|mobile\/chat/);
+    s.reader.tier = 'member';
+    const member = await page('leaf');
+    expect(member.discussions).toEqual(guest.discussions);
+    expect(member.primary.ref).toBeUndefined();
+    expect(member.primary.href).toBeUndefined();
+    expect(member.primary.sendPath).toBe('/mobile/chat/7');
+    // A browser let in by the PIN alone is no proof of the owner.
+    const pin = await page('plum');
+    expect(pin.discussions).toEqual([]);
+    expect(JSON.stringify(pin)).not.toMatch(/telegram:|t\.me|Trees|Hidden garden|mobile\/chat/);
+    const owner = await page('owner-phone');
+    expect(owner.primary.ref).toBe(OWN);
+    expect(owner.primary.href).toBe('https://t.me/c/42/7');
+    expect(owner.discussions).toEqual([
+      { name: 'Trees', href: 'https://t.me/c/42/12' },
+      { name: 'Hidden garden', href: 'https://' + HOST + '/dashboard/console/#/work/chats?c=' + encodeURIComponent(chat) },
+    ]);
+  });
+
   it('serves the shell with a strict CSP and no document content', async () => {
     const s = setup();
     const r = await request(s.a).get(`/docs/${s.id}`);
