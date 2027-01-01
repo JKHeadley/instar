@@ -101,9 +101,10 @@ async function setup(opts: Opts = {}) {
   app.use(createRoutes(ctx));
   app.use(createMobileConversationRouter({
     config: config as never, pairing, service: svc, mediaEnabled: !opts.mediaOff, machineId: () => 'm1', pool: { config: config as never, resolvePeerUrls } as never,
+    telegramTopics: () => topics.map((t) => ({ topicId: t.topicId, topicName: t.topicName, lastActivity: t.lastActivity, lastPreview: t.lastPreview ?? null })),
+    foldedTopicsReader: (read) => { ctx.foldedTopics = read; },
     ...opts.work,
     ...(opts.attention ? { attentionTopics: () => opts.attention! } : {}),
-    telegramTopics: () => topics.map((t) => ({ topicId: t.topicId, topicName: t.topicName, lastActivity: t.lastActivity, lastPreview: t.lastPreview ?? null })),
   }));
   app.use(createMobilePairingRouter(pairing, deps, ctx));
   ctx.mobileInbound = {
@@ -295,9 +296,10 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
     const OLD = 501;
     const scan = (over: Record<string, unknown> = {}) => ({ humans: new Set<number>(), from: days(60), ...over }) as never;
     const start = async (over: { peerUrls?: string[]; last?: string | null; checkedAt?: string | null; known?: Map<number, string>;
-      work?: Record<string, unknown>; projects?: string[]; pinned?: boolean } = {}) => {
+      work?: Record<string, unknown>; projects?: string[]; pinned?: boolean; beforeRoutes?: Opts['beforeRoutes'] } = {}, also: number[] = []) => {
       const known = over.known ?? new Map<number, string>();
-      return setup({ peerUrls: over.peerUrls ?? [], topics: [{ topicId: OLD, topicName: 'Ridge', lastActivity: over.last === undefined ? null : over.last }],
+      return setup({ peerUrls: over.peerUrls ?? [], beforeRoutes: over.beforeRoutes, topics: [{ topicId: OLD, topicName: 'Ridge', lastActivity: over.last === undefined ? null : over.last },
+        ...also.map((topicId) => ({ topicId, topicName: `T${topicId}`, lastActivity: null }))],
         work: {
           telegramLeader: () => true, telegramAgentWork: () => () => false, telegramInUse: () => new Set(),
           telegramHistoryScan: () => scan(), telegramFixedTopic: () => () => false,
@@ -308,6 +310,16 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
           ...(over.pinned ? { listPins: { pinnedFor: () => [{ ref: `telegram:${OLD}`, atMs: 1 }], mutedFor: () => [] } as never } : {}),
           ...over.work,
         } });
+    };
+    // For the topics answer: BROOK is folded in every case and goes first, so a case can tell "stays" from "not read yet".
+    const BROOK = 502, GLEN = 503;
+    const fold = (over: NonNullable<Parameters<typeof start>[0]> = {}) => start({ ...over, work: {
+      chiefOfStaff: () => ({ pinnedKey: null, parents: new Map(), noPersonFound: new Map([OLD, BROOK].map((id) => [`telegram:${id}`, days(2)])) }),
+      topicsKeptOpen: async () => new Set<number>(), ...over.work } }, [BROOK, GLEN]);
+    const topicIds = async (e: Env, q = '') => {
+      const answer = await signed(e, 'GET', `/telegram/topics?scope=pool${q}`);
+      expect(answer.status).toBe(200);
+      return answer.body.topics.map((t: { topicId: number }) => t.topicId);
     };
     const row = async (e: Env, p = '/mobile/conversations?scope=pool') => {
       const answer = await signed(e, 'GET', p);
@@ -450,6 +462,96 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
       } finally { servers.forEach((s) => s.close()); }
     });
 
+    it('are not named to the owner\'s app in the topics answer, and named with their mark to one that asks for it', async () => {
+      let on = true;
+      let asOther = (_req: { instarDevicePerson?: object }): void => undefined;
+      const e = await fold({ work: { foldedTopics: () => on }, beforeRoutes: (req, _res, next) => { asOther(req as { instarDevicePerson?: object }); next(); } }); // here the signature is checked already
+      const before = (await bearer(e, '/telegram/topics?scope=pool')).text;
+      expect((await signed(e, 'GET', '/telegram/topics?scope=pool')).text).toBe(before); // the first answer waits for nothing
+      for (const q of ['', '&waiting=1', '&foldMark=0', '&foldMark=true']) {
+        await expect.poll(() => topicIds(e, q)).toEqual([GLEN]);
+        expect((await signed(e, 'GET', `/telegram/topics?scope=pool${q}`)).text).not.toMatch(/quietAgentChat|foldsQuietChats/);
+      }
+      for (const q of ['&foldMark=1', '&waiting=1&foldMark=1']) {
+        const { body } = await signed(e, 'GET', `/telegram/topics?scope=pool${q}`);
+        expect(body.foldsQuietChats).toBe(true);
+        expect(body.topics.map((t: { topicId: number; quietAgentChat?: boolean }) => [t.topicId, t.quietAgentChat])).toEqual([[OLD, true], [BROOK, true], [GLEN, undefined]]);
+      }
+      // Everybody else reads what they read before, also with the mark asked for.
+      for (const q of ['', '&foldMark=1']) expect((await bearer(e, `/telegram/topics?scope=pool${q}`)).text).toBe(before);
+      expect((await signed(e, 'GET', '/telegram/topics')).body.topics).toHaveLength(3);
+      const get = e.pairing.devices.get.bind(e.pairing.devices);
+      let spy: { mockRestore(): void } | undefined;
+      for (const other of [(req: { instarDevicePerson?: object }) => { req.instarDevicePerson = { ...req.instarDevicePerson, role: 'msp', userId: 'visitor' }; },
+        () => { spy ??= vi.spyOn(e.pairing.devices, 'get').mockImplementation((id) => ({ ...get(id)!, client: 'browser' })); }]) {
+        asOther = other;
+        expect((await signed(e, 'GET', '/telegram/topics?scope=pool&foldMark=1')).text).toBe(before);
+      }
+      spy?.mockRestore();
+      asOther = () => undefined;
+      expect(await topicIds(e)).toEqual([GLEN]);
+      on = false;
+      expect((await signed(e, 'GET', '/telegram/topics?scope=pool&foldMark=1')).text).toBe(before);
+    });
+
+    it.each<[string, Parameters<typeof start>[0]]>([
+      ['a new message', { last: days(1) }],
+      ['an open question to the owner or a place the owner gave it', { work: { topicsKeptOpen: async () => new Set([OLD]) } }],
+      ['a person\'s line in this log', { work: { telegramHistoryScan: () => scan({ humans: new Set([OLD]) }) } }],
+      ['a remembered line of a person', { known: new Map([[OLD, 'm_peer0']]) }],
+      ['a session that runs in it', { work: { telegramInUse: () => new Set([OLD]) } }],
+      ['a project', { projects: [`telegram:${OLD}`] }],
+      ['a pin of the owner', { pinned: true }],
+      ['a fixed chat', { work: { telegramFixedTopic: () => (id: number) => id === OLD } }],
+      ['something unread', { work: { unread: { enabled: () => true, resolveReader: () => ({ key: 'owner' }), rowMark: (_r: unknown, id: number) => ({ hasUnread: id === OLD, readUpTo: null }) } } }],
+      ['a mark that is not known yet', { work: { unread: { enabled: () => true, resolveReader: () => ({ key: 'owner' }), rowMark: (_r: unknown, id: number) => (id === OLD ? 'later' : { hasUnread: false, readUpTo: null }) } } }],
+    ])('are still named in the topics answer with %s', async (_why, over) => {
+      const e = await fold(over);
+      await expect.poll(() => topicIds(e)).toEqual([OLD, GLEN]);
+    });
+
+    it('are all named in the topics answer while something about them cannot be read', async () => {
+      const partial = Object.assign([{ topicId: OLD, topicName: 'Ridge', lastActivity: null, lastPreview: null }], { partial: true as const });
+      const asked = vi.fn(async () => null);
+      for (const work of [{ topicsKeptOpen: asked }, { telegramTopics: () => partial }, { telegramInUse: () => null }, { telegramHistoryScan: () => null }, { telegramLeader: () => false }]) {
+        const e = await fold({ work });
+        for (let i = 0; i < 3; i++) expect(await topicIds(e)).toEqual([OLD, BROOK, GLEN]);
+      }
+      expect(asked).toHaveBeenCalledTimes(1);
+    });
+
+    it('are asked of another machine beside the topics answer, once in ten minutes, and what it said last stays', async () => {
+      let at = Date.now(), reads = 0, silent = false, free = (): void => undefined;
+      const held = new Promise<void>((r) => { free = r; });
+      const peer = express();
+      const theirs = (id: number, unread = false) => ({ id, platform: 'telegram', title: `T${id}`, lastActivity: days(20), lastPreview: null, ...(unread ? { hasUnread: true, unreadCount: 1 } : {}) });
+      peer.get('/telegram/topics', (_req, res) => { res.json({ topics: [], serving: false }); });
+      peer.get('/mobile/conversations', async (req, res) => {
+        reads++;
+        await held;
+        if (silent) { res.sendStatus(500); return; }
+        // Something unread stands behind the first page, so the second one is read too.
+        const [rows, next] = req.query.cursor ? [[theirs(OLD, true)], null] : [[theirs(BROOK)], 'next'];
+        res.json({ conversations: rows, nextCursor: next, unreadBeyondPage: next !== null, listCoverageComplete: true, ownerProjectionVersion: 1, telegramHistory: { humans: [], inUse: [] } });
+      });
+      const server = await listen(peer);
+      try {
+        const e = await fold({ peerUrls: [urlOf(server)], work: { now: () => at } });
+        for (const _ of [1, 2, 3]) expect(await topicIds(e)).toEqual([OLD, BROOK, GLEN]); // it has not answered: nobody waits
+        await expect.poll(() => reads).toBe(1);
+        free();
+        await expect.poll(() => topicIds(e)).toEqual([OLD, GLEN]);
+        const said = (await signed(e, 'GET', '/telegram/topics?scope=pool')).text;
+        expect(reads).toBe(2);
+        silent = true;
+        at += 10 * 60_000;
+        expect((await signed(e, 'GET', '/telegram/topics?scope=pool')).text).toBe(said);
+        await expect.poll(() => reads).toBe(3);
+        for (const _ of [1, 2, 3]) expect((await signed(e, 'GET', '/telegram/topics?scope=pool')).text).toBe(said);
+        expect(reads).toBe(3);
+      } finally { free(); server.close(); }
+    });
+
     it('tells who wrote where only to another machine of the agent, by number', async () => {
       const e = await start({ work: { telegramHistoryScan: () => scan({ humans: new Set([OLD, 777]) }), telegramInUse: () => new Set([OLD, 778]) } });
       const server = await listen(e.app);
@@ -564,6 +666,69 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
       e.svc.store.hiddenConversationKeys = () => new Set([key]);
       expect(ids((await read()).pinnedRows)).toEqual([704, 701, 702]);
     } finally { server.close(); }
+  });
+
+  it('brings the project chats only another machine holds as it listed them last, without waiting for it', async () => {
+    const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+    const words = 'The paint on the gate is dry now and the second coat can go on';
+    const theirs = (id: number, n: number, more = {}) => ({ id, platform: 'telegram', title: 'Trail', lastActivity: days(n), lastPreview: words, ...more });
+    let at = Date.now(), says: 'held' | 'rows' | 'silent' | 'refuses' = 'held', long = 0, free = (): void => undefined;
+    const held = new Promise<void>((r) => { free = r; });
+    const peer = express();
+    peer.get('/mobile/conversations', async (req, res) => {
+      if (req.query.limit !== '200') { res.json({ conversations: [theirs(809, 3)], nextCursor: 'next', listCoverageComplete: true, ownerProjectionVersion: 1 }); return; }
+      long++;
+      if (says === 'held') await held;
+      if (says === 'silent') { res.sendStatus(500); return; }
+      if (says === 'refuses') { res.sendStatus(403); return; }
+      const [rows, next] = req.query.cursor // the project's own chat is the oldest; 809 stands under no project, 701 is here too
+        ? [[theirs(801, 50), theirs(803, 60, { hasUnread: false, unreadCount: 0 }), theirs(810, 90)], null]
+        : [[theirs(809, 3), theirs(701, 35), theirs(802, 40, { hasUnread: true, unreadCount: 3 })], `${days(40)}|telegram:802`];
+      res.json({ conversations: rows, nextCursor: next, listCoverageComplete: true, ownerProjectionVersion: 1, telegramHistory: { humans: [], inUse: [] } });
+    });
+    const server = await listen(peer);
+    try {
+      let asBrowser = false, readTo: { atMs: number; id: string } | null = null;
+      const e = await setup({
+        peerUrls: [urlOf(server)], topics: [{ topicId: 700, topicName: 'Trail', lastActivity: days(0.1) }, { topicId: 701, topicName: 'Trail', lastActivity: days(30) }],
+        beforeRoutes: (_req, _res, next) => { if (asBrowser) browser(); next(); }, // here the signature is checked already
+        work: { now: () => at,
+          unread: { enabled: () => true, resolveReader: () => ({ key: 'owner' }), touchBaseline: () => undefined, readUpTo: (_r: unknown, ref: string) => (ref === 'telegram:802' ? readTo : null),
+            rowFields: () => ({ hasUnread: false, unreadCount: 0, readUpTo: null }), rowMark: () => ({ hasUnread: false, readUpTo: null }) } as never,
+          creationHierarchySource: () => ({ version: 'first', complete: true, parents: new Map([701, 802, 803].map((id) => [`telegram:${id}`, 'telegram:801'])),
+            confirmedProjects: new Set(['telegram:801', 'telegram:810']), cardEvidence: [], resolveRef: (raw) => raw }) },
+      });
+      const get = e.pairing.devices.get.bind(e.pairing.devices);
+      let spy: { mockRestore(): void } | undefined;
+      const browser = () => { spy ??= vi.spyOn(e.pairing.devices, 'get').mockImplementation((id) => ({ ...get(id)!, client: 'browser' })); };
+      type Row = { id: number; lastPreview: string | null; hasUnread?: boolean; unreadCount?: number; machine: string };
+      const beside = async (scope = 'scope=pool&') => ((await signed(e, 'GET', `/mobile/conversations?${scope}limit=1`)).body.pinnedRows ?? []) as Row[];
+      const ids = async (scope?: string) => (await beside(scope)).map((r) => r.id);
+      expect(await ids()).toEqual([701]); // the other machine still thinks: nobody waits for it
+      says = 'rows';
+      free();
+      await expect.poll(() => ids()).toEqual([701, 801, 810, 802, 803]); // this computer's own chats lead
+      const rows = await beside();
+      expect(rows.find((r) => r.id === 802)).toMatchObject({ hasUnread: true, machine: 'm_peer0', lastPreview: 'The paint on the gate is dry now and the second coat can go…' });
+      expect(rows.map((r) => r.unreadCount)).toEqual(rows.map(() => undefined)); // that something is unread, not how much
+      expect(rows.find((r) => r.id === 701)!.machine).toBe('m1');
+      expect(await ids('')).toEqual([701]); // a list of this computer alone
+      readTo = { atMs: Date.now(), id: '9' };
+      expect((await beside()).find((r) => r.id === 802)!.hasUnread).toBe(false); // read here since
+      asBrowser = true;
+      expect(await ids()).toEqual([]);
+      asBrowser = false;
+      spy?.mockRestore();
+      expect(long).toBe(2);
+      for (const [now, left] of [['silent', [701, 801, 810, 802, 803]], ['refuses', [701]]] as const) {
+        says = now;
+        at += 10 * 60_000;
+        const before = long;
+        await ids();
+        await expect.poll(() => long).toBe(before + 1);
+        await expect.poll(() => ids()).toEqual(left);
+      }
+    } finally { free(); server.close(); }
   });
 
   it('brings at most 400 of them, the chat of the project first and then the newest, says how many are missing, and fewer when they are long', async () => {
