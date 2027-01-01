@@ -1,4 +1,6 @@
-import { publishRestartRequestFileAsync } from './restartRequestFile.js';
+import { publishRestartRequestFileAsync, publishRestartRequestUnderLock, readRestartRequestFile, withRestartRequestFile } from './restartRequestFile.js';
+import { plannedRestartVerifyState } from './PlannedRestartVerifyGuard.js';
+import { provenLifelineRecords } from '../lifeline/lifelineLock.js';
 import { sendDeterministicTelegramNotice } from '../messaging/telegram-origin/OriginDeterministicSend.js';
 /**
  * Auto Updater — built-in periodic update mechanism.
@@ -273,6 +275,7 @@ export class AutoUpdater {
   // Restart notification dedup — only notify once per version
   private lastNotifiedRestartVersion: string | null = null;
   // Restart cooldown — prevent rapid restart cycling (e.g., binary path mismatch)
+  private memoryRestartAt: number | null = null;
   private lastRestartRequestedAt: string | null = null;
   private lastRestartRequestedVersion: string | null = null;
   // npx cache detection — legacy field, no longer used. Updates now install to
@@ -1763,17 +1766,45 @@ export class AutoUpdater {
     return { requested, deferred: !requested && this.restartDeferral?.active === true && this.restartDeferral.targetVersion === version };
   }
 
-  private async requestRestart(newVersion: string, bypassHolds = false): Promise<boolean> {
+  private memoryRestartHold(): string | null {
+    const now = Date.now();
+    if (this.memoryRestartAt !== null && now - this.memoryRestartAt < 24 * 60 * 60_000) return 'the 24-hour limit';
+    if (this.isApplying || this.applyTimer || (this.config.autoApply && this.pendingUpdate) ||
+        this.updateActivationPendingSince) return 'an update';
+    if (this.restartDeferral?.active || this.batchedRestartTimer ||
+        now < this.restartRequestInFlightUntil) return 'another planned restart';
+    // Sessions survive server restarts. Only work lost on exit needs a hold.
+    const hold = this.gate.getActiveHolds()[0];
+    if (hold) return hold.name;
+    const request = { plannedRestart: true, requestedAt: new Date(now).toISOString() };
+    if (plannedRestartVerifyState(this.stateDir, request, now).hold) return 'verification or merge';
+    if (!provenLifelineRecords(path.join(this.stateDir, 'lifeline.lock'), null).length) return 'missing supervisor';
+    return null;
+  }
+
+  /** True means published. Otherwise return the hold for the internal finding. */
+  async requestMemoryRestart(): Promise<true | string> {
+    const hold = this.memoryRestartHold();
+    if (hold !== null) return hold;
+    if (fs.existsSync(path.join(this.stateDir, 'state', 'restart-requested.json'))) return 'another planned restart';
+    return this.requestRestart(this.updateChecker.getInstalledVersion(), false, true);
+  }
+
+  private requestRestart(newVersion: string, bypassHolds?: boolean): Promise<boolean>;
+  private requestRestart(newVersion: string, bypassHolds: false, memory: true): Promise<true | string>;
+  private async requestRestart(newVersion: string, bypassHolds = false, memory = false): Promise<boolean | string> {
     const previousVersion = this.updateChecker.getInstalledVersion();
     const flagPath = path.join(this.stateDir, 'state', 'restart-requested.json');
     const requestedAt = new Date().toISOString();
     // planned-restart-keeps-lead §1 step 1: a lease holder extends its lease over the coming boot
     // before the request becomes visible. Never throws; resolves at once when there is nothing to extend.
-    await announceRestartRequested({ requestedBy: 'auto-updater', reason: `update to v${newVersion}`, requestedAt });
+    const requestedBy = memory ? 'server-memory' : 'auto-updater';
+    const reason = memory ? 'Server memory exceeded the restart limit for ten consecutive readings.' : `update to v${newVersion}`;
+    await announceRestartRequested({ requestedBy, reason, requestedAt });
     const data = {
       requestedAt,
-      requestedBy: 'auto-updater',
-      targetVersion: newVersion,
+      requestedBy,
+      ...(memory ? { reason } : { targetVersion: newVersion }),
       previousVersion,
       plannedRestart: true, // Signals lifeline/supervisor: this is maintenance, not a crash
       bypassHolds, // Preserve the explicit forceRestart contract across processes.
@@ -1784,6 +1815,25 @@ export class AutoUpdater {
     try {
       const dir = path.dirname(flagPath);
       fs.mkdirSync(dir, { recursive: true });
+      if (memory) {
+        // The lease announcement awaited network work. Recheck under the normal
+        // publication lock and never replace a request that arrived meanwhile.
+        return withRestartRequestFile(flagPath, () => {
+          if (readRestartRequestFile(flagPath) !== null) return 'another planned restart';
+          const hold = this.memoryRestartHold();
+          if (hold !== null) return hold;
+          const previous = this.memoryRestartAt;
+          this.memoryRestartAt = Date.now();
+          try {
+            this.saveState(true);
+          } catch (error) {
+            this.memoryRestartAt = previous;
+            throw error;
+          }
+          // Reserve before publication. A crash here may cost one attempt, never a restart loop.
+          return publishRestartRequestUnderLock(flagPath, JSON.stringify(data, null, 2), null).published || 'another planned restart';
+        });
+      }
       const result = await publishRestartRequestFileAsync(flagPath, JSON.stringify(data, null, 2));
       if (!result.published && result.targetVersion !== newVersion) {
         console.log('[AutoUpdater] A different update restart is already pending.');
@@ -1793,6 +1843,7 @@ export class AutoUpdater {
       console.log(`[AutoUpdater] Restart queued — supervisor or ForegroundRestartWatcher will handle (target: v${newVersion})`);
     } catch (err) {
       console.error(`[AutoUpdater] Failed to write restart request: ${err}`);
+      if (memory) return 'a restart file error';
       console.error('[AutoUpdater] Update was applied but a manual restart is needed.');
     }
 
@@ -1913,6 +1964,7 @@ export class AutoUpdater {
         this.announcedCustodyHold = typeof data.announcedCustodyHold === 'string' ? data.announcedCustodyHold : null;
         this.policyRefusedVersion = typeof data.policyRefusedVersion === 'string' ? data.policyRefusedVersion : null;
         // Restart cooldown — prevents rapid restart cycling
+        this.memoryRestartAt = Number.isSafeInteger(data.memoryRestartAt) ? data.memoryRestartAt : null;
         this.lastRestartRequestedAt = data.lastRestartRequestedAt ?? null;
         this.lastRestartRequestedVersion = data.lastRestartRequestedVersion ?? null;
         this.restartDeferral = this.parseRestartDeferral(data.restartDeferral);
@@ -1925,7 +1977,7 @@ export class AutoUpdater {
     }
   }
 
-  private saveState(): void {
+  private saveState(requireWrite = false): void {
     const dir = path.dirname(this.stateFile);
     fs.mkdirSync(dir, { recursive: true });
 
@@ -1947,6 +1999,7 @@ export class AutoUpdater {
       announcedCustodyHold: this.announcedCustodyHold,
       policyRefusedVersion: this.policyRefusedVersion,
       // Restart cooldown — prevents rapid restart cycling
+      ...(this.memoryRestartAt === null ? {} : { memoryRestartAt: this.memoryRestartAt }),
       lastRestartRequestedAt: this.lastRestartRequestedAt,
       lastRestartRequestedVersion: this.lastRestartRequestedVersion,
       restartDeferral: this.restartDeferral,
@@ -1958,8 +2011,9 @@ export class AutoUpdater {
     try {
       fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2));
       fs.renameSync(tmpPath, this.stateFile);
-    } catch {
+    } catch (error) {
       try { SafeFsExecutor.safeUnlinkSync(tmpPath, { operation: 'src/core/AutoUpdater.ts:786' }); } catch { /* ignore */ }
+      if (requireWrite) throw error;
     }
   }
 

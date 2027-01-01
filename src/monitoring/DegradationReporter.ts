@@ -1227,6 +1227,14 @@ export class DegradationReporter {
     return previous;
   }
 
+  /** Keep one internal record through changes in the reason for a hold. */
+  reviseInternalReason(feature: string, reason: string): void {
+    const event = this.openInternalEvent(feature);
+    if (!event?.recordOnly || event.reason === reason) return;
+    event.reason = reason;
+    this.persistToDisk(event);
+  }
+
   private persistToDisk(event: DegradationEvent): void {
     if (!this.stateDir) return;
 

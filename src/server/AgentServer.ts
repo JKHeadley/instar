@@ -4854,13 +4854,14 @@ export class AgentServer {
         // feature gate (standard_development_agent_dark_feature_gate): when the
         // sampling switch is unset it resolves to ON for dev agents (echo) and
         // OFF on the fleet, so this dogfoods on echo before fleet rollout. This
-        // is read-only observability — the sampler only reads ps/process.* and
-        // writes the ledger; it never gates, throttles, or mutates anything.
+        // also supplies server-only readings for the planned memory restart.
         const samplingEnabled = resolveDevAgentGate(rlCfg?.enabled, options.config);
         if (samplingEnabled) {
           const sessionManager = options.sessionManager;
+          const updater = options.autoUpdater;
           this.resourceSampler = new ResourceSampler({
             ledger: this.resourceLedger,
+            requestMemoryRestart: updater ? () => updater.requestMemoryRestart() : undefined,
             getSessionPids: () => {
               try {
                 return sessionManager.getRunningSessionPanePids();
