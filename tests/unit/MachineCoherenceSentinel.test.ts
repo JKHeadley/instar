@@ -9,6 +9,8 @@ import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { buildCoherenceAdvert, clampCoherenceAdvert } from '../../src/core/machineCoherenceAdvert.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import {
   MachineCoherenceSentinel,
@@ -363,5 +365,174 @@ describe('MachineCoherenceSentinel.guardStatus — the C₁b-i GuardRegistry run
     expect(dev.guardStatus()).toMatchObject({ enabled: true, dryRun: true }); // dry-run FIRST even on dev
     const fleet = makeSentinel({ capacities: [cap('m_self', freshAdvert('live'))], config: {} });
     expect(fleet.guardStatus().enabled).toBe(false); // dark on the fleet
+  });
+});
+
+describe('Daily inventory on the elected computer', () => {
+  const config = { developmentAgent: true, monitoring: { machineCoherence: { dryRun: false, warmupTicks: 0 } } };
+  function beat(ids = ['fir', 'ivy'], mesh = true, port = 1, signed: boolean | null = null, mayLead = true) {
+    const built = buildCoherenceAdvert({
+      boot: { ...config, port, multiMachine: { meshTransport: { enabled: mesh } } },
+    }, {
+      instarVersion: '1.0.0', beatSeq: 1,
+      inventory: {
+        machines: () => ids,
+        profiles: mayLead ? () => [{ id: 'fern', accounts: signed === null ? [] : [{
+          service: 'orchard', identity: 'fruit@example.invalid', owner: 'agent' as const,
+          lastAsserted: signed, lastVerifiedAt: new Date(NOW).toISOString(),
+        }] }] : undefined,
+      },
+    });
+    const result = clampCoherenceAdvert(JSON.parse(JSON.stringify(built)));
+    if (!result.ok) throw new Error(result.reason);
+    return result.advert;
+  }
+
+  function pair() {
+    let now = NOW;
+    let holder = 'fir';
+    const issues = DegradationReporter.getInstance();
+    const local = cap('fir', { coherenceAdvert: beat() });
+    const peer = cap('ivy', { coherenceAdvert: beat() });
+    const sentinel = new MachineCoherenceSentinel({
+      listCapacities: () => [local, peer], selfMachineId: () => 'fir',
+      leaseHolderMachineId: () => holder, now: () => now, inventoryIssues: issues,
+    }, resolveMachineCoherenceConfig(config));
+    return {
+      issues, sentinel, local, peer,
+      elect: (id: string) => { holder = id; },
+      tick(days = 0, stale = false) {
+        now += days * 86_400_000;
+        local.coherenceAdvertReceivedAt = new Date(now).toISOString();
+        if (!stale) peer.coherenceAdvertReceivedAt = local.coherenceAdvertReceivedAt;
+        sentinel.tick();
+      },
+    };
+  }
+
+  afterEach(() => DegradationReporter.resetForTesting());
+
+  it('leaves shared settings to the existing guard and ignores a local port', () => {
+    const p = pair();
+    p.peer.coherenceAdvert = beat(['ivy', 'fir'], true, 2);
+    p.tick();
+    p.tick();
+    expect(p.sentinel.confirmedSkewRows()).toEqual([]);
+    p.peer.coherenceAdvert = beat(undefined, false);
+    p.tick(1);
+    p.tick();
+    expect(p.sentinel.confirmedSkewRows()).toMatchObject([{ dimension: 'flag', key: 'meshTransport.enabled' }]);
+    expect(p.issues.getEvents()).toEqual([]);
+  });
+
+  it('keeps a local finding out of feedback while forwarding ordinary internal events', () => {
+    const issues = DegradationReporter.getInstance();
+    const titles: string[] = [];
+    const receiver = { feedbackSubmitter: async ({ title }: { title: string }) => { titles.push(title); } };
+    issues.connectDownstream(receiver);
+    const event = { feature: 'orchard', primary: 'Read fruit.', fallback: 'Wait.', impact: 'No count.', reason: 'No basket.', internalOnly: true };
+    issues.report({ ...event, recordOnly: true });
+    expect(issues.getEvents()).toMatchObject([{ reported: true }]);
+    issues.connectDownstream(receiver);
+    expect(titles).toEqual([]);
+    issues.report({ ...event, feature: 'meadow' });
+    expect(titles).toEqual([expect.stringContaining('meadow')]);
+  });
+
+  it('detects a missing computer and a replacement even at the same list length', () => {
+    const p = pair();
+    p.peer.coherenceAdvert = beat(['ivy']);
+    p.tick();
+    expect(p.issues.getEvents()).toMatchObject([{ reason: 'fir and ivy have different lists of active computers.' }]);
+    p.tick(1);
+    p.peer.coherenceAdvert = beat();
+    p.tick();
+    p.tick(1, true);
+    expect(p.issues.getEvents()[0].resolvedAt).toBeUndefined();
+    p.tick();
+    p.peer.coherenceAdvert = beat(['ivy', 'cedar']);
+    p.tick(1);
+    expect(p.issues.getEvents()).toHaveLength(2);
+    expect(p.issues.getEvents()[0].resolvedAt).toBeTruthy();
+    expect(p.issues.getEvents()[1].resolvedAt).toBeUndefined();
+  });
+
+  it('keeps confirmation marks without reporting an account listed on both computers', () => {
+    const p = pair();
+    const unconfirmed = beat(undefined, true, 1, false);
+    const confirmed = beat(undefined, true, 1, true);
+    expect(Object.values(unconfirmed.inventory?.labels ?? {})).toEqual([false]);
+    expect(Object.values(confirmed.inventory?.labels ?? {})).toEqual([true]);
+    p.local.coherenceAdvert = unconfirmed;
+    p.peer.coherenceAdvert = confirmed;
+    p.tick();
+    expect(p.issues.getEvents()).toEqual([]);
+  });
+
+  it('names an unconfirmed account listed only on one possible leader without filing feedback', () => {
+    const p = pair();
+    const sent: string[] = [];
+    p.issues.connectDownstream({ feedbackSubmitter: async item => { sent.push(item.title); } });
+    p.peer.coherenceAdvert = beat(undefined, true, 1, true, false);
+    p.tick();
+    expect(p.issues.getEvents()).toHaveLength(0);
+    p.peer.coherenceAdvert = beat(undefined, true, 1, false);
+    expect(JSON.stringify(p.peer.coherenceAdvert)).not.toContain('fruit');
+    p.tick(1);
+    expect(p.issues.getEvents()).toMatchObject([{ internalOnly: true, reported: true, reason: expect.stringContaining('Only ivy lists orchard-') }]);
+    expect(sent).toEqual([]);
+    expect(p.sentinel.drainPendingEffects()).toEqual([]);
+  });
+
+  it('drops a damaged label set without dropping the original advert or claiming a missing profile', () => {
+    const built = beat(undefined, true, 1, true);
+    expect(built.inventory?.browserProfiles).toBeTruthy();
+    const result = clampCoherenceAdvert({ ...built, inventory: { ...built.inventory, labels: {} } });
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.advert.inventory?.browserProfiles).toBeUndefined();
+    expect(result.advert.inventory?.machines).toBe(built.inventory?.machines);
+    expect(result.advert.flags).toEqual(built.flags);
+  });
+
+  it('keeps one original finding across a restart and closes the persisted row', () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inventory-'));
+    try {
+      const opts = { stateDir, agentName: 'sapling', instarVersion: '1.0.0' };
+      const first = pair();
+      first.issues.configure(opts);
+      first.peer.coherenceAdvert = beat(['ivy']);
+      first.tick();
+      expect(first.issues.getEvents()).toHaveLength(1);
+      DegradationReporter.resetForTesting();
+      const next = pair();
+      next.issues.configure(opts);
+      next.peer.coherenceAdvert = beat(['ivy']);
+      next.tick(1);
+      next.peer.coherenceAdvert = beat();
+      next.tick(1);
+      const rows = JSON.parse(fs.readFileSync(path.join(stateDir, 'degradations.json'), 'utf8'));
+      expect(rows).toMatchObject([{ reported: true, timestamp: first.issues.getEvents()[0].timestamp, resolvedAt: expect.any(String) }]);
+    } finally {
+      SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/unit/MachineCoherenceSentinel.test.ts' });
+    }
+  });
+
+  it('waits for election and a readable peer without consuming its daily comparison', () => {
+    const p = pair();
+    const changed = beat(['ivy']);
+    p.elect('ivy');
+    p.peer.coherenceAdvert = changed;
+    p.tick();
+    p.elect('fir');
+    p.peer.online = false;
+    p.tick();
+    p.peer.online = true;
+    p.tick(1, true);
+    p.peer.coherenceAdvert = { ...changed, inventory: undefined };
+    p.tick();
+    expect(p.issues.getEvents()).toHaveLength(0);
+    p.peer.coherenceAdvert = changed;
+    p.tick();
+    expect(p.issues.getEvents()).toHaveLength(1);
   });
 });
