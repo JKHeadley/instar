@@ -554,7 +554,8 @@ export function buildS10Runtime(d: S10RuntimeDeps) {
    * re-queue's derived ids are stable (the durable store dedupes them); at most `maxRespawnsPerDelivery` respawns, after
    * which only the repair request stands; and the re-queue runs once, only after a respawn succeeded.
    */
-  const respawnWithRequeue = async (key: string, r: Reservation, s: S10Session, captureUnavailable: boolean): Promise<boolean> => {
+  // The caller holds the session lock from the final check through the restart.
+  const respawnWithRequeueLocked = async (key: string, r: Reservation, s: S10Session, captureUnavailable: boolean): Promise<boolean> => {
     const rep = ledger.repairState(key, () => crypto.randomBytes(6).toString('hex'));
     if (!rep) return false;
     if (rep.respawnAttempts >= S10_LIMITS.maxRespawnsPerDelivery) { requestRepair(key, r, captureUnavailable ? 'capture-unavailable' : 'input-unreadable', 'respawn'); return false; }
@@ -572,32 +573,30 @@ export function buildS10Runtime(d: S10RuntimeDeps) {
     const pick = rep.pick ?? (rep.requeued ? [] : pickOwnerRequeue(inbound.map((x) => ({ messageId: x.messageId!, at: x.at })), lastOpen, consumed, rep.incarnation).map((p) => ({ ...p, head: inbound.find((x) => x.messageId === p.messageId)?.head ?? '' })));
     if (!rep.pick && !rep.requeued) ledger.noteRepair(key, { pick });
     if (pick.length > 0 && !enqueue) { requestRepair(key, r, 'queue-off', 'queue-off'); return false; } // R121
-    return sessionLock.run(s.tmuxSession, async () => {
-      // An owner message typed after the last read means the box may hold it: the respawn waits for the next pass.
-      const lastRead = ledger.snapshot(key).current?.reads.slice(-1)[0]?.at ?? 0;
-      if (sendLog.rows(s.tmuxSession, lastRead + 1).some((x) => x.kind === 'inbound')) return false;
-      ledger.noteRepair(key, { respawnAttempts: rep.respawnAttempts + 1 });
-      // Recorded on the binding before the respawn, so the re-queue survives a crash and the reservation settling.
-      if (pick.length > 0) ledger.notePendingRequeue(key, { topicId: String(s.telegramTopicId), pick, respawned: false });
-      respawnInFlight.add(key);
-      let res: { ok: boolean };
-      try { res = await (d.respawn?.(s.tmuxSession) ?? Promise.resolve({ ok: false })); } finally { respawnInFlight.delete(key); }
-      if (!res.ok) { ledger.clearPendingRequeue(key); return false; }
-      ledger.noteRepair(key, { respawned: true });
-      if (pick.length > 0) ledger.notePendingRequeue(key, { topicId: String(s.telegramTopicId), pick, respawned: true });
-      completePendingRequeue(key);
-      ledger.noteRepair(key, { requeued: true, pick: [] });
-      ledger.noteIncarnation(key, rep.incarnation);
-      s10Evidence('repair-respawned', key);
-      if (captureUnavailable) {
-        // The old pane can never submit again: the delivery ends outcome-unknown (its intent settles uncertain).
-        ledger.settleOutcomeUnknown(key, r.deliveryId, 'capture-unavailable');
-        markStallOutcomeUnknown(key, r);
-        s10Evidence('outcome-unknown', key, { why: 'capture-unavailable' });
-      }
-      publishReservation(key);
-      return true;
-    });
+    // An owner message typed after the last read means the box may hold it: the respawn waits for the next pass.
+    const lastRead = ledger.snapshot(key).current?.reads.slice(-1)[0]?.at ?? 0;
+    if (sendLog.rows(s.tmuxSession, lastRead + 1).some((x) => x.kind === 'inbound')) return false;
+    ledger.noteRepair(key, { respawnAttempts: rep.respawnAttempts + 1 });
+    // Recorded on the binding before the respawn, so the re-queue survives a crash and the reservation settling.
+    if (pick.length > 0) ledger.notePendingRequeue(key, { topicId: String(s.telegramTopicId), pick, respawned: false });
+    respawnInFlight.add(key);
+    let res: { ok: boolean };
+    try { res = await (d.respawn?.(s.tmuxSession) ?? Promise.resolve({ ok: false })); } finally { respawnInFlight.delete(key); }
+    if (!res.ok) { ledger.clearPendingRequeue(key); return false; }
+    ledger.noteRepair(key, { respawned: true });
+    if (pick.length > 0) ledger.notePendingRequeue(key, { topicId: String(s.telegramTopicId), pick, respawned: true });
+    completePendingRequeue(key);
+    ledger.noteRepair(key, { requeued: true, pick: [] });
+    ledger.noteIncarnation(key, rep.incarnation);
+    s10Evidence('repair-respawned', key);
+    if (captureUnavailable) {
+      // The old pane can never submit again: the delivery ends outcome-unknown (its intent settles uncertain).
+      ledger.settleOutcomeUnknown(key, r.deliveryId, 'capture-unavailable');
+      markStallOutcomeUnknown(key, r);
+      s10Evidence('outcome-unknown', key, { why: 'capture-unavailable' });
+    }
+    publishReservation(key);
+    return true;
   };
 
   /** §7.4 (R114): a delivery that ended outcome-unknown marks the stall its episode answered, so the measure counts it. */
@@ -642,6 +641,11 @@ export function buildS10Runtime(d: S10RuntimeDeps) {
     return true;
   };
 
+  const isIdle = async (tmux: string): Promise<boolean> => {
+    try { return await d.sessionWorkState?.(tmux) === 'idle'; }
+    catch { return false; } // @silent-fallback-ok: unreadable work state is never proof of idle
+  };
+
   const guardOne = async (key: string): Promise<void> => {
     completePendingRequeue(key); // a respawned entry, or a stale unrespawned one (see completePendingRequeue)
     // §4.3: leaving S10 mode drains first (the gate closed, the flag went off, or the evidence went away).
@@ -666,15 +670,17 @@ export function buildS10Runtime(d: S10RuntimeDeps) {
     if (ownerNow && ownerNow !== d.machineId && !sessionFor(key) && ledger.retireMoved(key)) { s10Evidence('moved-out', key); publishReservation(key); return; }
     const r = ledger.held(key);
     if (!r) return;
-    const s = sessionFor(key);
+    const live = sessionFor(key);
+    const s = live && { ...live }; // Keep the original identity even if the session record changes in place.
     const cv = captureView(key);
     if (r.state !== 'reserved') ledger.noteCapture(key, cv.sampledEnd !== null);
-    let idle = false;
-    try { idle = s && d.sessionWorkState ? (await d.sessionWorkState(s.tmuxSession)) === 'idle' : false; } catch { idle = false; } // @silent-fallback-ok: an unreadable work state is not idle (no cancel)
+    const idle = s ? await isIdle(s.tmuxSession) : false;
+    if (s && ledger.held(key) !== r) return;
     const read = readInput(key, r);
     const r1 = ledger.noteRead(key, { at: Date.now(), obs: read.obs, idle, exact: read.exact }) ?? r;
     const cv2 = captureView(key); // sampled after the second idle read (GPT r5-2)
     const decision = decideRelease({
+      sessionBusy: !!s && !idle,
       r: r1, now: Date.now(), readSpacingMs: S10_LIMITS.readSpacingMs, capturedSince: ledger.snapshot(key).localReceipts.filter((x) => x.turnEndAt >= (r1.deliveringAt ?? 0)),
       queuePending: queuePendingFor(key), sampledEnd: cv2.sampledEnd, captureCursor: cv2.cursor, escalationFinished: s ? d.escalationFinished?.(s.tmuxSession) === true : false,
     });
@@ -682,24 +688,36 @@ export function buildS10Runtime(d: S10RuntimeDeps) {
     if (decision.action === 'cancel') { if (ledger.cancel(key, r1.deliveryId, decision.why)) { s10Evidence('wake-cancelled', key, { why: decision.why }); publishReservation(key); settledTrigger(); } return; }
     if (decision.action === 'outcome-unknown') { if (ledger.settleOutcomeUnknown(key, r1.deliveryId, decision.why)) { markStallOutcomeUnknown(key, r1); s10Evidence('outcome-unknown', key); publishReservation(key); settledTrigger(); } return; }
     if (decision.action === 'held-unresolved') {
-      const step = repairStep(r1, { clearTried: clearTried.has(r1.deliveryId), durableQueueOn: !!d.requeue?.(), ownerMessagesMaybeInBox: true, captureUnavailable: decision.subCause === 'capture-unavailable' });
-      if (step.step === 'wait-queue-off') requestRepair(key, r1, 'queue-off', 'queue-off'); // R121
-      else requestRepair(key, r1, decision.subCause, step.step);
-      if (!s) return;
-      if (step.step === 'clear' && d.sendKey) {
+      const missing = decision.subCause === 'capture-unavailable';
+      const step = repairStep(r1, { clearTried: clearTried.has(r1.deliveryId), durableQueueOn: !!d.requeue?.(), ownerMessagesMaybeInBox: true, captureUnavailable: missing });
+      const request = () => {
+        if (step.step === 'wait-queue-off') requestRepair(key, r1, 'queue-off', 'queue-off'); // R121
+        else requestRepair(key, r1, decision.subCause, step.step);
+      };
+      if (!s) { request(); return; }
+      if (!missing) request();
+      await sessionLock.run(s.tmuxSession, async () => {
+        if (missing) {
+          // A long turn can outlive the server's transcript binding. Check after the last await
+          // before publishing a request, spending a clear or preparing a restart.
+          if (!await isIdle(s.tmuxSession)) return false;
+          const current = sessionFor(key);
+          const held = ledger.held(key);
+          if (!current || current.tmuxSession !== s.tmuxSession || current.id !== s.id || current.startedAt !== s.startedAt
+            || !held || held.deliveryId !== r1.deliveryId || held.generation !== r1.generation
+            || captureView(key).sampledEnd !== null) return false;
+          request();
+        }
+        if (step.step === 'respawn') return respawnWithRequeueLocked(key, r1, s, missing);
+        if (step.step !== 'clear' || !d.sendKey) return false;
         clearTried.add(r1.deliveryId);
-        // The exact match is read again inside the injection lock, just before the keys, so nothing typed in between is cleared.
-        // The key presses run synchronously, so no other in-process send can interleave with them.
-        const cleared = await sessionLock.run(s.tmuxSession, async () => {
-          const again = readInput(key, r1);
-          if (again.obs !== 'present' || !again.exact) return false;
-          for (let i = 0; i < Math.min(40, r1.textLines + 2); i++) d.sendKey!(s.tmuxSession, 'C-u');
-          return true;
-        });
-        if (cleared) s10Evidence('repair-cleared', key);
-        return;
-      }
-      if (step.step === 'respawn') await respawnWithRequeue(key, r1, s, decision.subCause === 'capture-unavailable');
+        // Match again immediately before sending synchronous keys under the same lock.
+        const again = readInput(key, r1);
+        if (again.obs !== 'present' || !again.exact) return false;
+        for (let i = 0; i < Math.min(40, r1.textLines + 2); i++) d.sendKey(s.tmuxSession, 'C-u');
+        s10Evidence('repair-cleared', key);
+        return true;
+      });
       return;
     }
     if (decision.why.startsWith('input-unknown')) s10Evidence('input-unreadable', key);

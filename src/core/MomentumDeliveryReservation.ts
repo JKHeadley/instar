@@ -614,6 +614,8 @@ export interface ReleaseInput {
   sampledEnd: number | null;
   /** The capture cursor's committed offset (every turn end before it assessed), or null. */
   captureCursor: number | null;
+  /** A live session whose work state was not positively idle. */
+  sessionBusy?: boolean;
   /** The sentinel's Enter escalation finished for this text (tier A ended; tier C resolved or failed where enabled). */
   escalationFinished: boolean;
 }
@@ -640,7 +642,10 @@ export function turnSeqGap(rows: ReadonlyArray<LocalReceiptRow>): boolean {
 export function decideRelease(i: ReleaseInput): ReleaseDecision {
   const r = i.r;
   if (isTerminal(r.state)) return { action: 'hold', why: 'terminal' };
-  if (r.state !== 'reserved' && r.captureUnavailable >= S10_LIMITS.captureUnavailableSpacings) return { action: 'held-unresolved', subCause: 'capture-unavailable' };
+  if (r.state !== 'reserved' && r.captureUnavailable >= S10_LIMITS.captureUnavailableSpacings) {
+    if (i.sessionBusy) return { action: 'hold', why: 'capture-unavailable-busy' };
+    return { action: 'held-unresolved', subCause: 'capture-unavailable' };
+  }
   const reads = r.reads;
   const last = reads[reads.length - 1];
   const prev = reads[reads.length - 2];
