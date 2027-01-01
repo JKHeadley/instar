@@ -8809,6 +8809,38 @@ export async function startServer(options: StartOptions): Promise<void> {
           const chats = originTelegramConfig.config as { chatId?: unknown; issuesChatId?: unknown };
           return followedMessageInLog(telegram, { mainChatId: chats.chatId, issuesChatId: chats.issuesChatId }, destination, firstPreparedAt, (config as { timezone?: string }).timezone);
         };
+        // S2251 — an update nobody asked for rests ten minutes (`messageOrigin.restUnasked.minutes`, 0 = off, read live).
+        // Its facts: this machine's own log of the conversation, plus the people's messages other machines received
+        // (TopicMemory). A machine that does not serve Telegram receives none itself, so there the carried rows must be whole.
+        {
+          const { REST_HISTORY_ROWS, restMinutes } = await import('../messaging/telegram-origin/OriginRest.js');
+          const { getIntentAlignmentRuntime } = await import('../intentAlignment/runtime.js');
+          const { isOpen } = await import('../intentAlignment/IntentLedger.js');
+          telegramOriginBoot.runtime.options.rest = {
+            minutes: () => {
+              const messaging = liveConfig.get('messaging', config.messaging) as Array<{ type?: string; config?: { messageOrigin?: unknown } }> | undefined;
+              return restMinutes((Array.isArray(messaging) ? messaging.find(m => m?.type === 'telegram') : undefined)?.config?.messageOrigin);
+            },
+            history: (topicId, limit = REST_HISTORY_ROWS) => {
+              if (!telegram || (!coordinator.holdsLease() && !_topicRowCarrier?.rowsPresent(String(topicId)))) return null;
+              const log = telegram.getTopicHistory(topicId, limit);
+              if (!log.length && !telegram.searchLogWithCoverage({ topicId, since: new Date(), limit: 1 }).totalBytes) return null;
+              const carried = topicMemory?.isReady() ? topicMemory.getRecentMessages(topicId, limit) : [];
+              const rows = [...log.map(row => ({ fromUser: row.fromUser, agent: !row.fromUser && row.provenance === 'agent', at: Date.parse(row.timestamp) })),
+                ...carried.filter(row => row.fromUser).map(row => ({ fromUser: true, agent: false, at: Date.parse(row.timestamp) }))].sort((a, b) => a.at - b.at);
+              return { rows, complete: log.length < limit && carried.length < limit };
+            },
+            // Without a request list there is no recorded request to read; a list that fails to open throws.
+            openRequest: topicId => {
+              const requests = getIntentAlignmentRuntime();
+              return !!requests?.enabled() && [...requests.store.fold().requests.values()].some(r => isOpen(r) && !r.standingRule && r.places.includes(`telegram:${topicId}`));
+            },
+          };
+          telegramOriginBoot.runtime.options.sendForEndedAuthor = async ({ topicId, text, detail }) => {
+            if (!telegram) throw new Error('telegram-unavailable');
+            return withNotificationEnvelope(stampNotification(), async () => telegram!.sendToTopic(topicId, text, { silent: detail.silent, kindMetadata: detail.kindMetadata, provenance: 'agent' }));
+          };
+        }
         telegramOriginBoot.runtime.options.onForwardedDelivered = row => {
           if (!telegram) return;
           const chats = originTelegramConfig.config as { chatId?: unknown; issuesChatId?: unknown };
@@ -37865,6 +37897,12 @@ export async function startServer(options: StartOptions): Promise<void> {
                 await runtime.refreshHeldForward({ force: true });
                 return recorded;
               },
+              rest: async (operation, detail, until) => {
+                await runtime.service.admit(operation);
+                const rested = await runtime.store.restAdmission({ operationId: operation.record.operationId, until, detail: detail as unknown as Record<string, unknown> }).catch(() => false); // @silent-fallback-ok — an update that cannot rest goes the ordinary held way at once
+                if (rested) runtime.noteRested();
+                return rested;
+              },
               notify: async (holder, topicId) => {
                 const text = originForwardMod.heldForwardNoticeText(holderNickname(holder));
                 const { relayOriginBot } = await import('../messaging/telegram-origin/OriginMeshRelay.js');
@@ -37880,6 +37918,8 @@ export async function startServer(options: StartOptions): Promise<void> {
               // supersede (one transaction) before the replacement is submitted as a new operation.
               advisory: {
                 supersede: async (originalId, next, detail) => {
+                  // S2251 — it takes the place of a resting update; too late throws, and nothing is sent.
+                  if (runtime.service.currentReplaces()?.operationId === originalId) { await runtime.service.replaceResting(next, detail as unknown as Record<string, unknown>); return true; }
                   const answer = runtime.service.currentAdvisoryAnswer();
                   const ok = await runtime.store.supersedeWithAdmission({ operationId: originalId, admission: next.admission, holdReason: originForwardMod.HOLD_REASON_LEASE_NOT_HELD,
                     holdDetail: detail as unknown as Record<string, unknown>, ...(answer ? { firstPreparedAt: answer.firstPreparedAt } : {}) });
@@ -38057,15 +38097,21 @@ export async function startServer(options: StartOptions): Promise<void> {
                   const runtime = telegramOriginBoot.runtime;
                   // native-conversation-forwarded-advisory item 5 — this reply may answer a handed-back forward.
                   const answer = runtime.service.hasProducerContext() ? runtime.service.currentAdvisoryAnswer() : null;
+                  const rest = runtime.service.currentRest(), replaces = runtime.service.currentReplaces();
                   const outcome = await originForwardMod.forwardReplyToHolder(forwardDeps(runtime),
                     { topicId, chatId: tg.chatId, text, silent: opts?.silent, formatMode: opts?.formatMode ?? tg.formatMode, kindMetadata: opts?.kindMetadata,
-                      ...(answer && !answer.settled ? { advisoryReplacementOf: answer.originalId } : {}) });
+                      ...(rest ? { rest } : {}),
+                      ...(answer && !answer.settled ? { advisoryReplacementOf: answer.originalId } : !rest && replaces && !replaces.settled ? { advisoryReplacementOf: replaces.operationId } : {}) });
                   if (outcome.kind === 'local') throw new OriginForwardSettledLocallyError();
                   if (outcome.kind === 'sent') return { messageId: outcome.messageId, topicId, destinationStoreConfirmed: true as const, answers: answersTaken(opts?.kindMetadata) };
+                  if (outcome.goesOutAt) throw Object.assign(new TelegramOriginHoldError(originForwardMod.HOLD_REASON_LEASE_NOT_HELD, outcome.operationId, 'held'), { goesOutAt: outcome.goesOutAt });
                   const heldError = new TelegramOriginHoldError(originForwardMod.HOLD_REASON_LEASE_NOT_HELD, outcome.operationId, 'held');
                   if (!hasUsableBotToken) heldError.custody = 'this-machine-only';
                   throw heldError;
                 }
+                // S2251 — this direct relay keeps nothing here, so no update can rest or be replaced on it.
+                const waiting = telegramOriginBoot.runtime.service.currentReplaces();
+                if (waiting) throw new (await import('../messaging/telegram-origin/OriginRest.js')).RestingClosedError(waiting.operationId);
                 const holder = coordinator.getSyncStatus().leaseHolder;
                 const url = holder ? peerUrl(holder) : null;
                 if (!holder || !url || holder === meshSelfId) throw new TelegramOriginHoldError('origin-credential-owner-unavailable');

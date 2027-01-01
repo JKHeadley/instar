@@ -242,7 +242,8 @@ import { isLoopbackPeer } from '../core/desktopTransport.js';
 import { mayBeLocalArrival } from '../core/requestArrival.js';
 import { DESKTOP_CHECK_FAILED_REASON, desktopProbeUnavailableReason } from '../core/DesktopProbeReadiness.js';
 import { desktopPeerCheckReason } from './desktopPeerRopeFetch.js';
-import { mountTelegramOriginRoutes, sendOriginHoldResponse } from './telegramOriginRoutes.js';
+import { isOperationIdParam, mountTelegramOriginRoutes, sendOriginHoldResponse } from './telegramOriginRoutes.js';
+import { goesAtOnce } from '../messaging/telegram-origin/OriginRest.js';
 import { PR_LINK_REPLY_ROUTES, createSelfLoginReader, prLinkReviewMiddleware } from '../messaging/prLinkReviewRequest.js';
 import { createAuthenticatedGhExec } from '../core/githubRuntime.js';
 import { mountChiefOfStaffPrSearch } from './chiefOfStaffPrSearchRoutes.js';
@@ -25851,6 +25852,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // The answers the sender named for its question (`--answer`). Ones that do not fit on buttons never hold the message: it goes out as text.
     const named = namedAnswers(metadata?.answers);
     const senderAnswers = named && (Array.isArray(named) ? withClearNo(named) : []);
+    // S2251 — the resting update this message takes the place of (`--replace`).
+    const replaceWaiting: string | undefined = metadata?.replaceWaiting;
+    if (replaceWaiting !== undefined && !isOperationIdParam(replaceWaiting)) {
+      res.status(400).json({ error: 'invalid-replace-id' });
+      return;
+    }
 
     // ── X-Instar-DeliveryId server-side dedup (Layer 3 spec §3d step 4) ──
     // 24h LRU keyed on the header value. A duplicate POST with the same
@@ -26121,6 +26128,28 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           ? { origin: 'automated' as const, category: 'pairing-outcome' as const,
             sourceContext: PAIRING_OUTCOME_PRODUCER, inboundMessageId: metadata.inboundMessageId }
           : undefined;
+      // S2251 — an update nobody asked for rests; any one fact that says otherwise, or a fact that cannot be read, sends it now.
+      const restSource = ctx.telegramOrigin?.options.rest;
+      if (ctx.telegramOrigin && originProducer?.producerKind === 'session' && !notificationJobSession && !metadataJobSlug && senderClass !== 'script'
+          && !(originProducer.sessionId && ctx.state.getSession(originProducer.sessionId)?.jobSlug)) {
+        const { service, store } = ctx.telegramOrigin;
+        let replacements = 0;
+        if (replaceWaiting) {
+          const waiting = (await store.getOperation(replaceWaiting))?.operation?.holdDetail as { restReplacements?: number } | null | undefined;
+          replacements = (waiting?.restReplacements ?? 0) + 1;
+          service.setReplaces(replaceWaiting, topicId);
+        }
+        const why = !restSource || service.currentAdvisoryAnswer() ? 'not-a-first-send' : goesAtOnce(restSource, { topicId, now: Date.now(), replacements,
+          critical: typeof metadata?.critical === 'string' && metadata.critical.trim() !== '',
+          asks: !!senderAnswers?.length || !!answersFromSection(text) || hasAskSection(text) || workCardButtonsFor(text, topicId) !== null,
+          notAFirstSend: isProxy || isSystemTemplate || isInboundStatus || (messageKind !== undefined && messageKind !== 'reply')
+            || (typeof deliveryId === 'string' && ctx.pendingRelayLookup?.(deliveryId) === true) });
+        if (why === null) service.setRest({ until: Date.now() + restSource!.minutes() * 60_000, topicId, text, replacements, ...(replaceWaiting ? { replaces: replaceWaiting } : {}) });
+      } else if (replaceWaiting) {
+        if (!originOwnsContent && !allowDuplicate) outboundContentDedup.releaseReservation(topicId, text);
+        res.status(409).json({ error: 'replace-needs-session', detail: 'Only a session can replace its waiting update. Nothing was sent or changed.' });
+        return;
+      }
       // A message another machine sends for this one keeps its link and gets neither the line nor the buttons.
       const cardButtons = isProxy || isSystemTemplate || isInboundStatus || gateSkippedForRelay ? null : workCardButtonsFor(text, topicId);
       // The question's possible answers as buttons: the ones the sender named, else the ones its "What I need from you" section names beyond doubt.
@@ -26162,6 +26191,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               }
             : undefined,
       };
+      const resting = ctx.telegramOrigin?.service.currentRest();
+      if (resting) resting.kindMetadata = sendOptions.kindMetadata; // the sender's answer to a hint stays with an update that waits
       let sendResult: Awaited<ReturnType<typeof ctx.telegram.sendToTopic>>;
       try {
         sendResult = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicId, cardButtons ? text + cardButtons.line : questionText, { ...sendOptions, gateSkippedForRelay }));

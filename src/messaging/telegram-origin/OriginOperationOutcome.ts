@@ -43,13 +43,15 @@ export const SUPPRESSION_REASONS = ['quiet-notification-recorded', 'duplicate-co
   'tone-advisory', 'policy-refused',
   // held-and-startup-parked-send-release §3 — a held or startup-parked reply past the
   // staleness bound, handed back to its author; and one retired by the operator by id.
-  'stale-hold-handed-back', 'retired-by-operator'] as const;
+  'stale-hold-handed-back', 'retired-by-operator',
+  // S2251 — an update that rested and was taken back by the session that wrote it.
+  'withdrawn-by-author'] as const;
 export type SuppressionReason = typeof SUPPRESSION_REASONS[number];
 /** §3a item 8 — the closed set of definite-failure causes. */
 export const FAILURE_CAUSES = ['refused', 'never-left', 'deadline'] as const;
 export type FailureCause = typeof FAILURE_CAUSES[number];
 export const OPERATION_OUTCOMES: readonly OperationOutcome[] = ['delivered', 'partially-delivered', 'not-delivered', 'pending', 'unknown', 'confirmation-expired'];
-const ENDED_ON_PURPOSE = new Set<SuppressionReason>(['quiet-notification-recorded', 'historical-notice-retired', 'recorded-by-caller']);
+const ENDED_ON_PURPOSE = new Set<SuppressionReason>(['quiet-notification-recorded', 'historical-notice-retired', 'recorded-by-caller', 'withdrawn-by-author']);
 
 export function suppressionReason(value: unknown): SuppressionReason | null {
   return typeof value === 'string' && (SUPPRESSION_REASONS as readonly string[]).includes(value) ? value as SuppressionReason : null;

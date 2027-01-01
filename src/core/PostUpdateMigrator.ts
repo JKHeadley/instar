@@ -1380,6 +1380,9 @@ export function migrateCheckBeforeParagraph(content: string): { content: string;
  */
 export const ASK_LINKS_CLAUDEMD_MARKER = '**Every ask carries its links.**';
 export const ASK_LINKS_CLAUDEMD_SECTION = `**Every ask carries its links.** When a message needs the operator to review, approve or decide, end it with a short *What I need from you* section: one line per ask in plain words, a working link to each item (check it opens first; a private view for private content), and the exact reply that settles it. An authority grant links to its Approve/Decline page instead of a reply. **One question per message, with its answers as buttons:** in Telegram, a section that ends with *Reply "yes, order it" or "no"* gets those answers as buttons under the message by itself, and a tap reaches me as that typed answer. Or I name 1 to 4 answers with \`--answer\` before the topic id; for a step at a device: \`--answer Done --answer "Not now"\`. A question that needs the owner's own words, such as a time or a name, gets no buttons. A tap is a typed yes and no more: what needs Face ID or the PIN still does.`;
+/** S2251 — an update nobody asked for waits before it goes out. Same text in the template and for existing agents. */
+export const WAITING_UPDATE_CLAUDEMD_MARKER = '**An update nobody asked for waits ten minutes.**';
+export const WAITING_UPDATE_CLAUDEMD_SECTION = `**An update nobody asked for waits ten minutes.** In Telegram the reply script then answers \`WAITS: goes out by itself at 15:42\` with a number: it is accepted, and I never send it again. When something changes before that time, I put the new text in its place (\`--replace NUMBER\` before the topic id) or take it back (\`--withdraw NUMBER\`) instead of sending a second message. Answers, questions and everything in a live conversation go at once; a message that must not wait gets \`--critical "why"\`.`;
 export const SURFACE_REFERRAL_CLAUDEMD_SECTION = `**Sending the operator to a page: link, words, and look first.** A message that sends the operator to a dashboard, console or app page carries a direct link and the exact words they will see there in quotes, and I load that link at their screen size (1280x728 and 390x844) and read the first screen before sending. The outbound gate nudges (\`B22_SURFACE_REFERRAL\`) until that holds: after loading the page, resend with \`--tone-complied B22_SURFACE_REFERRAL\` (its flags go before the topic id). If it cannot be loaded from here, override with \`--tone-ack\` and the reason. Anything that needs the operator also belongs on the first screen of its page and in the Needs-you list, through \`dashboard/console/needs-model.js\`.`;
 /** The sentence the section used before the Needs-you list replaced Home (work-front-doors.md §7 stage 1); migrated in place. */
 export const SURFACE_REFERRAL_OLD_NEEDS_WORDING = 'belongs on the first screen of its page and in Home\'s count, through';
@@ -12805,6 +12808,14 @@ setTimeout(() => process.exit(0), 2000);
           : 'CLAUDE.md: added "Every ask carries its links"');
       }
     }
+    // S2251 — after the surface-referral paragraph, as in the template; at the end when that one was reworded.
+    if (!content.includes(WAITING_UPDATE_CLAUDEMD_MARKER)) {
+      content = content.includes(SURFACE_REFERRAL_CLAUDEMD_SECTION)
+        ? content.replace(SURFACE_REFERRAL_CLAUDEMD_SECTION, () => `${SURFACE_REFERRAL_CLAUDEMD_SECTION}\n\n${WAITING_UPDATE_CLAUDEMD_SECTION}`)
+        : `${content}${content.endsWith('\n') ? '\n' : '\n\n'}${WAITING_UPDATE_CLAUDEMD_SECTION}\n`;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added that an update nobody asked for waits ten minutes');
+    }
 
     // Check before sending, no row of corrections: the same words for every agent.
     const checkBefore = migrateCheckBeforeParagraph(content);
@@ -20114,6 +20125,8 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       '**Sending the operator to a page: link, words, and look first',
       // "Every ask carries its links": a messaging rule, so every framework's agents need it.
       '**Every ask carries its links.**',
+      // S2251: the reply script's "WAITS" answer, on every framework.
+      '**An update nobody asked for waits ten minutes.**',
       // Owned-Identities Registry (correction-derived-hardening): framework-
       // agnostic — a Codex/Gemini agent provisions identities too, and its
       // self-unblock exhaustion consults the same server-side probe. It must
@@ -29061,6 +29074,8 @@ main().catch(function () {
     // Shipped before a session could ask what became of a reply by its delivery id (--outcome).
     '6f3643a887307f815c55659403941569f62b18b61a231c964cb7be5b2ccf0c35',
     // Shipped before its help said that one named answer gets a clear no beside it.
+    // Shipped before an update nobody asked for could wait, be replaced or be withdrawn (S2251).
+    'bc64e4227a0d64c13ee335f667012b3d9eec489bfc764df6a278f821205c34e3',
     '30e087b6cbe1d9802cb1695aa9c2c88c70f5ed99a34af41df9e29150d031dc56',
   ]);
 

@@ -36,6 +36,11 @@
 #   --outcome <ID>    Ask what became of an earlier reply of this session, by the delivery id
 #                     this script printed when the connection ended without an answer.
 #                     Only reads: takes no topic id and no text, and sends nothing.
+#   An update nobody asked for does not go out at once. The script answers "WAITS: goes out by
+#   itself at HH:MM" (exit 0) with the number of the update; until then it can be changed:
+#   --replace <ID>    Send this text in the place of the waiting update (flag before the topic id).
+#   --withdraw <ID>   Take the waiting update back. Takes no topic id and no text.
+#   --critical "<why>"  This message must not wait. It can only make a message faster.
 #   --ack-advisory    Acknowledge a preflight advisory and send the message
 #                     unchanged. The preflight still runs (so the override is
 #                     audited) but never withholds. FLAG ONLY — there is
@@ -109,6 +114,9 @@ TONE_COMPLIED=""
 TONE_DECISION_REF=""
 ANSWERS=()
 OUTCOME_ID=""
+REPLACE_ID=""
+WITHDRAW_ID=""
+CRITICAL_REASON=""
 
 # Parse leading flags before positional args.
 while [ $# -gt 0 ]; do
@@ -131,6 +139,18 @@ while [ $# -gt 0 ]; do
       ;;
     --outcome)
       OUTCOME_ID="${2:-none}"
+      shift; [ $# -gt 0 ] && shift
+      ;;
+    --replace)
+      REPLACE_ID="${2:-none!}"
+      shift; [ $# -gt 0 ] && shift
+      ;;
+    --withdraw)
+      WITHDRAW_ID="${2:-none!}"
+      shift; [ $# -gt 0 ] && shift
+      ;;
+    --critical)
+      CRITICAL_REASON="${2:-}"
       shift; [ $# -gt 0 ] && shift
       ;;
     --ack-advisory)
@@ -178,7 +198,14 @@ if [ -n "$OUTCOME_ID" ] && ! [[ "$OUTCOME_ID" =~ ^[0-9a-fA-F-]{16,64}$ ]]; then
   exit 1
 fi
 
-if [ -z "$OUTCOME_ID" ]; then
+for _id in "$REPLACE_ID" "$WITHDRAW_ID"; do
+  if [ -n "$_id" ] && ! [[ "$_id" =~ ^[A-Za-z0-9~:-]{1,128}$ ]]; then
+    echo "--replace and --withdraw need the number of the waiting update. Nothing was sent or changed." >&2
+    exit 1
+  fi
+done
+
+if [ -z "$OUTCOME_ID" ] && [ -z "$WITHDRAW_ID" ]; then
 TOPIC_ID="$1"
 shift
 
@@ -504,6 +531,31 @@ if [ -n "$OUTCOME_ID" ]; then
   exit $?
 fi
 
+# ── Take a waiting update back ── Status: 0 withdrawn, 1 too late or no such update, 2 no answer.
+withdraw_waiting() {
+  ASK_HEADERS=("Content-Type: application/json")
+  [ -n "$AUTH_TOKEN" ] && ASK_HEADERS+=("Authorization: Bearer ${AUTH_TOKEN}")
+  [ -n "$AGENT_ID" ] && ASK_HEADERS+=("X-Instar-AgentId: ${AGENT_ID}")
+  ir_curl "{}" "${ASK_HEADERS[@]}" -- -s --max-time 20 -X POST \
+    "http://localhost:${PORT}/telegram/origins/operations/${1}/withdraw" 2>/dev/null | python3 -c 'import sys,json
+try:
+    d=json.load(sys.stdin); assert d["operationId"]==sys.argv[1]
+except Exception:
+    print("NO ANSWER: the server did not say whether the update was withdrawn. Ask again."); sys.exit(2)
+if d.get("withdrawn") is True:
+    print("WITHDRAWN: the update will not be sent."); sys.exit(0)
+if d.get("error") == "origin-store-unavailable" or d.get("error") == "origin-runtime-unavailable":
+    print("NO ANSWER: the server cannot read its message store now. Nothing was changed; ask again."); sys.exit(2)
+o=d.get("outcome") or {}
+print("TOO LATE: nothing was changed. "+("The update was sent." if o.get("outcome") == "delivered" else str(d.get("detail") or "")))
+if o.get("detail"): print("  "+o["detail"])
+sys.exit(1)' "$1"
+}
+if [ -n "$WITHDRAW_ID" ]; then
+  withdraw_waiting "$WITHDRAW_ID"
+  exit $?
+fi
+
 # ── Outbound advisory preflight (inform-only; spec outbound-jargon-filepath-gap §2.4) ──
 # Validate the scheduler-stamped env values against the literal enums BEFORE
 # use (an unexpected value forwards nothing — the server additionally coerces
@@ -651,6 +703,7 @@ fi
 METADATA_JSON=""
 if [ -n "$MESSAGE_KIND" ] || [ -n "$SENDER_CLASS" ] || [ -n "$JOB_SLUG" ] \
   || [ -n "$TONE_ACK" ] || [ -n "$TONE_COMPLIED" ] || [ "${#ANSWERS[@]}" -gt 0 ] \
+  || [ -n "$REPLACE_ID" ] || [ -n "$CRITICAL_REASON" ] \
   || { [ "$ACK_ADVISORY" = "1" ] && [ "$SENDER_CLASS" != "script" ]; }; then
   META_PARTS=""
   [ -n "$MESSAGE_KIND" ] && META_PARTS="\"messageKind\":\"${MESSAGE_KIND}\""
@@ -715,6 +768,15 @@ if len(ref) <= 128 and pat.fullmatch(ref):
       [ -n "$META_PARTS" ] && META_PARTS="${META_PARTS},"
       META_PARTS="${META_PARTS}\"answers\":${ANSWERS_JSON}"
     fi
+  fi
+  if [ -n "$REPLACE_ID" ]; then
+    [ -n "$META_PARTS" ] && META_PARTS="${META_PARTS},"
+    META_PARTS="${META_PARTS}\"replaceWaiting\":\"${REPLACE_ID}\""
+  fi
+  if [ -n "$CRITICAL_REASON" ]; then
+    CRITICAL_JSON=$(printf '%s' "$CRITICAL_REASON" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read()[:500]))' 2>/dev/null || printf '"critical"')
+    [ -n "$META_PARTS" ] && META_PARTS="${META_PARTS},"
+    META_PARTS="${META_PARTS}\"critical\":${CRITICAL_JSON}"
   fi
   METADATA_JSON="{${META_PARTS}}"
 fi
@@ -1050,12 +1112,28 @@ print(d.get("operationId") or "")
 print(d.get("outcome") or "")
 print(d.get("reason") or "")
 print(d.get("messageId") or "")
-print(d.get("custody") or "")' 2>/dev/null)
+print(d.get("custody") or "")
+import datetime
+at=d.get("goesOutAt")
+print(datetime.datetime.fromisoformat(at.replace("Z","+00:00")).astimezone().strftime("%H:%M") if at else "")' 2>/dev/null)
   HELD_OP=$(printf '%s\n' "$HELD_FIELDS" | sed -n '1p')
   HELD_CUSTODY=$(printf '%s\n' "$HELD_FIELDS" | sed -n '5p')
   HELD_OUTCOME=$(printf '%s\n' "$HELD_FIELDS" | sed -n '2p')
   HELD_REASON=$(printf '%s\n' "$HELD_FIELDS" | sed -n '3p')
   HELD_MSG_ID=$(printf '%s\n' "$HELD_FIELDS" | sed -n '4p')
+  HELD_GOES_OUT=$(printf '%s\n' "$HELD_FIELDS" | sed -n '6p')
+  if [ -n "$HELD_GOES_OUT" ]; then
+    # Nobody asked for this message, so it rests before it goes out. No failure and nothing to repeat.
+    echo "WAITS: goes out by itself at ${HELD_GOES_OUT}. Do not send it again. (number ${HELD_OP})"
+    echo "  Until then you can put a new text in its place: $0 --replace ${HELD_OP} ${TOPIC_ID}"
+    echo "  or take it back: $0 --withdraw ${HELD_OP}"
+    exit 0
+  fi
+  if [ "$HELD_REASON" = "resting-closed" ]; then
+    echo "TOO LATE: the update ${HELD_OP} no longer waits, so it was not replaced and this text was NOT sent." >&2
+    echo "  If this text still says something new, send it as a message of its own (without --replace)." >&2
+    exit 1
+  fi
   CHECK_URL=""
   [ -n "$HELD_OP" ] && CHECK_URL="http://localhost:${PORT}/telegram/origins/operations/${HELD_OP}/outcome"
   VERDICT=""

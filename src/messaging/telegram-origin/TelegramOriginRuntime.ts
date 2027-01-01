@@ -43,6 +43,8 @@ import type { OriginSendPolicyDecision } from './OriginSendPolicy.js';
 import { classifyPolicyRefusal } from './OriginPolicyClassifier.js';
 import { advisoryReference, advisorySessionLine, readPolicyVerdict } from './OriginPolicyVerdict.js';
 import type { PolicyVerdict } from './OriginPolicyVerdict.js';
+import { AUTHOR_ENDED_REASON, REST_WATCH_ROWS, isResting, personWroteLine, restUntil } from './OriginRest.js';
+import type { RestSource } from './OriginRest.js';
 
 /** How long an origin keeps full detail in the hot tables; the archive holds it after that. */
 const HOT_DETAIL_MS = 7 * 24 * 60 * 60_000;
@@ -133,6 +135,10 @@ export interface TelegramOriginRuntimeOptions {
   injectSessionLine?: (binding: OriginSessionBinding, text: string) => Promise<boolean> | boolean;
   /** The person's message a late reply was written after, from this machine's own log; null when it is not certain. */
   followedMessage?: (destination: { chatId?: string | null; topicId?: string | null }, firstPreparedAt: number) => import('./SessionDeliveryNotice.js').FollowedMessage | null;
+  /** S2251 — the setting and the conversation facts that decide whether an update was asked for. Absent: nothing rests. */
+  rest?: RestSource;
+  /** S2251 — an update rested, its author ended, and the check then only had a hint: send it once with that hint acknowledged. */
+  sendForEndedAuthor?: (input: { topicId: number; text: string; detail: Partial<HeldForwardDetail> }) => Promise<unknown>;
   /** §3a item 8 — the hub-only attention item for a reply handed back to its author (once per operation). */
   raiseHandBackItem?: (row: HeldOperationRow, told: boolean) => Promise<void> | void;
   /** A reply still waiting for the machine that sends, half an hour after it was written (once per operation). */
@@ -249,6 +255,7 @@ export class TelegramOriginRuntime {
       onAdvisoryAnswer: answer => this.countAdvisoryAnswer({ operationId: answer.originalId,
         kind: answer.settled === 'closed' ? 'refused' : answer.kind, handedBackAt: answer.handedBackAt }),
       // lease-freshness-lapse-retry — every completed operation is reported; the never-silent store matches by id.
+      onRested: () => this.noteRested(),
       onDelivered: ({ operationId, deliveredAt }) => {
         try { this.options.sendHoldIncidents?.delivered({ operationId, deliveredAt }); }
         catch (error) { console.warn('[telegram-origin] send-hold record unavailable', error instanceof Error ? error.name : 'unknown-error'); }
@@ -461,8 +468,8 @@ export class TelegramOriginRuntime {
       return match ? { ...row, hold_reason: match.holdReason, durable: true, topicId: match.destination.topicId, holder: match.executionOwnerMachineId, deadlineAt: match.deadlineAt, producerKind: match.producerKind } : row;
     });
     for (const row of durable) {
-      if (seen.has(row.operationId) || row.state !== 'held') continue;
-      rows.push({ operationId: row.operationId, reason: row.holdReason, hold_reason: row.holdReason, since: row.preparedAt,
+      if (seen.has(row.operationId) || row.state !== 'held' || isResting(row, Date.now())) continue;
+      rows.push({ operationId: row.operationId, reason: row.holdReason, hold_reason: row.holdReason, since: Math.max(row.preparedAt, row.firstPreparedAt ?? 0),
         payloadRetainedInMemory: false, durable: true, deadlineAt: row.deadlineAt, topicId: row.destination.topicId,
         holder: row.executionOwnerMachineId, recovery: row.recovery, producerKind: row.producerKind });
     }
@@ -494,7 +501,8 @@ export class TelegramOriginRuntime {
     catch { return; /* The last known summary stands; the store reports its own health. */ }
     // native-conversation-base §3a item 7 — a row with `ownerVerdict` is ended, not held: it
     // stays `held` only to keep its text, and is left out of every "will still be delivered" count.
-    const held = rows.filter(row => row.state === 'held' && !(row.holdDetail as { ownerVerdict?: unknown } | null)?.ownerVerdict);
+    // S2251 — an update that rests waits for its planned time: it is not held up.
+    const held = rows.filter(row => row.state === 'held' && !isResting(row, now) && !(row.holdDetail as { ownerVerdict?: unknown } | null)?.ownerVerdict);
     const expired = rows.filter(heldExpiryReportDue);
     const unresolved = new Map<string, number>();
     for (const row of held) {
@@ -508,13 +516,16 @@ export class TelegramOriginRuntime {
     for (const id of this.#observedLeaseHolds) if (!liveIds.has(id)) this.#observedLeaseHolds.delete(id);
     for (const row of held) {
       const detail = row.holdDetail as { kind?: string; reportedAt?: number } | null;
-      const direct = (!row.executionOwnerMachineId || row.executionOwnerMachineId === this.options.identity.originMachineId) && detail?.kind !== 'forward-to-holder';
+      const planned = restUntil(row.holdDetail), overdue = planned !== null && now - planned > LATE_REPLY_THRESHOLD_MS;
+      const direct = (!row.executionOwnerMachineId || row.executionOwnerMachineId === this.options.identity.originMachineId) && (detail?.kind !== 'forward-to-holder' || overdue);
       // The report marker is DURABLE (on the row), so a restart never repeats the notice.
       if (!direct || detail?.reportedAt || this.#observedLeaseHolds.has(row.operationId)) continue;
       this.#observedLeaseHolds.add(row.operationId);
       try { await this.options.onLeaseHoldObserved?.(row); }
       catch { this.#observedLeaseHolds.delete(row.operationId); continue; /* reported again on the next refresh, never silently dropped */ }
-      try { await this.store.recordOperationState({ operationId: row.operationId, state: 'held', holdDetail: { kind: 'direct-lease-hold', reportedAt: now } }); }
+      // An update that rested keeps its text and planned time beside the marker.
+      try { await (planned !== null ? this.store.mergeHoldDetail({ operationId: row.operationId, patch: { reportedAt: now } })
+        : this.store.recordOperationState({ operationId: row.operationId, state: 'held', holdDetail: { kind: 'direct-lease-hold', reportedAt: now } })); }
       catch { /* the in-memory set still dedupes this process; a restart may repeat the notice once */ }
     }
     try { this.options.onHeldRows?.(held, rows.length < 500); } catch { /* told on the next refresh */ }
@@ -522,7 +533,7 @@ export class TelegramOriginRuntime {
     const automaticMessages = held.filter(row => row.producerKind === 'server-automation').length;
     this.#heldForward = { count: held.length, sessionReplies, automaticMessages, otherMessages: held.length - sessionReplies - automaticMessages,
       topics: [...new Set(held.map(row => row.destination.topicId).filter((t): t is string => t !== null))],
-      oldestSince: held.length ? Math.min(...held.map(row => row.preparedAt)) : null, observedAt: now, expiredUnreported: expired.length };
+      oldestSince: held.length ? Math.min(...held.map(row => Math.max(row.preparedAt, row.firstPreparedAt ?? 0))) : null, observedAt: now, expiredUnreported: expired.length };
     for (const row of held) {
       if (this.closed) return;
       if (!this.options.raiseHeldLate || now - (row.firstPreparedAt ?? row.preparedAt) < LATE_ENTRY_AFTER_MS) continue;
@@ -560,7 +571,32 @@ export class TelegramOriginRuntime {
     const text = advisorySessionLine({ operationId: await this.originalOperationId(row.operationId), rule: verdict.rule, suggestion: verdict.suggestion,
       deadlineAt: row.deadlineAt, ref: advisoryReference(verdict, row.operationId) });
     const sent = await this.sessionLine({ operationId: row.operationId, binding, text, key: 'advisory-line' });
-    if (sent === 'no-session') await this.countOnce(row.operationId, 'advisory-no-session');
+    if (sent !== 'no-session') return;
+    await this.countOnce(row.operationId, 'advisory-no-session');
+    await this.sendForEndedAuthor(row.operationId, verdict);
+  }
+  /** S2251 — an update rested on this machine, its author ended meanwhile, and the sending machine only had a
+   * hint: nobody is left to answer it, so the update is sent once with the hint acknowledged. The answer path
+   * withdraws the held row and admits the new one in one store step. A refusal never comes here. */
+  private async sendForEndedAuthor(operationId: string, verdict: PolicyVerdict): Promise<void> {
+    if (!this.options.sendForEndedAuthor || !await this.store.hasOperationEvent({ eventId: `${operationId}:rested`, metric: 'unasked-rested' })) return;
+    const row = await this.store.getOperation(operationId), op = row?.operation;
+    const detail = op?.holdDetail as Partial<HeldForwardDetail> | null | undefined;
+    if (!row || op?.state !== 'held' || op.deadlineAt <= Date.now() || typeof detail?.text !== 'string' || !Number.isSafeInteger(detail.topicId)) return;
+    const record = JSON.parse(row.record.envelopeJson) as TelegramOriginRecord;
+    const { kindMetadata } = detail, metadata = { ...kindMetadata, toneAdvisoryAck: verdict.rule, toneAdvisoryAckReason: AUTHOR_ENDED_REASON,
+      toneAdvisoryDecisionRef: advisoryReference(verdict, operationId) };
+    // One try for each held update; a second hint on the sent copy ends as a handed-back message does today.
+    if (kindMetadata?.toneAdvisoryAckReason === AUTHOR_ENDED_REASON) return;
+    if (!await this.store.recordOperationEvent({ eventId: `${operationId}:author-ended`, metric: 'unasked-author-ended' })) return;
+    const { text, topicId } = detail as { text: string; topicId: number };
+    try {
+      await this.service.runAsRecordedProducer(record, () => this.service.runWithSendPolicyInput(text, metadata, async () => {
+        this.service.setAdvisoryAnswer({ originalId: operationId, firstPreparedAt: op.firstPreparedAt ?? op.preparedAt, deadlineAt: op.deadlineAt, kind: 'acked', handedBackAt: verdict.at });
+        this.service.dropOperationReference();
+        await this.options.sendForEndedAuthor!({ topicId, text, detail: { ...detail, kindMetadata: metadata } });
+      }));
+    } catch (error) { console.warn('[telegram-origin] update of an ended session retained', operationId, error instanceof Error ? error.name : 'unknown-error'); }
   }
   /** The advisory row reached its deadline unanswered: one definite line (cause deadline) that also says
    * "If you already sent a revised version, do nothing.", the hub item, and the row marked reported. */
@@ -678,7 +714,7 @@ export class TelegramOriginRuntime {
   /** §3a items 7, 8 — one session line per operation, whichever carrier reaches it
    * first (`<operationId>:session-line`). Recorded only after it was injected, so a
    * line injected but not recorded is injected again; never one recorded but not sent. */
-  async sessionLine(input: { operationId: string; binding: OriginSessionBinding; text: string; key?: 'session-line' | 'late-line' | 'advisory-line' | 'retire-line' }): Promise<'sent' | 'already' | 'no-session' | 'failed'> {
+  async sessionLine(input: { operationId: string; binding: OriginSessionBinding; text: string; key?: 'session-line' | 'late-line' | 'advisory-line' | 'retire-line' | 'rest-line' }): Promise<'sent' | 'already' | 'no-session' | 'failed'> {
     const key = input.key ?? 'session-line';
     const eventId = `${input.operationId}:${key}`;
     if (await this.store.hasOperationEvent({ eventId, metric: key }).catch(() => false)) return 'already';
@@ -818,6 +854,37 @@ export class TelegramOriginRuntime {
       && this.options.forwardLeaseRoute?.() === 'settling';
   }
 
+  /** S2251 — true while an update may be resting here; read from the store once after a start. */
+  #restWatch = true;
+  #restSeen = 0;
+  /** Resting updates whose author already has the line: not looked at again. */
+  readonly #restTold = new Set<string>();
+  noteRested(): void { this.#restWatch = true; this.#restSeen++; }
+  /** S2251 — driven by the 5 s boot tick: tell the author of a resting update that a person wrote, and start the
+   * recovery pass when one this machine sends has reached its time (a forwarded one goes with the ladder above). */
+  async tendResting(now = Date.now()): Promise<void> {
+    if (this.closed || !this.#restWatch) return;
+    const seen = this.#restSeen;
+    let rows: HeldOperationRow[];
+    try { rows = (await this.store.listHeldOperations({ holdReason: 'lease-not-held', limit: 500, advisory: 'exclude' })).filter(row => row.state === 'held' && restUntil(row.holdDetail) !== null); }
+    catch { return; /* read again on the next tick */ }
+    if (!rows.length && seen === this.#restSeen) { this.#restWatch = false; this.#restTold.clear(); }
+    for (const row of rows) {
+      const detail = row.holdDetail as unknown as HeldForwardDetail, until = detail.restUntil!;
+      if (until <= now || detail.lastAttempt !== 'resting' || this.#restTold.has(row.operationId)) continue;
+      const binding = this.authorBinding(row);
+      if (!binding) continue;
+      let wrote = false;
+      try { wrote = !!this.options.rest?.history(detail.topicId, REST_WATCH_ROWS)?.rows.some(message => message.fromUser && message.at > detail.at); } catch { /* asked again on the next tick */ }
+      if (!wrote) continue;
+      const told = await this.sessionLine({ operationId: row.operationId, binding, key: 'rest-line',
+        text: personWroteLine({ operationId: row.operationId, until, topicId: detail.topicId, text: detail.text }) }).catch(() => undefined);
+      if (told === 'sent' || told === 'already') this.#restTold.add(row.operationId);
+    }
+    const own = this.options.identity.originMachineId, serves = !this.options.holdsLease || this.options.holdsLease();
+    if (rows.some(row => row.executionOwnerMachineId === own && restUntil(row.holdDetail)! <= now && (row.recovery?.nextAttemptAt ?? 0) <= now)
+      && (serves || this.options.forwardRecovery)) await this.recoverHeld();
+  }
   /** §4.2 — the quick retry ladder for held FORWARDS, driven by the 5 s boot
    * tick: a held forward whose recorded next step is due is re-forwarded
    * (or resolved at the old holder's receipt). Bounded, single-flight with
@@ -1068,7 +1135,9 @@ export class TelegramOriginRuntime {
               state: audit.operation.state === 'expired' ? 'expired' : 'held', holdReason: audit.operation.holdReason ?? null, holdDetail: audit.operation.holdDetail ?? null,
               preparedAt: audit.operation.preparedAt, deadlineAt: audit.operation.deadlineAt, executionOwnerMachineId: operation.record.executionOwnerMachineId,
               destination: { accountId: operation.record.destination.accountId, chatId: operation.record.destination.chatId, topicId: operation.record.destination.topicId },
-              recovery: audit.recovery ?? null, expiryReportedAt: null, producerKind: operation.record.producerKind };
+              recovery: audit.recovery ?? null, expiryReportedAt: null, producerKind: operation.record.producerKind,
+              // S2251 — the planned time of an update that rested: without it this pass would call it late.
+              firstPreparedAt: audit.operation.firstPreparedAt ?? null };
             // §2: an unreachable holder skips the row before the reservation.
             if (this.waitingForLease(row, Date.now()) || !await this.forwardTickGate(forwardTick)) continue;
             if (!await this.store.reserveRecoveryAttempt({ operationId: operation.record.operationId })) continue;
@@ -1099,7 +1168,20 @@ export class TelegramOriginRuntime {
             // §2(b) — the age check runs on the held row first, so a machine that never regains the
             // lease still hands a stale hold back at the bound (not only at the 6-hour deadline).
             if (await this.staleAtSendSite(operation, true)) continue;
-            if (this.options.holdsLease && !this.options.holdsLease()) continue;
+            if (this.options.holdsLease && !this.options.holdsLease()) {
+              // S2251 — the serving moved to another machine while an update rested here, and may stay there:
+              // the forward path replaces the row with one for that machine, in one store step.
+              if (restUntil(audit.operation.holdDetail) === null || !this.options.forwardRecovery) continue;
+              if (!await this.store.reserveRecoveryAttempt({ operationId: operation.record.operationId })) continue;
+              processed++;
+              const op = audit.operation, row: HeldOperationRow = { operationId: operation.record.operationId, originId: audit.record.originId, state: 'held', holdReason: op.holdReason ?? null,
+                holdDetail: op.holdDetail ?? null, preparedAt: op.preparedAt, deadlineAt: op.deadlineAt, executionOwnerMachineId: operation.record.executionOwnerMachineId ?? null,
+                destination: { accountId: operation.record.destination.accountId, chatId: operation.record.destination.chatId, topicId: operation.record.destination.topicId },
+                recovery: audit.recovery ?? null, expiryReportedAt: null, producerKind: operation.record.producerKind, firstPreparedAt: op.firstPreparedAt ?? null };
+              const outcome = await this.options.forwardRecovery(operation, row);
+              if (outcome === 'sent' || outcome === 'resolved') { recovered++; await this.noteForwardDelivery(row, operation); }
+              continue;
+            }
             // held-and-startup-parked-send-release §2 — re-admission keeps the durable lease-hold marker.
             if (!await this.store.readmitLeaseHold({ operationId: operation.record.operationId })) continue;
             this.#observedLeaseHolds.delete(operation.record.operationId);

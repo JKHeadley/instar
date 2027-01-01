@@ -202,6 +202,8 @@ export class TelegramOriginHoldError extends Error {
   custody?: 'this-machine-only';
   /** Set when Telegram refused the message for its topic (`telegram-400`): only the class, never its words. */
   topicRefusal?: TopicSendErrorClass;
+  /** S2251 — an update nobody asked for rests and goes out by itself at this time. */
+  goesOutAt?: number;
 }
 /** native-conversation-forwarded-advisory item 5 — an answer named a handed-back reply that is no
  * longer held (it expired, or was already replaced). Nothing is admitted and nothing is sent; the
