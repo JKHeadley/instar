@@ -108,6 +108,21 @@ describe('giving up a promise', () => {
     expect(await giveUp(promise(5, { topicId: undefined }))).toMatchObject({ outcome: 'applied' });
   });
 
+  it('shows later links and requires a reason and an owner for a second delay', async () => {
+    const id = promise(30, { answersMessages: ['8'], reviewDateCount: 1 });
+    expect(review.queue(50).items.find(item => item.id === id)?.answersMessages).toEqual(['8']);
+    const changeDay: ReviewDecision = { id, action: 'redate', date: inDays(3), reason: 'The shop has to send another copy' };
+    expect(await decide(changeDay)).toMatchObject({ refusal: 'second-date-needs-missing-and-who' });
+    expect(await decide({ ...changeDay, missing: 'the signed copy', who: 'the shop' })).toMatchObject({ outcome: 'applied' });
+  });
+
+  it('keeps a later linked request until the person ends it', async () => {
+    const id = promise(5, { answersMessages: ['8'] });
+    expect(await giveUp(id, { origin: 'neither', searched: 'the entire conversation' })).toMatchObject({ refusal: 'request-needs-proof-or-word' });
+    said(9, 'owner', 'Cancel the comparison', 1);
+    expect(await giveUp(id, { evidence: 'The comparison was cancelled', evidenceRef: { kind: 'message', ref: '9' } })).toMatchObject({ outcome: 'applied' });
+  });
+
   it('that a person asked for is refused, until their own later word ends it', async () => {
     const id = promise(5);
     said(7, 'owner', 'please compare the two lists', 5.1);
