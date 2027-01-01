@@ -176,6 +176,34 @@ describe('re-offers after a real problem', () => {
     expect(decide()).toEqual({ action: 'send', event: e });
   });
 
+  it('a reservation answered since is not sent again, whether the newer answer is a no or a yes', () => {
+    l.recordNo({ service: VOICE, shutdown: 'none', reason: 'cost', origin: 'first-offer' });
+    clock += 1000;
+    l.recordReofferPending(event());
+    expect(decide().action).toBe('resume');
+    clock += 1000;
+    l.recordNo({ service: VOICE, shutdown: 'none', reason: 'cost', origin: 'owner-surface' });
+    expect(decide()).toEqual({ action: 'none', why: 'nothing-waiting' });
+    // A later problem asks anew; a yes ends that one too.
+    clock += REOFFER_DAILY_WINDOW_MS;
+    l.recordReofferPending(event());
+    expect(decide().action).toBe('resume');
+    clock += 1000;
+    l.recordYes({ service: VOICE, origin: 'person-asked', offerTextHash: 'x', grantMachine: 'm_a', principal: '42' });
+    expect(decide()).toEqual({ action: 'none', why: 'nothing-waiting' });
+  });
+
+  it('a no whose time cannot be read ends a waiting reservation', () => {
+    l.recordNo({ service: VOICE, shutdown: 'none', reason: 'cost', origin: 'first-offer' });
+    clock += 1000;
+    const pending = l.recordReofferPending(event());
+    const seen = facts();
+    const withAt = (at: string | null) => nextReoffer([pending], RECOMMENDED_SERVICE_CATALOG, { ...seen, choice: (s) => ({ ...seen.choice(s), at }) }, clock).action;
+    expect(withAt(seen.choice(VOICE).at)).toBe('resume');
+    expect(withAt('not a time')).toBe('none');
+    expect(withAt(null)).toBe('none');
+  });
+
   it('an old problem never surfaces when the switch is turned on later, and an unavailable service never re-offers', () => {
     l.recordNo({ service: VOICE, shutdown: 'none', reason: 'cost', origin: 'first-offer' });
     clock += 1000;
@@ -194,17 +222,29 @@ describe('re-offers after a real problem', () => {
   });
 
   it('the words are fixed per kind, say why now, carry the yes link, and promise the next cool-off', () => {
-    const row = RECOMMENDED_SERVICE_CATALOG.find((r) => r.id === VOICE)!;
-    const text = renderReoffer('voice-unreadable', row, { linkBase: 'http://10.0.0.5:4042', choice: 'no', deliveredBefore: 0 });
-    expect(text.startsWith(PROBLEM_KINDS['voice-unreadable']!.why)).toBe(true);
+    const row = RECOMMENDED_SERVICE_CATALOG.find((r) => r.id === 'bitwarden')!;
+    const text = renderReoffer('secret-lost', row, { linkBase: 'http://10.0.0.5:4042', choice: 'no', deliveredBefore: 0 });
+    expect(text.startsWith(PROBLEM_KINDS['secret-lost']!.why)).toBe(true);
     expect(text).toContain(`You said no to ${row.name} earlier`);
-    expect(text).toContain('http://10.0.0.5:4042/dashboard/service-yes?service=voice-transcription (your PIN)');
+    expect(text).toContain('http://10.0.0.5:4042/dashboard/service-yes?service=bitwarden (your PIN)');
     expect(text).toContain('at least 90 days');
-    const later = renderReoffer('voice-unreadable', row, { linkBase: null, choice: 'unset', deliveredBefore: 2 });
+    const later = renderReoffer('secret-lost', row, { linkBase: null, choice: 'unset', deliveredBefore: 2 });
     expect(later).toContain('was on my list of services');
     expect(later).toContain('In your dashboard, open Settings, then What I’m allowed to do. Under Outside services, choose Yes or no and confirm with your PIN.');
     expect(later).toContain('at least 360 days');
     expect(() => renderReoffer('made-up', row, { linkBase: null, choice: 'no', deliveredBefore: 0 })).toThrow();
+  });
+
+  it('a voice note nobody could read leads to the free way on this computer, never to a provider, its price or the PIN', () => {
+    const row = RECOMMENDED_SERVICE_CATALOG.find((r) => r.id === VOICE)!;
+    const say = (choice: 'no' | 'unset', voiceInstallable: boolean) => renderReoffer('voice-unreadable', row, { linkBase: 'http://10.0.0.5:4042', choice, deliveredBefore: 0, voiceInstallable });
+    for (const text of [say('no', true), say('unset', true), say('unset', false)]) {
+      expect(text).toMatch(/[Ss]ay "set up voice notes"/);
+      expect(text).not.toMatch(/Groq|OpenAI|PIN|https?:|Cost/);
+    }
+    expect(say('unset', true)).toContain('for free on this computer');
+    expect(say('unset', false)).not.toContain('free');
+    expect(say('no', true)).toBe(`I can't read voice notes yet. Please write it to me, or say "set up voice notes".`);
   });
 });
 

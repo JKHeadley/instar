@@ -519,7 +519,8 @@ import { CoherenceJournalReader, InvalidCursorError } from '../core/CoherenceJou
 import { creditUsherOnOutbound } from '../core/UsherActedCorrelator.js';
 import { validateWriteToken, canPerformOperation } from '../core/StateWriteAuthority.js';
 import { DegradationReporter, compileFeaturePattern, FEATURE_PATTERN_MAX_CHARS } from '../monitoring/DegradationReporter.js';
-import { registerStoredTranscriptionKey, registerLocalTranscriptionEnabled, registerVoiceUnreadableListener, localTranscriptionEnabledFromConfig, describeVoiceTranscription, configuredVoiceProvider, VOICE_TRANSCRIPTION_SECRET } from '../core/VoiceTranscription.js';
+import { localTranscriberInstallable, resolveLocalTranscriber } from '../core/LocalVoiceTranscriber.js';
+import { canTranscribe, registerStoredTranscriptionKey, registerLocalTranscriptionEnabled, registerVoiceUnreadableListener, localTranscriptionEnabledFromConfig, describeVoiceTranscription, configuredVoiceProvider, VOICE_TRANSCRIPTION_SECRET } from '../core/VoiceTranscription.js';
 import { detectDoorPath, proveDoorSignedIn } from '../install/doors.js';
 import { withDoor, withoutDoor } from '../recommended/aiDoors.js';
 import { findUnresolvedSecrets, outageCounter } from '../recommended/reoffers.js';
@@ -21296,6 +21297,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     linkBase: () => {
       const tunnel = ctx.tunnel?.getExternalUrl?.('/') ?? null;
       return tunnel ? tunnel.replace(/\/+$/, '') : null; // a home-network address is a dead end away from home
+    },
+    voiceHere: () => {
+      const localOn = localTranscriptionEnabledFromConfig(ctx.config);
+      return { ready: canTranscribe({ explicit: configuredVoiceProvider(ctx.config), local: { noCache: true } }), installable: localOn && localTranscriberInstallable({ noCache: true }),
+        failing: localOn && resolveLocalTranscriber({ noCache: true }).state === 'failed' };
     },
     // The person's own words, in the one private chat the offers go to. A forwarded message holds somebody else's.
     ownMessages: () => {

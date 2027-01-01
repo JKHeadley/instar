@@ -10,6 +10,7 @@
 import crypto from 'node:crypto';
 import type { CatalogRow } from './catalog.js';
 import { isServiceAvailable } from './catalog.js';
+import { VOICE_SERVICE } from './offerChoice.js';
 import type { EffectiveChoice, OfferState } from './RecommendedServicesLedger.js';
 
 export interface OfferCandidateFacts {
@@ -107,14 +108,15 @@ export const SHOW_ALL = 'show-all';
  * leaves the machine and the cost are not in it; those follow on demand (renderOfferList). It carries no
  * address, since one that works only at home is a dead end.
  */
-export function renderShortOffers(lines: readonly string[]): string {
-  if (!lines.length) return 'There are a few extras I can set up for you, such as email or voice notes. Say "show all" to see them.';
+export function renderShortOffers(lines: readonly string[], voiceOpen = true): string {
+  if (!lines.length) return `There are a few extras I can set up for you, such as email${voiceOpen ? ' or voice notes' : ''}. Say "show all" to see them.`;
   return `${lines.join('\n')}\n\nSay which one, and I'll show what it needs. Say "show all" for the rest.`;
 }
 
 /** Every open service, one line each: with all their details the message would be longer than Telegram takes. */
-export function renderAllOffers(rows: readonly CatalogRow[]): string {
-  return `${rows.map((row) => `• ${row.name}: ${row.benefit}`).join('\n')}\n\nSay which one, and I'll show what it needs.`;
+export function renderAllOffers(rows: readonly CatalogRow[], voiceInstallable = false): string {
+  const line = (row: CatalogRow) => row.id === VOICE_SERVICE && voiceInstallable ? 'Voice notes: I can set up free transcription on this computer.' : `${row.name}: ${row.benefit}`;
+  return `${rows.map((row) => `• ${line(row)}`).join('\n')}\n\nSay which one, and I'll show what it needs.`;
 }
 
 export function newListId(): string {

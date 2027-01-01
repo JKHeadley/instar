@@ -55,6 +55,18 @@ describe('the email-v1 recipe', () => {
     expect(brief).toMatch(/never put it on a command line/);
     expect(brief).toMatch(/Only their explicit yes in this topic lets you turn it on/);
   });
+  it('shows the terms with the choice of Resend and never counts the yes to email as a yes to them', () => {
+    const brief = recipe.brief({ port: 4040 });
+    const [choices, signup] = brief.split('\nA. Resend, as of ');
+    const resend = choices.split('\nA. ')[1].split('\nB. ')[0];
+    for (const part of ['read them first, today', 'give the link to them', 'what stands out', 'choosing A means they accept them', 'show them the terms, don\'t sign up']) expect(resend).toContain(part);
+    expect(choices.split('\nB. ')[1]).not.toMatch(/terms/i);
+    const before = signup.split('sign up at resend.com')[0];
+    expect(before).toContain('the rule on terms below applies before you sign up');
+    expect(before).toContain('Their yes to email alone does not count');
+    expect(brief).not.toMatch(/terms[^.]*(said yes to|confirm page)/i);
+    expect(choices + before).not.toMatch(/(lasting|standing)[^.]* yes/i);
+  });
   it('the key route: refuses a recipient, a shape B login that is not the typed address, and writes the split secrets', () => {
     const deps = (secrets: Record<string, string>): RecipeDeps => ({ readSecret: (n) => secrets[n] ?? null });
     expect(recipe.prepareKey!(JSON.stringify({ shape: 'A', transport: 'resend', secret: 'k', recipient: 'x@y.com' }), deps({ email_recipient: OWNER }))).toEqual({ error: 'recipient-not-accepted' });

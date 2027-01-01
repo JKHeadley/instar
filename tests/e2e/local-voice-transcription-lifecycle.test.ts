@@ -29,6 +29,8 @@ import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { resetLocalTranscriberState } from '../../src/core/LocalVoiceTranscriber.js';
 import { resetVoiceTranscriptionState } from '../../src/core/VoiceTranscription.js';
 import { useHermeticMediaDisk } from '../helpers/hermeticMediaDisk.js';
+import { RecommendedServicesLedger } from '../../src/recommended/RecommendedServicesLedger.js';
+import type { MachineKeyLookup, MachineSigner } from '../../src/core/AppRecordSignatures.js';
 
 const HOST = 'echo-voice-e2e.example.dev';
 const REAL_SPEECH_STDOUT = path.resolve(__dirname, '../fixtures/voice/whisper-cli-1.9.5-speech.stdout');
@@ -41,6 +43,11 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/local-voice-transcription-lifecycle.test.ts' });
 });
 
+const { privateKey } = crypto.generateKeyPairSync('ed25519');
+const signer: MachineSigner = {
+  machineId: () => 'm_e2e', signerKeyHash: () => 'h',
+  sign: (p: string) => ({ machineId: 'm_e2e', signerKeyHash: 'h', sig: crypto.sign(null, Buffer.from(p), privateKey).toString('base64') }) as ReturnType<MachineSigner['sign']>,
+};
 const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
 const rid = () => `${Date.now()}-${crypto.randomUUID()}`;
 
@@ -104,7 +111,8 @@ async function boot() {
   sessionManager.spawnInteractiveSession = async (message: string) => { spawned.push(message); return 'app-session-1'; };
   sessionManager.injectMessage = () => true;
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel });
+  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), tunnel,
+    recommendedServicesLedger: new RecommendedServicesLedger({ stateDir, signer, keyLookup: (() => ({ status: 'unknown' })) as unknown as MachineKeyLookup }) });
   servers.push(server);
   useHermeticMediaDisk(server); // the host's free space must not decide the result
   return { server, dir, spawned };
@@ -182,6 +190,21 @@ describe('on-machine voice transcription — production wiring', () => {
     expect(after.body.local.state).toBe('proven');
   });
 
+  it('everything is installed and the last run failed: nobody is offered a download, the agent is sent to the reason', async () => {
+    const fakesRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-fakes-'));
+    dirs.push(fakesRoot);
+    installFakes(fakesRoot, true);
+    fs.writeFileSync(path.join(fakesRoot, 'bin', 'whisper-cli'), '#!/bin/sh\nexit 3\n', { mode: 0o755 });
+    const { server, spawned } = await boot();
+    await sendVoiceNote(server, spawned);
+    const ask = (p: string, body: object) => request(server.getApp()).post(p).set('Authorization', 'Bearer e2e-token').set('X-Instar-Request', '1').send(body);
+    const status = await request(server.getApp()).get('/voice-transcription').set('Authorization', 'Bearer e2e-token');
+    expect(status.body.local.state).toBe('failed');
+    const shown = await ask('/recommended-services/show', { service: 'voice-transcription' });
+    expect(shown.body).toEqual({ sent: false, reason: 'voice-notes-fail-here', next: expect.stringContaining('GET /voice-transcription') });
+    expect(shown.status).toBe(200);
+  });
+
   it('with no model installed, the voice note arrives with the plain missing-pieces reason', async () => {
     const fakesRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-fakes-'));
     dirs.push(fakesRoot);
@@ -190,6 +213,10 @@ describe('on-machine voice transcription — production wiring', () => {
     const status = await request(server.getApp()).get('/voice-transcription').set('Authorization', 'Bearer e2e-token');
     expect(status.body.active).toBeNull();
     expect(status.body.local.missing).toEqual(['a whisper model file']);
+    // Only the model is missing, so the person is led to the free way and not to a service with an account.
+    const asked = await request(server.getApp()).post('/recommended-services/show').set('Authorization', 'Bearer e2e-token').set('X-Instar-Request', '1').send({ service: 'voice-transcription' });
+    expect(asked.body).toMatchObject({ sent: false, reason: 'free-way-first' });
+    expect(asked.status).toBe(200);
     const { msg } = await sendVoiceNote(server, spawned);
     expect(msg).toMatch(/\[voice:[^\]]+\] \(transcription unavailable: the free on-machine transcriber \(whisper\.cpp\) needs a whisper model file, and no transcription service is set up; the audio file is at that path\)/);
   });

@@ -183,6 +183,14 @@ function found(opts: LocalDetectOptions): Found {
   return f;
 }
 
+/** Can what is missing here be put in without a person at this computer: only the model file, or Homebrew is there for the programs. File checks only. */
+export function localTranscriberInstallable(opts: LocalDetectOptions = {}): boolean {
+  const f = found(opts);
+  const env = opts.env ?? process.env;
+  if (f.binary && f.ffmpeg && f.model) return false; // nothing is missing: a run that failed needs a repair, not a download
+  return (!!f.binary && !!f.ffmpeg) || findProgram(['brew'], undefined, env, opts.fixedDirs ?? defaultFixedDirs(opts.homeDir ?? os.homedir())) !== null;
+}
+
 /** What is installed and whether a run may be tried now. Never starts a process. */
 export function resolveLocalTranscriber(opts: LocalDetectOptions = {}): LocalTranscriberInfo {
   const now = (opts.now ?? Date.now)();

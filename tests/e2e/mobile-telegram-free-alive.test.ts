@@ -272,6 +272,9 @@ describe('pairing and push without Telegram — production wiring', () => {
     // 8. The owner said no to a service, then meets the problem it fixes: after the next start the
     // question stands once in the private conversation, through the server's own wiring, and the no stands.
     const voice = 'voice-transcription';
+    // Nothing reads voice notes here, whatever the computer that runs this has installed.
+    for (const name of ['GROQ_API_KEY', 'OPENAI_API_KEY', 'INSTAR_WHISPER_MODEL']) vi.stubEnv(name, '');
+    vi.stubEnv('XDG_DATA_HOME', path.join(dir, 'no-models'));
     choices(stateDir, () => new Date(Date.now() - 1000)).recordNo({ service: voice, shutdown: 'none', reason: 'cost', origin: 'first-offer' });
     reportVoiceUnreadable('app');
     expect(choices(stateDir).reofferRows('owner').map(row => row.state)).toEqual(['event']);
@@ -281,9 +284,29 @@ describe('pairing and push without Telegram — production wiring', () => {
     const asked = () => choices(stateDir).reofferRows('owner').filter(row => row.state === 'offered');
     await waitFor(() => asked().length > 0, 5_000);
     expect(asked()).toHaveLength(1);
-    const questions = again.server.appConversations!.store.browseMessages(key, null, 20).messages.filter(m => m.text?.includes('You said no to'));
+    const questions = again.server.appConversations!.store.browseMessages(key, null, 20).messages.filter(m => m.text?.includes('Please write it to me, or say "set up voice notes"'));
     expect(questions.map(m => m.messageId)).toEqual([asked()[0]!.messageId]);
     expect(choices(stateDir).effective(voice).choice).toBe('no');
+
+    // 9. Such a question arrived, its record was lost, and the owner said no again: the next start records the
+    // delivery, so the rest period holds, and asks nothing.
+    const vault = 'bitwarden';
+    const book = choices(stateDir, () => new Date(Date.now() - 1000));
+    book.recordNo({ service: vault, shutdown: 'none', reason: 'cost', origin: 'first-offer' });
+    const problem = book.recordReofferEvent({ service: vault, owner: 'owner', kind: 'secret-lost', evidenceRef: 'start' });
+    book.recordReofferPending(problem);
+    const arrived = appOfferDestination(again.server.appConversations!, again.server.mobilePairing!)!.send('A question about the vault.', 'reoffer-' + problem.eventId);
+    expect(arrived).toBeTruthy();
+    choices(stateDir).recordNo({ service: vault, shutdown: 'none', reason: 'cost', origin: 'owner-surface' });
+    servers.splice(servers.indexOf(again.server), 1);
+    await again.server.stop();
+    const third = await boot(undefined, dir);
+    await waitFor(() => asked().some(row => row.service === vault), 5_000);
+    expect(asked().find(row => row.service === vault)!.messageId).toBe(arrived);
+    const later = third.server.appConversations!.store.browseMessages(key, null, 50).messages.map(m => m.text ?? '');
+    expect(later.filter(text => text.includes('You said no to'))).toEqual([]);
+    expect(later.filter(text => text.includes('say "set up voice notes"'))).toHaveLength(1);
+    vi.unstubAllEnvs();
   });
 
   it('keeps the Telegram path when a Telegram adapter knows its owner (the production owner check)', async () => {

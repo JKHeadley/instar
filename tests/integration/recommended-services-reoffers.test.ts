@@ -240,6 +240,30 @@ describe('recommended services: re-offers after a real problem', () => {
     expect(sent).toEqual([]);
   });
 
+  it('records an app follow-up that arrived, although the person has answered since, so the rest period holds', async () => {
+    const saved = new Map<string, string>();
+    const send = vi.fn((_text: string, key: string) => { saved.set(key, 'am-stored'); return 'am-stored'; });
+    build({ owner: () => null, appOffer: () => ({ send }), appListReceipt: key => saved.get(key) ?? null });
+    refuse();
+    const full = () => { throw Error('disk full'); };
+    vi.spyOn(ledger, 'recordReofferDelivered').mockImplementationOnce(full).mockImplementationOnce(full);
+    handle.recordProblem('voice-unreadable', 'app');
+    await tick!();
+    clock += 60_000;
+    refuse();
+    clock += OFFER_RESEND_AFTER_MS + 1;
+    await tick!();
+    expect(ledger.reofferRows('owner').map(r => r.state)).toEqual(['event', 'pending']);
+    clock += OFFER_RESEND_AFTER_MS + 1;
+    await tick!();
+    expect(ledger.reofferRows('owner').find(r => r.state === 'offered')?.messageId).toBe('am-stored');
+    clock += 2 * 86_400_000;
+    handle.recordProblem('voice-unreadable', 'app');
+    await tick!();
+    expect(ledger.reofferRows('owner').filter(r => r.state === 'event')).toHaveLength(2);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it('holds the follow-up when the app owner becomes unclear before sending', async () => {
     let privateChat = true;
     const send = vi.fn(() => 'am-hidden');
@@ -273,11 +297,24 @@ describe('recommended services: re-offers after a real problem', () => {
     clock += OFFER_RESEND_AFTER_MS + 1;
     await tick!();
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.text).toContain('/dashboard/service-yes?service=voice-transcription');
+    expect(sent[0]!.text).toMatch(/[Ss]ay "set up voice notes"/);
     expect(ledger.reofferRows('42').map(r => r.state)).toEqual(['event', 'pending', 'offered']);
     expect(ledger.reofferRows('owner')).toEqual([]);
     expect(lists).toHaveLength(1);
-    expect(lists[0]).toContain('I can set up voice notes here.');
+    expect(lists[0]).toContain("I can't read voice notes yet. I can set that up on this computer for free.");
+  });
+
+  it('once voice notes are read here, a waiting question about them is not sent and holds up no other problem', async () => {
+    let ready = false;
+    build({ voiceHere: () => ({ ready, installable: true }) });
+    ledger.recordNo({ service: 'bitwarden', shutdown: 'none', reason: 'cost', origin: 'first-offer' });
+    refuse();
+    handle.recordProblem('voice-unreadable', 'telegram');
+    clock += 1000;
+    handle.recordProblem('secret-lost', 'start');
+    ready = true;
+    await tick!();
+    expect(sent.map((s) => s.text)).toEqual([expect.stringContaining('saved passwords or keys is missing')]);
   });
 
   it('a problem after a no is sent once, pending before and offered from the message id, and the no stands', async () => {
@@ -289,8 +326,7 @@ describe('recommended services: re-offers after a real problem', () => {
     await tick!();
     expect(sent).toHaveLength(1);
     expect(sent[0]!.buttons).toEqual([]);
-    expect(sent[0]!.text).toContain("couldn't turn into text");
-    expect(sent[0]!.text).toContain('/dashboard/service-yes?service=voice-transcription');
+    expect(sent[0]!.text).toMatch(/[Ss]ay "set up voice notes"/);
     const rows = ledger.reofferRows('42');
     expect(rows.map((r) => r.state)).toEqual(['event', 'pending', 'offered']);
     expect(rows[2]!.messageId).toBe('901');

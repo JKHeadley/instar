@@ -16,9 +16,9 @@ import type { Request, Response, Router } from 'express';
 import { parseCloudflareSecret } from '../recommended/cloudflareDomain.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { NO_REASONS, OFFER_LIST_EVERY_MS, type NoReason, type RecommendedServicesLedger, type ReofferRow } from '../recommended/RecommendedServicesLedger.js';
-import { EVENT_FRESH_MS, isDuplicateEvent, noteOutage, serviceForProblem, isProblemKind, nextReoffer, renderReoffer, type ReofferFacts } from '../recommended/reoffers.js';
+import { EVENT_FRESH_MS, isDuplicateEvent, noteOutage, serviceForProblem, isProblemKind, liveReservations, nextReoffer, renderReoffer, type ReofferFacts } from '../recommended/reoffers.js';
 import { SHOW_ALL, newListId, offerCandidates, renderAllOffers, renderOfferList, renderShortOffers } from '../recommended/offerList.js';
-import { MAX_OFFERS, OFFER_LINES } from '../recommended/offerChoice.js';
+import { MAX_OFFERS, OFFER_LINES, VOICE_LINE_UNSURE, VOICE_SERVICE, type VoiceHere } from '../recommended/offerChoice.js';
 import { OfferTapStore } from '../recommended/offerTaps.js';
 import { RECOMMENDED_SERVICE_CATALOG, isServiceAvailable, offerTextHash, type CatalogRow } from '../recommended/catalog.js';
 import { ConfirmTokenStore, ConfirmTokensFullError } from '../recommended/confirmTokens.js';
@@ -40,6 +40,9 @@ import { RECOMMENDED_SERVICE_IDS } from '../recommended/serviceIds.js';
 export const PUBLIC_PAUSED_MESSAGE = 'Too many wrong PINs have been tried, so this page is paused for a few minutes. If you are the owner, open it in a browser that still remembers your dashboard sign-in, or on the computer I run on, or try again in a few minutes.';
 /** SEC-135: the refusal on the marker and local paths, which reveal nothing to a stranger. */
 export const OWN_PAUSED_MESSAGE = 'Too many wrong PINs from this browser. Wait a few minutes and try again.';
+
+/** Nothing to offer about voice notes: they are read here, or what is installed needs a repair. */
+const voiceSettled = (voice: VoiceHere | undefined): boolean => !!voice && (voice.ready || !!voice.failing);
 
 export interface RecommendedServiceRouteDeps {
   ledger: () => RecommendedServicesLedger | null;
@@ -148,6 +151,8 @@ export interface RecommendedServiceRouteDeps {
   sendOfferList?: (text: string, buttons: Array<{ text: string; data: string }>) => Promise<string | number | null>;
   /** The owner's own messages in the one private chat the offers go to, oldest first, and the id of the newest; null when they can't be read. */
   ownMessages?: () => { texts: string[]; newest: string } | null;
+  /** Voice notes on this machine, read fresh: silent where they are read already, the free way first where they are not. */
+  voiceHere?: () => VoiceHere;
   /** Names the open services those messages ask for. Throws when there is no usable answer. */
   chooseOffers?: (rows: readonly CatalogRow[], texts: readonly string[]) => Promise<string[]>;
   /** The address the person can open the confirm page at from anywhere, or null when there is none. */
@@ -633,7 +638,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
         const state = ledger.offerState(service, owner, nowMs);
         return state === 'pending' && idle.has(service) ? 'none' : state;
       };
-      const openNow = () => offerCandidates(catalog, (row) => ({ choice: ledger.effective(row.id), offer: offerNow(row.id), inUse: !!readSetupStates(deps.stateDir)[row.id]?.inUse }));
+      const openNow = () => offerCandidates(catalog, (row) => ({ choice: ledger.effective(row.id), offer: offerNow(row.id), inUse: !!readSetupStates(deps.stateDir)[row.id]?.inUse || (row.id === VOICE_SERVICE && voiceSettled(deps.voiceHere?.())) }));
       const candidates = openNow();
       const own = deps.ownMessages?.() ?? null;
       if (!candidates.length || !own || !deps.chooseOffers) return;
@@ -683,7 +688,9 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     }
     if (!reach() || offerOwner(ledger) !== owner) return;
     const app = deps.appOffer?.();
-    const text = renderShortOffers(rows.map((row) => OFFER_LINES[row.id]?.line ?? row.benefit));
+    const voice = deps.voiceHere?.();
+    const text = renderShortOffers(rows.map((row) => row.id === VOICE_SERVICE && voice && !voice.installable ? VOICE_LINE_UNSURE : OFFER_LINES[row.id]?.line ?? row.benefit),
+      !voiceSettled(voice) && ledger.effective(VOICE_SERVICE).choice === 'unset');
     let messageId: string | number | null = null;
     let stored: string | null = null;
     try {
@@ -938,6 +945,10 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       report('Count an address outage', err, 'This outage is not counted; the next one is.', 'RecommendedServices.reoffer', 'No re-offer goes out on this path; the choice is unchanged.');
     }
   };
+  const recordDelivered = (ledger: RecommendedServicesLedger, pending: ReofferRow, messageId: string | number): void => {
+    ledger.recordReofferDelivered(pending, messageId);
+    featureEvidence.record('recommendedServices.reoffers', { kind: 'fired', reason: `asked again: ${pending.kind}` });
+  };
   let lastReofferAttemptAt = 0;
   let reoffering = false;
   const maybeReoffer = async (ledger: RecommendedServicesLedger, nowMs: number): Promise<void> => {
@@ -949,7 +960,20 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     if (nowMs - lastReofferAttemptAt < OFFER_RESEND_AFTER_MS) return;
     reoffering = true;
     try {
-      const rows = followUps(ledger, owner);
+      let rows = followUps(ledger, owner);
+      // The app may hold a follow-up whose delivery was never recorded. Record that first: an answer given since
+      // ends the resend, but the rest period after a delivery still counts.
+      try {
+        for (const r of liveReservations(rows, nowMs).inFlight) {
+          const shown = r.eventRef ? deps.appListReceipt?.('reoffer-' + r.eventRef) : null;
+          if (shown) recordDelivered(ledger, r, shown);
+        }
+      } catch (err) { // @silent-fallback-ok — reported through report(), and nothing is sent on this path
+        lastReofferAttemptAt = nowMs;
+        report('Record the delivered re-offer', err, 'Nothing is sent now; the record is tried again later.', 'RecommendedServices.reoffer', 'No re-offer goes out on this path; the choice is unchanged.');
+        return;
+      }
+      rows = followUps(ledger, owner);
       const firstOwner = offerOwner(ledger) ?? owner;
       const facts: ReofferFacts = {
         choice: (service) => ledger.effective(service),
@@ -959,6 +983,9 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
           return ats.length ? Math.max(...ats) : null;
         },
       };
+      const voice = deps.voiceHere?.();
+      // Voice notes are read here by now, or need a repair and no offer: what waits about them must not hold up another problem.
+      if (voiceSettled(voice)) rows = rows.filter((r) => r.service !== VOICE_SERVICE || r.state === 'offered');
       const decision = nextReoffer(rows, catalog, facts, nowMs);
       if (decision.action === 'none') return;
       lastReofferAttemptAt = nowMs;
@@ -976,7 +1003,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       const row = catalog.find((r) => r.id === pending.service);
       if (!row) return;
       const deliveredBefore = rows.filter((r) => r.state === 'offered' && r.kind === pending.kind && r.service === pending.service).length;
-      const text = renderReoffer(pending.kind, row, { linkBase: deps.linkBase?.() ?? null, choice: ledger.effective(row.id).choice, deliveredBefore });
+      const text = renderReoffer(pending.kind, row, { linkBase: deps.linkBase?.() ?? null, choice: ledger.effective(row.id).choice, deliveredBefore, voiceInstallable: voice?.installable });
       let messageId: string | number | null = null;
       try {
         if (!pending.eventRef) return;
@@ -989,8 +1016,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       }
       if (messageId === null || messageId === undefined || messageId === '') return;
       try {
-        ledger.recordReofferDelivered(pending, messageId);
-        featureEvidence.record('recommendedServices.reoffers', { kind: 'fired', reason: `asked again: ${pending.kind}` });
+        recordDelivered(ledger, pending, messageId);
       } catch (err) {
         report('Record the delivered re-offer', err, 'The re-offer was sent; the record is missing, so one repeat is possible.', 'RecommendedServices.reoffer', 'No re-offer goes out on this path; the choice is unchanged.');
       }
@@ -1047,8 +1073,17 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
       res.status(403).json({ error: 'X-Instar-Request: 1 required' });
       return;
     }
-    const id = (req.body as { service?: unknown } | undefined)?.service;
-    const rows = catalog.filter((row) => isServiceAvailable(row) && (id === undefined ? ledger.effective(row.id).choice === 'unset' : row.id === id));
+    const { service: id, otherWays } = (req.body ?? {}) as { service?: unknown; otherWays?: unknown };
+    const voice = deps.voiceHere?.();
+    if (id === VOICE_SERVICE && voice && otherWays !== true && (voiceSettled(voice) || voice.installable)) {
+      // The free way needs no page and no PIN; its size is only known on this computer, so the agent says it.
+      const [reason, next] = voice.ready ? ['voice-notes-work-here', 'Tell the person that voice notes work here, and ask them to send the note again.']
+        : voice.failing ? ['voice-notes-fail-here', 'Everything is installed, but the last run failed. Read the reason in GET /voice-transcription, repair it, and tell the person in one sentence.']
+          : ['free-way-first', 'Set it up on this computer as "Voice messages and transcription" in your instructions says. For the services with an account, send {"service":"voice-transcription","otherWays":true}.'];
+      res.json({ sent: false, reason, next });
+      return;
+    }
+    const rows = catalog.filter((row) => isServiceAvailable(row) && (id === undefined ? ledger.effective(row.id).choice === 'unset' && !(row.id === VOICE_SERVICE && voiceSettled(voice)) : row.id === id));
     if (id !== undefined && !rows.length) {
       res.status(404).json({ error: 'unknown-service' });
       return;
@@ -1071,7 +1106,7 @@ export function registerRecommendedServiceRoutes(router: Router, deps: Recommend
     const listId = newListId();
     const linkBase = deps.linkBase?.() ?? null;
     const app = deps.appOffer?.();
-    const rendered = id === undefined ? { text: renderAllOffers(rows), buttons: [], taps: [] }
+    const rendered = id === undefined ? { text: renderAllOffers(rows, voice?.installable), buttons: [], taps: [] }
       : renderOfferList(rows, { listId, linkBase, hasAddress: linkBase !== null, now: nowMs, app: !!app });
     try {
       const messageId = app ? app.send(rendered.text, listId) : await deps.sendOfferList?.(rendered.text, rendered.buttons);

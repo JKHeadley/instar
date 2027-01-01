@@ -167,7 +167,7 @@ export type ReofferDecision =
 const ms = (iso: string): number => Date.parse(iso);
 
 /** Delivered re-offers, and reservations still in flight, for an owner. */
-function liveReservations(rows: readonly ReofferRow[], nowMs: number): { delivered: ReofferRow[]; inFlight: ReofferRow[] } {
+export function liveReservations(rows: readonly ReofferRow[], nowMs: number): { delivered: ReofferRow[]; inFlight: ReofferRow[] } {
   const delivered = rows.filter((r) => r.state === 'offered');
   const deliveredRefs = new Set(delivered.map((r) => r.eventRef));
   const inFlight = rows.filter((r) => r.state === 'pending' && !deliveredRefs.has(r.eventRef) && nowMs - ms(r.at) < REOFFER_PENDING_TTL_MS);
@@ -202,14 +202,25 @@ export function eventBlock(event: ReofferRow, rows: readonly ReofferRow[], catal
   return null;
 }
 
+/** Why a reservation may no longer be sent, or null when it may: an answer given after it was made ends it. */
+export function pendingBlock(pending: ReofferRow, facts: ReofferFacts): string | null {
+  const choice = facts.choice(pending.service);
+  if (choice.choice === 'unset') return null;
+  if (choice.choice === 'yes') return 'not-refused';
+  // Only a no known to be older leaves the retry standing: an unreadable time counts as a newer answer.
+  return choice.at !== null && ms(choice.at) < ms(pending.at) ? null : 'before-the-no';
+}
+
 /**
  * What the lease holder does now for one owner: resend a reservation still in flight, send the oldest eligible
  * problem, or nothing. `rows` are this owner's re-offer rows.
  */
 export function nextReoffer(rows: readonly ReofferRow[], catalog: readonly CatalogRow[], facts: ReofferFacts, nowMs: number): ReofferDecision {
   const { delivered, inFlight } = liveReservations(rows, nowMs);
-  if (inFlight.length) {
-    return { action: 'resume', pending: [...inFlight].sort((a, b) => ms(a.at) - ms(b.at))[0]! };
+  // One that was answered since is left to expire; its problem is older than the answer, so it can't ask again either.
+  const resumable = inFlight.filter((r) => pendingBlock(r, facts) === null);
+  if (resumable.length) {
+    return { action: 'resume', pending: [...resumable].sort((a, b) => ms(a.at) - ms(b.at))[0]! };
   }
   const events = rows.filter((r) => r.state === 'event').sort((a, b) => ms(a.at) - ms(b.at) || (a.eventId < b.eventId ? -1 : 1));
   const eligible = events.find((e) => eventBlock(e, rows, catalog, facts, nowMs) === null);
@@ -227,9 +238,16 @@ export function isDuplicateEvent(rows: readonly ReofferRow[], kind: string, nowM
  * The re-offer message: why now, from the kind's fixed words; the service's facts; how to say yes; and that a no
  * stands with nothing to do. No buttons: the choice is already made, and a re-offer never changes it.
  */
-export function renderReoffer(kind: string, row: CatalogRow, opts: { linkBase: string | null; choice: EffectiveChoice['choice']; deliveredBefore: number }): string {
+export function renderReoffer(kind: string, row: CatalogRow, opts: { linkBase: string | null; choice: EffectiveChoice['choice']; deliveredBefore: number; voiceInstallable?: boolean }): string {
   const problem = PROBLEM_KINDS[kind];
   if (!problem) throw new Error(`recommended-services: no template for problem kind ${kind}`);
+  if (kind === 'voice-unreadable') {
+    // The free way on this computer, never a provider with its price. After a no it is an answer, not an offer.
+    if (opts.choice === 'no') return `I can't read voice notes yet. Please write it to me, or say "set up voice notes".`;
+    return opts.voiceInstallable
+      ? `I couldn't read your voice note. I can set up transcription for free on this computer without sending your audio to another service. Say "set up voice notes" to start. I'll tell you the download size first. Say "other ways" to see alternatives.`
+      : `I couldn't read your voice note. Say "set up voice notes" and I'll check what this computer needs.`;
+  }
   const earlier = opts.choice === 'no'
     ? `You said no to ${row.name} earlier, and this is the problem it fixes, so I'm asking once more.`
     : `${row.name} was on my list of services, and this is the problem it fixes, so I'm asking once more.`;

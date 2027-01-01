@@ -13,11 +13,19 @@ export const MAX_OFFERS = 3;
 const MAX_MESSAGES = 20;
 const MAX_CHARS = 4_000;
 
+/** The voice service, and what a person reads about it: the free way on this computer comes first. */
+export const VOICE_SERVICE = 'voice-transcription';
+export const VOICE_LINE = "I can't read voice notes yet. I can set that up on this computer for free.";
+/** The same where nobody has made sure that this computer can do it, so nothing is promised. */
+export const VOICE_LINE_UNSURE = "I can't read voice notes yet. I can show you how to set that up.";
+/** Voice notes on this machine: `ready`, they are read already; `installable`, the free way can be put in; `failing`, it is all there and its last run failed. */
+export interface VoiceHere { ready: boolean; installable: boolean; failing?: boolean }
+
 /** One line and its button per service. A service without a line stays under "Show all". */
 export const OFFER_LINES: Readonly<Record<string, { line: string; button: string; meets: string }>> = Object.freeze({
   email: { line: 'I can send the report to your inbox.', button: 'Set up email', meets: 'a report delivered by email' },
   telegram: { line: 'I can bring this conversation to Telegram.', button: 'Connect Telegram', meets: 'using Telegram for this chat' },
-  'voice-transcription': { line: 'I can set up voice notes here.', button: 'Review voice setup', meets: 'sending voice notes' },
+  'voice-transcription': { line: VOICE_LINE, button: 'Set it up', meets: 'sending voice notes' },
   tailscale: { line: 'I can connect your computers privately, with a service called Tailscale.', button: 'Review connection', meets: 'a private connection between their own computers' },
   'cloudflare-domain': { line: 'I can use your domain so the address stays the same.', button: 'Review domain', meets: 'an address for reaching this assistant that never changes, on a domain the person owns (not help with their own website)' },
   bitwarden: { line: 'I can keep the passwords I use in Bitwarden.', button: 'Review vault', meets: 'a separate vault for the passwords the assistant uses' },

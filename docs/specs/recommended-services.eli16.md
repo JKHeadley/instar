@@ -43,6 +43,10 @@ The confirm page takes either answer, with your PIN. A no stops the agent settin
 
 The groundwork can tell when a platform first accepted a reply, but that reply might only be a quick "got it", not useful work. A reply sent from another machine may not be seen by the machine that would send the offer. WhatsApp cannot confirm delivery yet. On a new agent your phone can confirm that it displayed a reply in a private app conversation. Without an owner Telegram topic, the list can arrive there. You choose what to set up on the dashboard with your PIN. These values also stay on one machine for now. The list is on for new agents with these limits, so it can follow a quick "got it", and it does not come where delivery cannot be proven. One setting, `recommendedServices.offers.enabled` set to false, turns it off.
 
+## Voice notes: the free way first
+
+An agent that can't read voice notes says so in one sentence and offers to set that up on your computer for free. No account, no page and no PIN are needed, because nothing leaves the computer. You say yes to voice notes, the agent tells you how big the download is, and starts. The services with an account stay available when you ask for the other ways, with their cost and your PIN as before. An agent that already reads voice notes doesn't mention any of this. If you say no, it isn't offered again.
+
 ## Stopping setup
 
 If you stop a setup session, by an emergency stop or by ending it from the dashboard, it stays stopped. The regular check won't restart it. A plain reply in that conversation brings it back, and so does saying yes again on the service's page.

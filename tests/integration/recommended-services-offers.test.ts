@@ -365,6 +365,53 @@ describe('recommended services: the first list', () => {
     expect(sent[1]!.buttons).toEqual([]);
   });
 
+  it('voice notes: the free way comes first and needs no page; where they are read already nothing speaks of them', async () => {
+    const voice = 'voice-transcription';
+    let here = { ready: false, installable: true };
+    const app = build({ voiceHere: () => here });
+    // Asked for by name: no provider and no PIN page, unless the person asks for the other ways.
+    expect((await show(app, 200, { service: voice })).body).toMatchObject({ sent: false, reason: 'free-way-first' });
+    expect(sent).toEqual([]);
+    expect(ledger.offerState(voice, '42')).toBe('none');
+    await show(app, 200, { service: voice, otherWays: true });
+    expect(sent[0]!.text).toContain('Groq');
+    clock += SHOW_EVERY_MS;
+    await show(app, 200);
+    expect(sent[1]!.text).toContain('• Voice notes: I can set up free transcription on this computer.');
+    // A computer nobody has made sure of: nothing is promised, and the page with the services is all there is.
+    here = { ready: false, installable: false };
+    clock += SHOW_EVERY_MS;
+    expect((await show(app, 200, { service: voice })).body.sent).toBe(true);
+    here = { ready: true, installable: true };
+    clock += SHOW_EVERY_MS;
+    expect((await show(app, 200, { service: voice })).body).toEqual({ sent: false, reason: 'voice-notes-work-here', next: expect.stringContaining('send the note again') });
+    expect((await show(app, 200)).body.services).toEqual(available.filter((id) => id !== voice));
+  });
+
+  it.each([
+    ['this computer can do it', { ready: false, installable: true }, "I can't read voice notes yet. I can set that up on this computer for free."],
+    ['nobody has made sure of that', { ready: false, installable: false }, "I can't read voice notes yet. I can show you how to set that up."],
+    ['they are read already', { ready: true, installable: true }, null],
+    ['all is installed but fails', { ready: false, installable: false, failing: true }, null],
+  ])('a person who asks for voice notes, and %s', async (_name, here, line) => {
+    build({ voiceHere: () => here });
+    ready();
+    wanted = ['voice-transcription'];
+    await tick!();
+    expect(sent.map((s) => s.text.split('\n')[0])).toEqual(line === null ? [] : [line]);
+  });
+
+  it('the general line names voice notes only while they are still open here', async () => {
+    wanted = [];
+    build({ voiceHere: () => ({ ready: true, installable: true }) });
+    ready();
+    clock = Date.now() + 1000;
+    await tick!();
+    clock += 7 * 86_400_000 + OFFER_RESEND_AFTER_MS;
+    await tick!();
+    expect(sent.map((s) => s.text)).toEqual(['There are a few extras I can set up for you, such as email. Say "show all" to see them.']);
+  });
+
   it('a long list an older version never delivered is not sent in pieces; only what was asked for goes out', async () => {
     build();
     ready();
