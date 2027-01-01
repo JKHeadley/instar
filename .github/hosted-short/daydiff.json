@@ -1,0 +1,1 @@
+{"rows": [{"label": "daydiff2R", "head": "130f4d59f17d17e47bead31b0230ee3eb9bd941e", "base": "971221f51188e3707c97cb993cb9197244a61648", "files": ["tests/e2e/line-steward-lifecycle.test.ts", "tests/unit/MachineCoherenceSentinel.test.ts"]}]}
