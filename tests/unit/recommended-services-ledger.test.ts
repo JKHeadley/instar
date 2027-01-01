@@ -34,6 +34,16 @@ describe('recommended services ledger', () => {
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rec-services-')); clock = Date.parse('2026-11-04T00:00:00Z'); });
   afterEach(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/recommended-services-ledger.test.ts' }));
 
+  it('retains the reviewed provider binding only on a valid second subscription grant', () => {
+    const providerChoiceHash = 'a'.repeat(64);
+    const input = { service: 'second-ai-door', origin: 'person-asked' as const, offerTextHash: 'offer',
+      grantMachine: 'm_a', principal: '42', providerChoiceHash };
+    const row = make().recordYes(input);
+    expect(make().activeGrant(input.service, 'm_a')).toMatchObject({ providerChoiceHash });
+    expect(validateRow({ ...row, providerChoiceHash: 'invalid' })).toBeNull();
+    expect(validateRow({ ...row, service: 'tailscale' })).toBeNull();
+  });
+
   it('starts unset', () => {
     expect(make().effective('tailscale').choice).toBe('unset');
   });

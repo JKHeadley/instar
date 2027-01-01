@@ -34,7 +34,7 @@ const signer: MachineSigner = {
 const AUTH = 'e2e-token';
 const PIN = '123456';
 
-function boot(withLedger: boolean, extra: Record<string, unknown> = {}, prep?: (stateDir: string) => void, tunnel?: unknown) {
+function boot(withLedger: boolean, extra: Record<string, unknown> = {}, prep?: (stateDir: string) => void, tunnel?: unknown, more: Record<string, unknown> = {}) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'rec-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -53,6 +53,7 @@ function boot(withLedger: boolean, extra: Record<string, unknown> = {}, prep?: (
     config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir),
     ...(withLedger ? { recommendedServicesLedger: makeLedger() } : {}),
     ...(tunnel ? { tunnel } : {}),
+    ...more,
   } as any);
   servers.push(server);
   return { server, makeLedger };
@@ -221,8 +222,12 @@ describe('recommended services: production wiring', () => {
   });
 
   it('the second AI subscription recipe is available through the real wiring, and its server step stops at the missing yes', async () => {
-    const { server } = boot(true);
+    const { server } = boot(true, { monitoring: { promptGate: { ownerId: 42 } } });
     const app = server.getApp();
+    const page = await request(app).get('/recommended-services/second-ai-door/confirm');
+    expect(page.status).toBe(200);
+    expect(page.body.reviewProvider).toBe(true);
+    expect(page.body.reviewId).toBeUndefined();
     const list = await request(app).get('/recommended-services').set('Authorization', `Bearer ${AUTH}`);
     expect(list.body.services.find((row: { service: string }) => row.service === 'second-ai-door')).toMatchObject({ available: true, choice: 'unset' });
     const sync = await request(app).post('/recommended-services/second-ai-door/sync').set('Authorization', `Bearer ${AUTH}`).set('X-Instar-Request', '1').send({});
@@ -339,6 +344,17 @@ describe('recommended services: production wiring', () => {
     const rows = on.makeLedger().reofferRows('42');
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ service: 'tailscale', kind: 'address-repeatedly-down', state: 'event', evidenceRef: 'tunnel' });
+  });
+
+  it('provider-exhausted: the regular check reads the supplied subscription pool and starts counting an outage of every door', async () => {
+    let stateDir = '';
+    const pool = { list: () => [{ id: 'a1', framework: 'claude-code', status: 'rate-limited', configHome: '/tmp/x' }], get: () => null };
+    boot(true, { enabledFrameworks: ['claude-code'], monitoring: { promptGate: { ownerId: 42 } }, recommendedServices: { reoffers: { enabled: true } } }, (d) => { stateDir = d; }, undefined, { subscriptionPool: pool });
+    const file = path.join(stateDir, 'state', 'recommended-service-setup', 'doors-down.json');
+    await waitFor(() => fs.existsSync(file));
+    const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(typeof state.downSince).toBe('number');
+    expect(state).toMatchObject({ counted: false, episodes: [] });
   });
 
   it('refuses to surface a retired offer', async () => {

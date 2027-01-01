@@ -4,7 +4,7 @@
  * every-door-down confirm page runs them with no model session, which needs them callable from
  * the server.
  */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -127,22 +127,32 @@ export function tailscaleOperatorStep(env: Pick<DoorStepEnv, 'interactive' | 'su
   };
 }
 
+function installArgs(door: InstallDoor, global: boolean): string[] {
+  return ['install', '-g', ...(global ? [] : ['--prefix', userNpmPrefix()]), DOOR_NPM_PACKAGE[door]];
+}
+
+/** Server variant of the installer. Keep npm off the event loop and use only the user's prefix. */
+export async function installDoorForUser(door: InstallDoor): Promise<boolean> {
+  if (redetectDoorPath(door)) return true;
+  return new Promise(resolve => {
+    execFile('npm', installArgs(door, false), { timeout: PACKAGE_INSTALL_TIMEOUT_MS },
+      error => resolve(!error && redetectDoorPath(door) !== null));
+  });
+}
+
 export function doorInstallStep(
   env: Pick<DoorStepEnv, 'doorPath' | 'runLogged' | 'logFile'>,
   door: InstallDoor,
   words: Pick<ResumeWords, 'resume'>,
 ): StepResult {
   if (env.doorPath(door)) return { kind: 'done' };
-  const pkg = DOOR_NPM_PACKAGE[door];
-  const args = npmGlobalWritable()
-    ? ['install', '-g', pkg]
-    : ['install', '-g', '--prefix', userNpmPrefix(), pkg];
+  const args = installArgs(door, npmGlobalWritable());
   const code = env.runLogged('npm', args, PACKAGE_INSTALL_TIMEOUT_MS);
   if (code === 0 && redetectDoorPath(door)) return { kind: 'done' };
   return {
     kind: 'failed',
     message: `I couldn't install ${INSTALL_DOOR_LABELS[door]}. Details are in ${env.logFile}.`,
-    nextStep: `Install ${pkg} yourself. Then ${words.resume}.`,
+    nextStep: `Install ${DOOR_NPM_PACKAGE[door]} yourself. Then ${words.resume}.`,
   };
 }
 

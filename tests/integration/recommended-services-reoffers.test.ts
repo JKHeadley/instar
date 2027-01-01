@@ -17,7 +17,7 @@ import { readRestoreMarker, writeRestoreMarker } from '../../src/core/restoreMar
 import { markMigrationComplete, markNewAgent } from '../../src/recommended/offerPrerequisites.js';
 import { featureEvidence } from '../../src/monitoring/FeatureEvidenceLog.js';
 import { updateSetupState } from '../../src/recommended/setupState.js';
-import { OFFER_RESEND_AFTER_MS, registerRecommendedServiceRoutes, type RecommendedServiceRouteDeps, type RecommendedServiceRoutesHandle } from '../../src/server/recommendedServiceRoutes.js';
+import { OFFER_RESEND_AFTER_MS, registerRecommendedServiceRoutes, type OfferTapHandler, type RecommendedServiceRouteDeps, type RecommendedServiceRoutesHandle } from '../../src/server/recommendedServiceRoutes.js';
 
 const { privateKey } = crypto.generateKeyPairSync('ed25519');
 const signer: MachineSigner = {
@@ -469,6 +469,113 @@ describe('recommended services: re-offers after a real problem', () => {
       no('tailscale');
       for (let i = 0; i < 5; i++) handle.recordAddressOutage();
       expect(fs.existsSync(path.join(dir, 'state', 'recommended-service-setup', 'address-outages.json'))).toBe(false);
+    });
+  });
+
+  describe('provider-exhausted: every AI door down for 30 minutes, twice in a week', () => {
+    const no = () => { ledger.recordNo({ service: 'second-ai-door', shutdown: 'none', reason: 'cost', origin: 'first-offer' }); clock += 1000; };
+
+    it('two long outages re-offer the second AI subscription once; a short one counts for nothing', async () => {
+      let down = true;
+      build({ everyDoorDown: () => down });
+      no();
+      const step = async (ms: number) => { clock += ms; await tick!(); };
+      await tick!();
+      await step(20 * 60_000);
+      down = false; await step(60_000);
+      expect(ledger.reofferRows()).toEqual([]);
+      down = true; await step(60_000); await step(30 * 60_000);
+      down = false; await step(60_000);
+      expect(ledger.reofferRows()).toEqual([]);
+      down = true; await step(24 * 60 * 60_000); await step(30 * 60_000);
+      expect(ledger.reofferRows('42').filter((r) => r.state === 'event')).toHaveLength(1);
+      expect(sent.at(-1)?.text).toContain('Every AI provider I use was unavailable');
+      expect(sent.at(-1)?.text).toContain('service=second-ai-door');
+    });
+
+    it('with no address the re-offer waits, and another problem still goes ahead of it', async () => {
+      build({ everyDoorDown: () => true, linkBase: () => null });
+      no();
+      refuse();
+      ledger.recordReofferEvent({ service: 'second-ai-door', owner: '42', kind: 'provider-exhausted', evidenceRef: 'pool' });
+      handle.recordProblem('voice-unreadable', 'telegram');
+      await tick!();
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.text).toContain("couldn't turn into text");
+      expect(ledger.reofferRows('42').filter((r) => r.kind === 'provider-exhausted').map((r) => r.state)).toEqual(['event']);
+    });
+
+    it.each([true, false])('with no address and Tailscale unanswered, offer the second provider only once a private address is available (verified: %s)', async verified => {
+      const taps: OfferTapHandler[] = [];
+      const starts: string[] = [];
+      let connected = false;
+      build({
+        everyDoorDown: () => true, linkBase: () => connected ? 'https://demo.example' : null,
+        tailscaleStatus: async () => connected
+          ? { kind: 'ok', stdout: JSON.stringify({ BackendState: 'Running', Self: { Online: true, TailscaleIPs: ['100.64.0.7'] } }) }
+          : { kind: 'missing' },
+        registerOfferTapHandler: h => { taps.push(h); },
+        noModelSetup: async service => {
+          starts.push(service);
+          // A reported setup success still requires a separate status check.
+          connected = verified;
+          return { result: 'pass', detail: 'Connected' };
+        },
+        startSetup: async () => { throw new Error('No model is available'); },
+      });
+      no();
+      ledger.recordReofferEvent({ service: 'second-ai-door', owner: '42', kind: 'provider-exhausted', evidenceRef: 'pool' });
+      await tick!();
+      await tick!();
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.text).toContain('You need a private link to open the confirmation page on your phone.');
+      expect(sent[0]!.buttons).toHaveLength(1);
+      const nonce = sent[0]!.buttons[0]!.data.replace('rs:y:', '');
+      expect(await taps[0]!({ action: 'yes', nonce, fromIsOwner: false })).toBe('Only the owner can say yes.');
+      expect(await taps[0]!({ action: 'yes', nonce, fromIsOwner: true })).toMatchObject({ text: expect.stringContaining('Yes to Tailscale') });
+      const result = verified ? 'Tailscale is enabled and verified.' : 'I could not verify Tailscale.';
+      await vi.waitFor(() => expect(sent[1]).toEqual({ text: result, buttons: [] }));
+      expect(starts).toEqual(['tailscale']);
+      expect(ledger.effective('tailscale').choice).toBe('yes');
+      expect(ledger.reofferRows('42').filter((r) => r.kind === 'provider-exhausted').map((r) => r.state)).toEqual(['event']);
+      await tick!();
+      await tick!();
+      // The verification result uses the same transport but is not another offer.
+      expect(sent).toHaveLength(verified ? 3 : 2);
+      if (verified) {
+        expect(sent[2]!.text).toContain('https://demo.example/dashboard/service-yes?service=second-ai-door');
+      } else {
+        expect(sent.map(m => m.text).join(' ')).not.toMatch(/enabled and verified|https?:\/\//);
+        expect(ledger.reofferRows('42').filter(r => r.kind === 'provider-exhausted').map(r => r.state)).toEqual(['event']);
+      }
+    });
+
+    it('waits behind a sign-in notice without spending the offer', async () => {
+      let open = true;
+      build({ providerNoticeOpen: () => open });
+      no();
+      handle.recordProblem('provider-exhausted', 'pool');
+      await tick!();
+      expect(sent).toEqual([]);
+      open = false;
+      await tick!();
+      expect(sent).toHaveLength(1);
+    });
+
+    it('a no on Tailscale means no address-first message; the problem just waits', async () => {
+      build({ everyDoorDown: () => false, linkBase: () => null });
+      no();
+      ledger.recordNo({ service: 'tailscale', shutdown: 'none', reason: 'privacy', origin: 'first-offer' });
+      ledger.recordReofferEvent({ service: 'second-ai-door', owner: '42', kind: 'provider-exhausted', evidenceRef: 'pool' });
+      await tick!();
+      expect(sent).toEqual([]);
+    });
+
+    it('switched off, outages are not even sampled', async () => {
+      enabled = false;
+      build({ everyDoorDown: () => true });
+      await tick!();
+      expect(fs.existsSync(path.join(dir, 'state', 'recommended-service-setup', 'doors-down.json'))).toBe(false);
     });
   });
 });

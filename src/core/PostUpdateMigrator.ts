@@ -2014,11 +2014,12 @@ export const RECOMMENDED_SERVICES_V3_TAIL = 'field says whether it is. Tailscale
  * CLAUDE.md awareness block for recommended outside services (docs/specs/recommended-services.md).
  * Unique content-sniff marker: `Recommended outside services (`. Kept short on purpose.
  */
-export function RECOMMENDED_SERVICES_CLAUDEMD_SECTION(port: number): string {
+export const PROVIDER_OFFER_RULE = 'A no stands. Two 30-minute outages of all enabled AI providers in seven days may prompt a second provider offer.';
+export function RECOMMENDED_SERVICES_CLAUDEMD_SECTION(port: number, rule = PROVIDER_OFFER_RULE): string {
   return `\n### Recommended outside services (\`GET /recommended-services\`)
 
-The saved yes or no for each outside service that helps an agent (Tailscale, Cloudflare, Telegram, Jev, Bitwarden, GitHub backup, a second AI subscription, voice transcription, email). Choices replicate across machines where machine sync is on, and the route's \`replicating\` ${RECOMMENDED_SERVICES_V3_TAIL}
-- Read it, never guess: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/recommended-services\`. A no stands until the person confirms a yes, and I never re-offer on my own for now.
+The saved yes or no for each outside service. Choices replicate across machines where machine sync is on, and the route's \`replicating\` ${RECOMMENDED_SERVICES_V3_TAIL}
+- Read it, never guess: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/recommended-services\`. ${rule}
 - **The person only approves, asks for changes, or supplies a credential.** After a yes, everything else is mine: research, creating accounts, getting keys, setup. They never open a browser or follow steps.
 - **Whose account is their choice.** I can fully manage their accounts like an executive assistant, use accounts of my own, or both. I make that clear and never recommend against either.
 - **When to use** (PROACTIVE): the person asks about one of these services, or "did I say no to that?" → read the route first.
@@ -13742,6 +13743,12 @@ setTimeout(() => process.exit(0), 2000);
       content = content.replace(RECOMMENDED_SERVICES_V2_TAIL, RECOMMENDED_SERVICES_V3_TAIL);
       patched = true;
       result.upgraded.push('CLAUDE.md: recommended services section now names the offer list and all four recipes');
+    }
+    const oldOfferRule = 'A no stands until the person confirms a yes, and I never re-offer on my own for now.';
+    if (content.includes('Recommended outside services (') && content.includes(oldOfferRule)) {
+      content = content.replace(oldOfferRule, PROVIDER_OFFER_RULE);
+      patched = true;
+      result.upgraded.push('CLAUDE.md explains when a second AI provider can be offered.');
     }
     if (!content.includes('Recommended outside services (')) {
       content += RECOMMENDED_SERVICES_CLAUDEMD_SECTION(port);
