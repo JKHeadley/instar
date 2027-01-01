@@ -3881,6 +3881,7 @@ export function createRoutes(ctx: RouteContext): Router {
     };
   };
   const _projectsRoute = mountProjectsRoutes(router, {
+    milestones: () => readSharedMilestones(ctx.config.stateDir),
     reviewJobs: ctx.scheduler,
     reviewRunning: (slug, runId, sessionId) => !!ctx.scheduler?.getActiveScriptRunIds().includes(runId)
       || ctx.sessionManager.listRunningSessions().some(s => s.jobSlug === slug && s.name === sessionId),

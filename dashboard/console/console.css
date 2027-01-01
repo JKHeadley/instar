@@ -1847,6 +1847,9 @@ a.needs-row:hover { background: var(--surface-raised); }
 /* Projects on the Work door (work-front-doors stage 2a) */
 .projects-section .project-row { border-top: 1px solid var(--hairline); }
 .projects-section .project-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 4px; cursor: pointer; list-style: none; min-height: 44px; box-sizing: border-box; }
+.projects-section .project-decision > a.project-next { display: flex; align-items: center; min-height: 44px; padding: 0 4px 0 30px; font-size: 14px; overflow-wrap: anywhere; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+/* The open project lists this same card in its body. */
+.projects-section .project-decision > details[open] + a.project-next { display: none; }
 .projects-section .project-summary::-webkit-details-marker { display: none; }
 .projects-section .project-mark { width: 1em; text-align: center; font-weight: 700; color: var(--text-muted); }
 .projects-section .tone-attn .project-mark { color: var(--attn); }
