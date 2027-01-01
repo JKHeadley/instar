@@ -211,6 +211,18 @@ function clampReplicatedOrder(row: ReplicatedCommitment, nowMs: number): Replica
 
 export function clampReplicatedRow(row: ReplicatedCommitment): ReplicatedCommitment {
   row = clampReplicatedOrder(withoutGoneFields(row), Date.now());
+  if (row.answersMessages !== undefined) {
+    const ids = new Set<string>();
+    if (Array.isArray(row.answersMessages)) {
+      for (const id of row.answersMessages) {
+        if (typeof id === 'string' && id && id.trim() === id && id.length <= 200) ids.add(id);
+        if (ids.size === 10) break;
+      }
+    }
+    row = { ...row };
+    if (ids.size) row.answersMessages = [...ids];
+    else delete row.answersMessages;
+  }
   const owner = OWNER_VALUES.has(((row as { owner?: string }).owner ?? '')) ? row.owner : 'agent';
   const blockedOn = BLOCKED_ON_VALUES.has(((row as { blockedOn?: string }).blockedOn ?? ''))
     ? row.blockedOn

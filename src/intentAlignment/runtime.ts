@@ -112,6 +112,7 @@ export interface RuntimeDeps {
   appStore?: {
     addAppendListener: (fn: (ev: never, how: { replicated: boolean }) => void) => () => void;
     messageIndexPage?: (beforeRow: number | null, limit: number) => Array<{ row: number; canonicalKey: string; eventId: string }>;
+    getMessageEvent?: (conversationKey: string, messageId: string) => { eventId: string } | null;
     getEvent?: (conversationKey: string, eventId: string) => unknown;
   } | null;
   identity: IdentifyDeps;
@@ -261,6 +262,8 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
   const review = new IntentReview({
     store, intake, keys, reads, ask, now, repo, enabled,
     holdsLease: () => (seams ? seams.holdsLease() : true),
+    appEventId: (key, id) => d.appStore?.getMessageEvent?.(key, id)?.eventId,
+    appMessageId: (key, id) => (d.appStore?.getEvent?.(key, id) as { messageId?: string } | null | undefined)?.messageId,
     commitments: () => commitments,
     projects: () => projects,
     sessionFor,
