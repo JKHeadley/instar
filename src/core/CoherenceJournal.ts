@@ -550,7 +550,9 @@ interface WrittenLines {
   settled: boolean;
 }
 
-/** The largest complete read that stays in memory between calls. */
+// The project reader and dashboard must agree on how much history can be complete.
+export const PROJECT_JOURNAL_MAX_BYTES = 128 * 1024 * 1024;
+/** The largest non-project read that stays in memory between calls. */
 const KEPT_READ_MAX_BYTES = 32 * 1024 * 1024;
 
 function realFs(): JournalFs {
@@ -1967,7 +1969,7 @@ export class CoherenceJournal {
    * Unchanged files are not read again: the last complete read is kept with what `stat` says of every file. The entries
    * are shared between callers, so nobody changes one; the list around them is each caller's own.
    */
-  readKindComplete(kind: JournalKind, maxTotalBytes = 64 * 1024 * 1024): { entries: JournalEntry[]; complete: boolean } {
+  readKindComplete(kind: JournalKind, maxTotalBytes = kind === 'project-momentum-record' ? PROJECT_JOURNAL_MAX_BYTES : 64 * 1024 * 1024): { entries: JournalEntry[]; complete: boolean } {
     // Its own directory read: an unreadable directory is an incomplete read, never "no archives".
     const listed = (): string[] | null => {
       try {
@@ -2014,7 +2016,7 @@ export class CoherenceJournal {
             continue;
           }
           if (!st.size) complete = false;
-          if (total <= 64 * 1024 * 1024) next.set(f.file, { stamp: key, entries: [] });
+          if (total <= PROJECT_JOURNAL_MAX_BYTES) next.set(f.file, { stamp: key, entries: [] });
         }
         text = this.io.readFileSync(f.file, 'utf-8') as string;
       } catch { /* @silent-fallback-ok: reported to the caller as complete:false, which refuses */ return { entries, complete: false }; }

@@ -28,6 +28,32 @@ function journal(fsImpl?: JournalFs): CoherenceJournal {
 }
 
 describe('CoherenceJournal.readKindComplete', () => {
+  it('accepts 128 MiB for project history only and checks a smaller caller limit even on a warm read', () => {
+    const project = 'project-momentum-record' as const;
+    const current = file().replace(KIND, project);
+    const cap = 128 * 1024 * 1024;
+    let bytes = cap;
+    // Exercise the production byte accounting with small, valid records.
+    const statSync = new Proxy(fs.statSync, {
+      apply(target, receiver, args) {
+        const stat = Reflect.apply(target, receiver, args);
+        if (args[0] === current || args[0] === file()) stat.size = bytes;
+        return stat;
+      },
+    });
+    const j = journal({ ...fs, statSync });
+    try {
+      fs.mkdirSync(dir(), { recursive: true });
+      fs.writeFileSync(current, JSON.stringify({ seq: 1, kind: project }) + '\n');
+      fs.writeFileSync(file(), line(1) + '\n');
+      expect(j.readKindComplete(KIND).complete).toBe(false);
+      expect(j.readKindComplete(project)).toMatchObject({ complete: true, entries: [{ seq: 1 }] });
+      expect(j.readKindComplete(project, cap - 1).complete).toBe(false);
+      bytes++;
+      expect(j.readKindComplete(project).complete).toBe(false);
+    } finally { j.close(); }
+  });
+
   it('reads an archive and a current file past the 1 MB tail ceiling, where readTail is cut', () => {
     const j = journal();
     fs.mkdirSync(dir(), { recursive: true });
