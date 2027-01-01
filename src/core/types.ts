@@ -2525,6 +2525,10 @@ export interface MachineRegistryEntry {
   revokedBy?: string;
   /** Human-readable revocation reason */
   revokeReason?: string;
+  /** Whether the owner removed this machine or swapped it for a new one. Absent on machines removed before this was kept. */
+  removedAs?: 'removal' | 'replacement';
+  /** The removal of the machine this one was only known through: it waits (`pending`) until the owner decides. */
+  heldFor?: { machineId: string; revokedAt?: string };
   // ── Cross-Machine Seamlessness (spec v1) ──────────────────────────
   /**
    * Per-author monotonic sequence. Each authority-bearing registry write

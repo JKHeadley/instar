@@ -146,7 +146,7 @@ export function identityKeyLookup(stateDir: string): MachineKeyLookup {
 export function machineStandingIn(stateDir: string): (machineId: string) => 'active' | 'missing' | 'other' {
   return (machineId) => {
     try {
-      const { machines } = JSON.parse(fs.readFileSync(path.join(stateDir, 'machines', 'registry.json'), 'utf8')) as { machines: Record<string, { status?: string; revokedAt?: string } | undefined> };
+      const machines: Record<string, { status?: string; revokedAt?: string } | undefined> = new IdentityStore({ stateDir }).readRegistry().machines;
       const entry = machines[machineId];
       if (entry) return entry.status === 'active' && !entry.revokedAt ? 'active' : 'other';
       return new IdentityStore({ stateDir }).getEpoch(machineId).revokedAt ? 'other' : 'missing';

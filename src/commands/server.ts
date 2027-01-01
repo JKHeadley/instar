@@ -7661,7 +7661,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           let peerCount = 0;
           try {
             peerCount = Object.entries(idMgr.loadRegistry().machines ?? {})
-              .filter(([id, entry]) => id !== selfMachineId && !entry.revokedAt).length;
+              .filter(([id, entry]) => id !== selfMachineId && !entry.revokedAt && entry.status !== 'pending').length;
           } catch { /* @silent-fallback-ok — peer count only controls diagnostic wording. */ }
           try {
             reportLeaseMediumSelection(
@@ -7702,7 +7702,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       const lastingLink = new LastingLinkLedger(config.stateDir);
       // Set only at a pairing. Without proof a dead peer and a lost one look alike for good.
       const livePeerIds = () => Object.entries(idMgr.loadRegistry().machines ?? {})
-        .filter(([id, entry]) => id !== selfMachineId && !entry.revokedAt).map(([id]) => id);
+        .filter(([id, entry]) => id !== selfMachineId && !entry.revokedAt && entry.status !== 'pending').map(([id]) => id);
       const noLinkProved = (): boolean => {
         const heal = config.multiMachine?.leaseSelfHeal;
         return lastingLinkUnproved({
@@ -8039,7 +8039,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           try {
             const reg = idMgr.loadRegistry();
             const peers = Object.entries(reg.machines ?? {}).filter(
-              ([id, e]) => id !== selfMachineId && !(e as { revokedAt?: string }).revokedAt,
+              ([id, e]) => id !== selfMachineId && e.status !== 'pending' && !(e as { revokedAt?: string }).revokedAt,
             );
             if (peers.length >= 2 && leaseTransport?.pullPeer) {
               // Probe any OTHER peer (the engine excludes the suspect owner by
@@ -8233,7 +8233,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                     const reg = idMgr.loadRegistry();
                     const out: Array<{ machineId: string; kind: import('../core/types.js').MeshEndpoint['kind']; url: string }> = [];
                     for (const [id, e] of Object.entries(reg.machines ?? {})) {
-                      if (id === selfMachineId || e.revokedAt) continue;
+                      if (id === selfMachineId || e.revokedAt || e.status === 'pending') continue;
                       if (!e.lastKnownUrl && (e.endpoints?.length ?? 0) === 0) continue;
                       for (const ep of meshResolver.resolve(id, e.endpoints, (e.lastKnownUrl ?? undefined) as string | undefined)) {
                         out.push({ machineId: id, kind: ep.kind, url: ep.url });
@@ -10244,7 +10244,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         scheduler.setMachineIdentity(coordinator.identity.machineId, coordinator.identity.name);
         // The saved registry, not the live machine pool: the pool is built long after the scheduler starts.
         scheduler.setKnownMachinesProvider(() => Object.entries(coordinator.managers.identityManager.loadRegistry().machines)
-          .filter(([, machine]) => machine.status !== 'revoked')
+          .filter(([, machine]) => machine.status !== 'revoked' && machine.status !== 'pending')
           .map(([machineId, machine]) => ({ machineId, name: machine.name, nickname: machine.nickname })));
         // Resource-aware placement §5: a declared-heavy job skips a machine below the
         // heavy-work floor while another online heavy-capable machine exists.
@@ -10555,7 +10555,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     const armHolderForwardWait = (adapter: TelegramAdapter): void => {
       try {
         const machines = Object.values(coordinator.managers.identityManager.loadRegistry().machines ?? {});
-        if (machines.filter(m => !m.revokedAt).length >= 2) adapter.holderForwardReady = holderForwardWiring;
+        if (machines.filter(m => !m.revokedAt && m.status !== 'pending').length >= 2) adapter.holderForwardReady = holderForwardWiring;
       } catch { /* @silent-fallback-ok — an unreadable registry keeps the old immediate send */ }
     };
     // Telegram topic names reach every machine (docs/specs/topic-name-replication.md). Wired before the
@@ -30085,7 +30085,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const durableOwnershipMod = await import('../core/durableOwnershipActivation.js');
           const poolReadinessDeps: import('../core/poolReadiness.js').PoolReadinessDeps = {
             peerIds: () => Object.entries(coordinator.managers.identityManager.loadRegistry().machines ?? {})
-              .filter(([id, entry]) => id !== poolSelfId && !entry.revokedAt)
+              .filter(([id, entry]) => id !== poolSelfId && !entry.revokedAt && entry.status !== 'pending')
               .map(([id]) => id),
             capacity: (id) => machinePoolRegistry!.getCapacityForReport(id),
             ownChannels: () => selfServesChannels(),
@@ -31070,7 +31070,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             peers: () => {
               const registry = meshIdMgr.loadRegistry();
               return Object.entries(registry.machines ?? {}).flatMap(([machineId, entry]) => {
-                if (machineId === meshSelfId || entry.revokedAt) return [];
+                if (machineId === meshSelfId || entry.revokedAt || entry.status === 'pending') return [];
                 const url = entry.lastKnownUrl ?? entry.endpoints?.[0]?.url;
                 return typeof url === 'string' ? [{ machineId, url }] : [];
               });
@@ -35533,7 +35533,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   const reg = meshIdMgr.loadRegistry();
                   visibilityGuard.checkRevocations(reg);
                   const expected = Object.entries(reg.machines ?? {})
-                    .filter(([, e]) => !(e as { revokedAt?: string }).revokedAt)
+                    .filter(([, e]) => e.status !== 'pending' && !(e as { revokedAt?: string }).revokedAt)
                     .map(([id]) => id);
                   const online = new Set(
                     (machinePoolRegistry?.getCapacities() ?? [])
@@ -37574,7 +37574,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             const forwardHasPeer = (): boolean => {
               try {
                 return Object.entries(coordinator.managers.identityManager.loadRegistry().machines ?? {})
-                  .some(([id, entry]) => id !== meshSelfId && !entry.revokedAt);
+                  .some(([id, entry]) => id !== meshSelfId && !entry.revokedAt && entry.status !== 'pending');
               } catch { return false; } // @silent-fallback-ok — an unreadable registry keeps the old direct-send answer
             };
             const holderNickname = (machineId: string): string => {

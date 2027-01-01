@@ -551,7 +551,7 @@ import { WORK_KINDS as DESIGN_WORK_KINDS, resolveDesignRouting, classifyDesignWo
 import { createDesignReviewRoutes } from './designReviewRoutes.js';
 import { readDesignReviewLedger, planEvidenceByAccount, designReviewMachineId } from '../core/designReviewLedger.js';
 import { forwardSignedPlacement, mintPlacementRequestId, signedPlacementSendEnabled } from '../core/signedHelperPlacement.js';
-import { verify as verifyMachineSignature } from '../core/MachineIdentity.js';
+import { MachineIdentityManager, verify as verifyMachineSignature } from '../core/MachineIdentity.js';
 import { resolveSessionSpawnAccountPin } from './sessionSpawnAccountPin.js';
 import { acceptedHeavy, classifySpawnRefusal, heavyReservations, previewPlacement, heavyPlacementExecutor, forwardHeavySpawn } from '../core/heavyWorkPlacement.js';
 import { AgentSessionPlacementService, AgentSessionPlacementStore, agentSessionPlacementEnabled, decideAgentSessionPlacement, isUnresolved, setActiveAgentSessionPlacement, travelBlocker } from '../core/agentSessionPlacement.js';
@@ -32826,6 +32826,38 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   const operatorProof = (req: import('express').Request): boolean =>
     Boolean(ctx.verifyDashboardOperatorSession?.(req.headers['x-instar-operator-session'] as string | undefined));
+
+  // Machines this one knew only through a machine the owner removed: they wait here for "keep" or "remove".
+  router.get('/identity-recovery/waiting-machines', (_req, res) => {
+    try {
+      res.json({ machines: new MachineIdentityManager(ctx.config.stateDir).waitingMachines().map(({ machineId, signingKey, held, entry, removed }) => ({
+        machineId, signingKey, held, name: entry.nickname ?? entry.name, since: entry.pairedAt, removed })) });
+    } catch (err) {
+      res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });
+    }
+  });
+
+  router.post('/identity-recovery/waiting-machines/:machineId', (req, res) => {
+    if (!operatorProof(req)) {
+      res.status(403).json({ error: 'Recent dashboard PIN unlock required' });
+      return;
+    }
+    const { answer, signingKey, removedId, revokedAt } = (req.body ?? {}) as Record<string, unknown>;
+    if ((answer !== 'keep' && answer !== 'remove') || (typeof signingKey !== 'string' && signingKey !== null) || typeof removedId !== 'string') {
+      res.status(400).json({ error: 'answer must be keep or remove, for the machine and the removal that were shown' });
+      return;
+    }
+    try {
+      const shown = { machineId: req.params.machineId, signingKey, removed: { machineId: removedId, revokedAt: typeof revokedAt === 'string' ? revokedAt : undefined } };
+      if (!new MachineIdentityManager(ctx.config.stateDir).answerWaiting(answer, shown)) {
+        res.status(409).json({ error: 'That machine is not waiting for this answer any more.' });
+        return;
+      }
+      res.json({ ok: true, answer });
+    } catch (err) {
+      res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });
+    }
+  });
 
   const identityApprovalTokens = new Map<string, { quarantineId: string; claimHash: string; expiresAt: number }>();
   router.post('/identity-recovery/establish', async (req, res) => {

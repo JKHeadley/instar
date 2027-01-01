@@ -19,7 +19,7 @@ import type { MachineIdentity, MachineRegistry, MachineRegistryEntry, MachineRol
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { assignNickname, deriveBaseNickname, isValidNickname } from './NicknameAssigner.js';
 import { detectFriendlyMachineName } from './friendlyMachineName.js';
-import { IdentityStore, type IdentityMutationActor, type IdentityMutationPath } from './IdentityStore.js';
+import { IdentityStore, IdentityStoreRefusal, type IdentityMutationActor, type IdentityMutationPath, type WaitingQuestion } from './IdentityStore.js';
 import { IMPORTED_HISTORY_PROJECT_PATH } from './importedHistoryPaths.js';
 
 // ── Constants ────────────────────────────────────────────────────────
@@ -531,7 +531,7 @@ export class MachineIdentityManager {
       if (typeof data.version !== 'number' || typeof data.machines !== 'object') {
         throw new Error(ERRORS.REGISTRY_CORRUPT);
       }
-      return data;
+      return new IdentityStore({ stateDir: this.instarDir }).withHolds(data);
     } catch (e) {
       if (e instanceof SyntaxError) {
         throw new Error(ERRORS.REGISTRY_CORRUPT);
@@ -853,9 +853,33 @@ export class MachineIdentityManager {
   /**
    * Revoke a machine. Marks it as revoked with reason.
    * Does NOT handle external secret rotation — caller must do that.
+   * A removal also holds the machines known here only through it, in the same write (see heldMachines.ts).
+   * A replacement does not: the old machine only passed on a list, and the owner swaps it, no more.
    */
-  revokeMachine(machineId: string, revokedBy: string, reason: string): void {
-    new IdentityStore({ stateDir: this.instarDir }).revoke(machineId, revokedBy, reason);
+  revokeMachine(machineId: string, revokedBy: string, reason: string, as: 'removal' | 'replacement' = 'removal'): void {
+    new IdentityStore({ stateDir: this.instarDir }).revoke(machineId, revokedBy, reason, as);
+  }
+
+  /** The machines the owner has not answered for, with the removed one they were only known through. `held`: it waits, else it is still active. */
+  waitingMachines(): Array<WaitingQuestion & { held: boolean; entry: MachineRegistryEntry; removed: { machineId: string; name: string; revokedAt?: string } }> {
+    const registry = this.loadRegistry();
+    return new IdentityStore({ stateDir: this.instarDir }).unansweredMachines(registry).map((row) => {
+      const old = registry.machines[row.removed.machineId];
+      return { ...row, entry: registry.machines[row.machineId], removed: { ...row.removed, name: old?.nickname ?? old?.name ?? row.removed.machineId } };
+    });
+  }
+
+  /** The owner's answer for a machine that waits. False when it is no longer the question they were shown; then nothing changed. */
+  answerWaiting(answer: 'keep' | 'remove', shown: WaitingQuestion): boolean {
+    const store = new IdentityStore({ stateDir: this.instarDir });
+    try {
+      if (answer === 'keep') store.keepMachine(shown);
+      else store.removeWaiting(shown, this.loadIdentity().machineId, `Removed by the owner after ${shown.removed.machineId} was removed`);
+      return true;
+    } catch (err) {
+      if (err instanceof IdentityStoreRefusal && err.code === 'answer-outdated') return false;
+      throw err;
+    }
   }
 
   /**
@@ -927,6 +951,7 @@ export class MachineIdentityManager {
       acceptedBy?: string;
       corroboration?: string[];
       clearRevocation?: boolean;
+      learnedFrom?: string;
     } = {},
   ): void {
     new IdentityStore({ stateDir: this.instarDir }).apply({
@@ -937,12 +962,8 @@ export class MachineIdentityManager {
       acceptedBy: mutation.acceptedBy,
       corroboration: mutation.corroboration,
       clearRevocation: mutation.clearRevocation,
+      learnedFrom: mutation.learnedFrom,
     });
-  }
-
-  /** The active machines whose registry entry names this machine as its source. */
-  machinesLearnedFrom(machineId: string): Array<{ machineId: string; entry: MachineRegistryEntry }> {
-    return this.getActiveMachines().filter(({ entry }) => entry.learnedFrom === machineId);
   }
 
   /** The active machines this one knows, as public entries: what the lease holder passes on to the others. */
@@ -973,7 +994,7 @@ export class MachineIdentityManager {
       entry.replaces = { machineId: said.machineId, signingPublicKey: said.signingPublicKey, at: said.at, by };
       this.saveRegistry(registry);
     }
-    this.revokeMachine(said.machineId, by, `Replaced by ${entry.name} (${newId}) when it was paired`);
+    this.revokeMachine(said.machineId, by, `Replaced by ${entry.name} (${newId}) when it was paired`, 'replacement');
     return true;
   }
 
@@ -1006,7 +1027,7 @@ export class MachineIdentityManager {
       // The clocks of two machines differ a little: a pairing close to the decision counts as the later one.
       if (oldId === newId || oldId === from || !this.isThatPairing(registry, said, 10 * 60_000)) continue;
       try {
-        this.revokeMachine(oldId, from, `Replaced by ${entry.name} (${newId}) when it was paired`);
+        this.revokeMachine(oldId, from, `Replaced by ${entry.name} (${newId}) when it was paired`, 'replacement');
         removed.push({ newId, oldId });
       } catch (err) {
         // @silent-fallback-ok: named in the log; the old machine stays listed and can be removed by hand.
@@ -1036,7 +1057,7 @@ export class MachineIdentityManager {
         || Object.values(known).some(({ replaces }) => replaces?.machineId === identity.machineId
           && replaces.signingPublicKey === identity.signingPublicKey)) continue;
       try {
-        this.storeRemoteIdentity(identity.recoveryPublicKey ? { ...identity, recoveryAnchorProvenance: 'replicated' } : identity);
+        this.storeRemoteIdentity(identity.recoveryPublicKey ? { ...identity, recoveryAnchorProvenance: 'replicated' } : identity, { learnedFrom: from });
         this.registerMachine(identity, 'standby', from);
         added.push({ identity, ...(row.endpoints ? { endpoints: row.endpoints } : {}) });
       } catch (err) {

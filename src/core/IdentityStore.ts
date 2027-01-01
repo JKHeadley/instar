@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { MachineIdentity, MachineRegistry } from './types.js';
+import { applyHolds, heldMachines, unclearMachines, type MachineTrust, type Removal } from './heldMachines.js';
 import { acquireFileLock, ShadowSwapBusyError } from './shadowSwapLock.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import {
@@ -79,7 +80,7 @@ export interface IdentitySigningKeyEpoch {
   revokedAt: string | null;
 }
 
-export interface IdentityEpochEntry {
+export interface IdentityEpochEntry extends MachineTrust {
   keyEpoch: number;
   recoveryEpoch: number;
   signingTombstones: Array<{ epoch: number; fingerprint: string }>;
@@ -179,6 +180,8 @@ export interface IdentityMutation {
   corroboration?: string[];
   /** Pairing-trust may deliberately restore a revoked machine. No other actor may. */
   clearRevocation?: boolean;
+  /** Pairing path only: the machine whose list this one came from. Without it a remote `pair` is a pairing made here. */
+  learnedFrom?: string;
   /** Local escrow recovery only: the public key lost with identity.json, used
    * to tombstone the superseded signing generation. */
   previousSigningPublicKey?: string;
@@ -188,6 +191,14 @@ export interface IdentityMutation {
   /** Pairing-code-authorized local preparation of a revoked same-principal
    * re-pair. Both signing and recovery generations must advance exactly once. */
   freshPairingReplacement?: boolean;
+}
+
+/** What the owner is asked, and what an answer must name again. */
+export interface WaitingQuestion {
+  machineId: string;
+  /** Fingerprint of the signing key it has now; null while that cannot be read, and then no answer counts. */
+  signingKey: string | null;
+  removed: Removal;
 }
 
 export class IdentityStoreRefusal extends Error {
@@ -446,7 +457,7 @@ export class IdentityStore {
     if (!identity) return null;
     let registryStatus: IdentityProjection['registryStatus'] = 'unreadable';
     try {
-      const registry = JSON.parse(fs.readFileSync(path.join(this.stateDir, 'machines', 'registry.json'), 'utf8')) as MachineRegistry;
+      const registry = this.readRegistry();
       const entry = registry?.machines?.[machineId];
       registryStatus = !entry ? 'missing' : entry.revokedAt || entry.status === 'revoked' ? 'revoked' : entry.status;
     } catch {
@@ -725,6 +736,9 @@ export class IdentityStore {
       recoveryTombstones: [...priorEpoch.recoveryTombstones],
       signingKeys,
       ...(revoked && mutation.clearRevocation ? { revokedAt: undefined } : {}),
+      ...(mutation.scope !== 'remote' || mutation.path !== 'pair' || mutation.actor !== 'pairing-trust' ? {}
+        : mutation.learnedFrom ? { learnedFrom: mutation.learnedFrom, trustedAt: undefined }
+          : { trustedAt: acceptedAt, learnedFrom: undefined, heldFor: undefined }),
     };
     if ((signingChanged || localRecovery) && oldSigningFp && !epochEntry.signingTombstones.some((row) => row.fingerprint === oldSigningFp)) {
       epochEntry.signingTombstones.push({ epoch: currentKeyEpoch, fingerprint: oldSigningFp });
@@ -741,8 +755,13 @@ export class IdentityStore {
     }
     const nextEpochFile: IdentityEpochFile = {
       version: 1,
-      machines: { ...epochs.machines, [next.machineId]: epochEntry },
+      machines: { ...epochs.machines },
     };
+    // A pairing answers for one machine alone. What waits now is written down before it changes the chain.
+    if (epochEntry.trustedAt === acceptedAt && fs.existsSync(path.join(this.stateDir, 'machines', 'registry.json'))) {
+      this.keepHolds(this.readRegistry(), nextEpochFile);
+    }
+    nextEpochFile.machines[next.machineId] = epochEntry;
 
     let nextUnacknowledged: UnacknowledgedRotationFile | undefined;
     if (signingChanged || localRecovery) {
@@ -787,6 +806,7 @@ export class IdentityStore {
       delete entry.revokedAt;
       delete entry.revokedBy;
       delete entry.revokeReason;
+      delete entry.removedAs;
     }
     const journal: IdentityTransactionJournal = {
       version: 1,
@@ -846,19 +866,20 @@ export class IdentityStore {
   /** Revoke in security-first order. The independent epoch tombstone is
    * committed before the human-facing registry row, so a crash between writes
    * can only fail closed (the principal is already untrusted). */
-  revoke(machineId: string, revokedBy: string, reason: string): WriteResult {
-    return this.revokeTransaction(machineId, revokedBy, reason, false);
+  revoke(machineId: string, revokedBy: string, reason: string, as: 'removal' | 'replacement' = 'removal'): WriteResult {
+    return this.revokeTransaction(machineId, revokedBy, reason, false, as);
   }
 
   /** Same native transaction, with journal-first durable recovery. This adds no
    * permission: callers must still supply the existing owner administration. */
   revokeDurably(machineId: string, revokedBy: string, reason: string): WriteResult {
-    return this.revokeTransaction(machineId, revokedBy, reason, true);
+    return this.revokeTransaction(machineId, revokedBy, reason, true, 'removal');
   }
 
-  private revokeTransaction(machineId: string, revokedBy: string, reason: string, durable: boolean): WriteResult {
+  private revokeTransaction(machineId: string, revokedBy: string, reason: string, durable: boolean, as: 'removal' | 'replacement', shown?: WaitingQuestion): WriteResult {
     assertValidMachineId(machineId);
     return this.withWriter(() => {
+      if (shown) this.assertStillAsked(shown, this.loadEpochs());
       // Read before the registry and epochs this revocation is computed from.
       const fenceBase = this.revocationFenceBaseline();
       const registryPath = path.join(this.stateDir, 'machines', 'registry.json');
@@ -880,6 +901,7 @@ export class IdentityStore {
       const recovery = fingerprint(identity?.recoveryPublicKey);
       const revokedEpoch: IdentityEpochEntry = {
         ...prior,
+        heldFor: undefined,
         signingTombstones: [...prior.signingTombstones],
         recoveryTombstones: [...prior.recoveryTombstones],
         revokedAt: at,
@@ -891,12 +913,16 @@ export class IdentityStore {
       if (recovery && !revokedEpoch.recoveryTombstones.some((row) => row.fingerprint === recovery)) {
         revokedEpoch.recoveryTombstones.push({ epoch: prior.recoveryEpoch, fingerprint: recovery });
       }
+      this.keepHolds(registry, epochs); // an earlier hold that runs through this machine stays, also when it is only swapped
       epochs.machines[machineId] = revokedEpoch;
       entry.status = 'revoked';
       entry.role = 'standby';
       entry.revokedAt = at;
       entry.revokedBy = revokedBy;
       entry.revokeReason = reason;
+      entry.removedAs = as;
+      delete entry.heldFor;
+      this.keepHolds(registry, epochs);
 
       const transactionId = crypto.randomUUID();
       const ledgerRow: IdentityChangeRow = {
@@ -933,6 +959,84 @@ export class IdentityStore {
       this.completeRevocation(journal, true, ticket);
       return this.closeFence(ticket);
     });
+  }
+
+  /** Hold what rests on a removed machine: in the registry for every reader, and in the epochs so that it lasts. */
+  private keepHolds(registry: MachineRegistry, epochs: IdentityEpochFile): void {
+    for (const [id, removal] of applyHolds(registry, this.trustHere(registry, epochs.machines))) {
+      epochs.machines[id] = { ...(epochs.machines[id] ?? this.getEpoch(id)), heldFor: removal };
+    }
+  }
+
+  /**
+   * The machines the owner has not answered for: those that wait (`held`), and those that stayed active after an
+   * earlier removal. Each with the removal it goes back to and its own key now: an answer counts for exactly these.
+   */
+  unansweredMachines(registry = this.readRegistry(), trust: Record<string, MachineTrust | undefined> = this.loadEpochs().machines): Array<WaitingQuestion & { held: boolean }> {
+    const here = this.trustHere(registry, trust);
+    const self = this.loadIdentity('self', 'local')?.machineId;
+    const keyOf = (machineId: string) => {
+      const identity = this.loadIdentity(machineId, 'remote');
+      return identity?.machineId === machineId && typeof identity.signingPublicKey === 'string' ? fingerprint(identity.signingPublicKey) ?? null : null;
+    };
+    const rows = (found: Map<string, Removal>, held: boolean) => [...found].filter(([machineId]) => machineId !== self)
+      .map(([machineId, removed]) => ({ machineId, removed, held, signingKey: keyOf(machineId) }));
+    return [...rows(heldMachines(registry, here), true), ...rows(unclearMachines(registry, here), false)];
+  }
+
+  /** Under the writer: is this still the question the owner was shown? */
+  private assertStillAsked(shown: WaitingQuestion, epochs: IdentityEpochFile): void {
+    const asked = this.unansweredMachines(this.readRegistry(), epochs.machines).some((row) => row.machineId === shown.machineId
+      && row.signingKey !== null && row.signingKey === shown.signingKey && row.removed.machineId === shown.removed.machineId && row.removed.revokedAt === shown.removed.revokedAt);
+    if (!asked) throw new IdentityStoreRefusal('answer-outdated', 'That machine is not waiting for this answer any more');
+  }
+
+  /** The owner's answer "keep it". Those that wait behind it go on waiting: they are written down first. */
+  keepMachine(shown: WaitingQuestion): void {
+    assertValidMachineId(shown.machineId);
+    this.withWriter(() => {
+      const fenceBase = this.fenceBaseline();
+      const epochs = this.loadEpochs();
+      this.assertStillAsked(shown, epochs);
+      this.keepHolds(this.readRegistry(), epochs);
+      epochs.machines[shown.machineId] = { ...(epochs.machines[shown.machineId] ?? this.getEpoch(shown.machineId)), trustedAt: new Date(this.now()).toISOString(), heldFor: undefined };
+      const ticket = this.openFence(fenceBase, 'keep', shown.machineId);
+      this.writeOwner(crypto.randomUUID());
+      this.fenceCheck(ticket);
+      atomicWrite(this.epochPath, JSON.stringify(epochs, null, 2));
+      this.recordFinished(ticket);
+      this.closeFence(ticket);
+    });
+  }
+
+  /** The owner's answer "remove it", checked and carried out in one step. */
+  removeWaiting(shown: WaitingQuestion, revokedBy: string, reason: string): WriteResult {
+    return this.revokeTransaction(shown.machineId, revokedBy, reason, false, 'removal', shown);
+  }
+
+  /** The registry as every caller must see it: a machine that waits for the owner is not active. */
+  readRegistry(): MachineRegistry {
+    return this.withHolds(JSON.parse(fs.readFileSync(path.join(this.stateDir, 'machines', 'registry.json'), 'utf8')) as MachineRegistry);
+  }
+
+  withHolds(registry: MachineRegistry): MachineRegistry {
+    if (!registry?.machines) return registry;
+    let trust: Record<string, MachineTrust | undefined>;
+    try {
+      trust = this.loadEpochs().machines;
+    } catch {
+      // @silent-fallback-ok: the store reports the damage itself. What waits goes on waiting, and nothing counts as paired here.
+      trust = Object.fromEntries(Object.entries(registry.machines).map(([id, entry]) => [id, { heldFor: entry.heldFor }]));
+    }
+    applyHolds(registry, this.trustHere(registry, trust));
+    return registry;
+  }
+
+  /** This machine never waits for an answer about itself, whatever a merged list says about where it came from. */
+  private trustHere(registry: MachineRegistry, trust: Record<string, MachineTrust | undefined>): Record<string, MachineTrust | undefined> {
+    if (heldMachines(registry, trust).size === 0) return trust;
+    const self = this.loadIdentity('self', 'local')?.machineId;
+    return self ? { ...trust, [self]: { trustedAt: 'self' } } : trust;
   }
 
   /** Exact historical revocation lookup without a recent-row window or a
@@ -1195,10 +1299,8 @@ export class IdentityStore {
   }
 
   private registryEntry(machineId: string): MachineRegistry['machines'][string] | undefined {
-    const registryPath = path.join(this.stateDir, 'machines', 'registry.json');
     try {
-      const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8')) as MachineRegistry;
-      return registry.machines?.[machineId];
+      return this.readRegistry().machines?.[machineId];
     } catch {
       return undefined;
     }
@@ -1207,10 +1309,9 @@ export class IdentityStore {
   /** Fail closed unless the registry is readable and names an active principal. */
   assertActive(machineId: string): MachineRegistry['machines'][string] {
     assertValidMachineId(machineId);
-    const registryPath = path.join(this.stateDir, 'machines', 'registry.json');
     let registry: MachineRegistry;
     try {
-      registry = JSON.parse(fs.readFileSync(registryPath, 'utf8')) as MachineRegistry;
+      registry = this.readRegistry();
     } catch {
       throw new IdentityStoreRefusal('registry-unreadable', 'Machine registry is missing or unreadable');
     }

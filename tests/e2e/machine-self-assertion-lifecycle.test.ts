@@ -216,4 +216,39 @@ describe('E2E machine self-assertion lifecycle', () => {
       .set('Authorization', `Bearer ${authToken}`).set('X-Instar-Operator-Session', proof)
       .send({ claimHash: quarantineClaimHash, approvalToken: minted.body.approvalToken }).expect(403);
   });
+
+  it('asks the owner about a machine only known through a removed one, and takes the answer once, with the PIN', async () => {
+    const machines = new MachineIdentityManager(stateDir);
+    const make = (name: string) => ({ machineId: `m-${name}`, name, platform: 'test', createdAt: new Date().toISOString(), capabilities: ['sessions' as const],
+      signingPublicKey: pemToBase64(generateSigningKeyPair().publicKey), encryptionPublicKey: pemToBase64(generateEncryptionKeyPair().publicKey) });
+    const barn = make('barn');
+    machines.storeRemoteIdentity(barn);
+    machines.registerMachine(barn);
+    machines.learnMachines([{ identity: make('pond') }, { identity: make('mill') }], 'm-barn');
+    machines.revokeMachine('m-barn', recoveredMachineId, 'test');
+    const base = '/identity-recovery/waiting-machines';
+    const auth = { Authorization: `Bearer ${authToken}` };
+    const waiting = async () => (await request(server.getApp()).get(base).set(auth).expect(200)).body.machines as Array<{ machineId: string; signingKey: string; held: boolean; removed: { revokedAt: string } }>;
+    const before = await waiting();
+    expect(before.map((m) => [m.machineId, m.held])).toEqual([['m-pond', true], ['m-mill', true]]);
+    const [body, mill] = before.map((m) => ({ answer: 'keep', signingKey: m.signingKey, removedId: 'm-barn', revokedAt: m.removed.revokedAt }));
+    await request(server.getApp()).post(`${base}/m-pond`).set(auth).send(body).expect(403);
+    const unlock = await request(server.getApp()).post('/dashboard/unlock').send({ pin });
+    const owner = { ...auth, 'X-Instar-Operator-Session': unlock.body.operatorSessionToken as string };
+    await request(server.getApp()).post(`${base}/m-pond`).set(owner).send({ ...body, revokedAt: '2020-01-01T00:00:00.000Z' }).expect(409);
+    // While its key cannot be read, no answer counts, not even one that names "no key".
+    const identity = path.join(stateDir, 'machines', 'm-pond', 'identity.json');
+    fs.renameSync(identity, `${identity}.away`);
+    expect((await waiting()).find((m) => m.machineId === 'm-pond')).toMatchObject({ held: true, signingKey: null });
+    for (const answer of ['keep', 'remove']) {
+      for (const signingKey of [body.signingKey, null]) await request(server.getApp()).post(`${base}/m-pond`).set(owner).send({ ...body, answer, signingKey }).expect(409);
+    }
+    fs.renameSync(`${identity}.away`, identity);
+    await request(server.getApp()).post(`${base}/m-pond`).set(owner).send(body).expect(200);
+    for (const answer of ['keep', 'remove']) await request(server.getApp()).post(`${base}/m-pond`).set(owner).send({ ...body, answer }).expect(409);
+    await request(server.getApp()).post(`${base}/m-mill`).set(owner).send({ ...mill, answer: 'remove' }).expect(200);
+    expect(await waiting()).toEqual([]);
+    const { machines: after } = machines.loadRegistry();
+    expect([after['m-pond'].status, after['m-mill'].status]).toEqual(['active', 'revoked']);
+  });
 });

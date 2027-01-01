@@ -167,7 +167,7 @@ export function buildLeaseLivenessCallbacks(deps: {
   const allPeersPresumedGone = (): boolean => {
     const registry = deps.loadDiskRegistry();
     const peers = Object.entries(registry.machines ?? {})
-      .filter(([id, entry]) => id !== deps.selfMachineId && !entry.revokedAt);
+      .filter(([id, entry]) => id !== deps.selfMachineId && !entry.revokedAt && entry.status !== 'pending');
     if (peers.length === 0) return false;
     const enabled = livenessEnabled();
     return peers.every(([id, entry]) => peerDead(id, entry, enabled));

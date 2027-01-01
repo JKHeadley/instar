@@ -472,4 +472,20 @@ describe('identity re-announce HTTP lifecycle', () => {
       await new Promise<void>((resolve, reject) => listener.close((err) => err ? reject(err) : resolve()));
     }
   });
+
+  it('refuses a machine that waits after the one it was known through was removed, and takes it again once kept', async () => {
+    const f = setup();
+    const keys = generateSigningKeyPair();
+    f.identityManager.learnMachines([{ identity: {
+      machineId: 'm-pond', name: 'pond', platform: 'test', createdAt: new Date(f.now()).toISOString(), capabilities: ['sessions'], keyEpoch: 0,
+      signingPublicKey: pemToBase64(keys.publicKey), encryptionPublicKey: pemToBase64(generateEncryptionKeyPair().publicKey),
+    } }], 'm-peer');
+    const ask = () => request(f.app).post('/api/secrets/challenge').set(signRequest('m-pond', keys.privateKey, {})).send({});
+    expect((await ask()).status).toBe(200);
+    f.identityManager.revokeMachine('m-peer', f.local.machineId, 'test');
+    expect((await ask()).status).toBeGreaterThanOrEqual(401);
+    const [row] = f.identityManager.waitingMachines();
+    expect(f.identityManager.answerWaiting('keep', row)).toBe(true);
+    expect((await ask()).status).toBe(200);
+  });
 });
