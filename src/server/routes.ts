@@ -17024,6 +17024,10 @@ export function createRoutes(ctx: RouteContext): Router {
         return;
       }
       if (result.ok) {
+        if (result.restartedOn) {
+          res.status(200).json({ ...result, sessionName, message: `Restarted on ${result.restartedOn}.`, fresh: fresh === true });
+          return;
+        }
         res.status(200).json({ ok: true, message: 'Dead topic session respawned', sessionName, newSessionName: result.newSessionName, topicId: result.topicId, respawnedDead: true, fresh: fresh === true });
       } else {
         res.status(result.code === 'rate_limited' ? 429 : 409).json({ code: result.code, error: result.message });

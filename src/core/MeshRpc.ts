@@ -230,7 +230,18 @@ export type MeshCommand =
   | import('./ownerRecordSync.js').OwnerRecordPullCmd
   | { type: 'machine-care-control'; action: 'skip' | 'unskip' }
   | { type: 'machine-care-control'; action: 'window'; window: { start: string; end: string } | null }
-  | { type: 'session-status'; session?: string }
+  | { type: 'session-status'; session?: string; restartTopic?: number }
+  | {
+      // A signed sibling can ask only for the exact live record it observed.
+      type: 'refresh-live-topic';
+      topicId: number;
+      recordId: string;
+      profileAt?: string;
+      modelChoice?: string;
+      fresh?: boolean;
+      followUpPrompt?: string;
+      reason?: string;
+    }
   | { type: 'secret-share'; encrypted: string }
   // org-pack-and-join §Multi-machine: a validated organization pack change for the same agent's other machines.
   | { type: 'org-state-pull' }
@@ -951,6 +962,7 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'a2a-topic-reply-inject':
     case 'cos-action':
     case 'cos-settle':
+    case 'refresh-live-topic':
     case 'conversation-stop':
     case 'momentum-turn-end':
     case 'momentum-stopgap':
