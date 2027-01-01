@@ -418,6 +418,32 @@ export function createMachineRoutes(ctx: MachineRouteContext): Router {
     }
   });
 
+  // @write-domain:none — authenticated read of public fingerprints for comparison only.
+  router.post('/api/identity/projections', authMiddleware, (req, res) => {
+    const caller = (req as typeof req & { machineAuth: MachineAuthContext }).machineAuth.machineId;
+    const entry = ctx.identityManager.loadRegistry().machines[caller];
+    if (!entry || entry.status !== 'active' || entry.revokedAt) {
+      res.status(403).json({ error: 'Machine not authorized' });
+      return;
+    }
+    const nonce = req.body?.nonce;
+    if (typeof nonce !== 'string' || !/^[a-f0-9]{64}$/i.test(nonce)) {
+      res.status(400).json({ error: 'projection-nonce-required' });
+      return;
+    }
+    if (!ctx.stateDir) {
+      res.status(503).json({ error: 'identity-store-unavailable' });
+      return;
+    }
+    const projections = new IdentityStore({ stateDir: ctx.stateDir }).listProjections()
+      .filter(row => row.registryStatus === 'active')
+      .map(({ machineId, keyEpoch, signingFingerprint, recoveryEpoch, recoveryFingerprint }) =>
+        ({ machineId, keyEpoch, signingFingerprint, recoveryEpoch, recoveryFingerprint }));
+    const responderMachineId = ctx.localMachineId;
+    const signature = sign(identityProjectionBatchMessage(nonce, responderMachineId, projections), ctx.localSigningKeyPem);
+    res.json({ projections, responderMachineId, nonce, signature });
+  });
+
   router.get('/api/identity/projections', (req, res) => {
     if (!hasBearer(req)) {
       res.status(401).json({ error: 'Unauthorized' });

@@ -27,6 +27,7 @@ export interface IdentityDivergenceRunRecord {
   at: string;
   /** Views read this run (self + every peer that answered). */
   sourcesRead: number;
+  unread?: Array<{ machineId: string; status: string }>;
   sources: string[];
   /** Distinct machine identities compared across those views. */
   machinesCompared: number;
@@ -95,7 +96,7 @@ export class IdentityDivergenceMonitor {
 
   constructor(private readonly deps: {
     stateDir: string;
-    readViews: () => Promise<IdentityProjectionView[]>;
+    readViews: (unread: NonNullable<IdentityDivergenceRunRecord['unread']>) => Promise<IdentityProjectionView[]>;
     /** Returns an optional disposition label (e.g. 'raised', 'dry-run'). */
     raise: (row: IdentityDivergence) => void | string | Promise<void | string>;
     now?: () => number;
@@ -112,7 +113,8 @@ export class IdentityDivergenceMonitor {
     this.running = true;
     try {
       const previous = this.load();
-      const views = await this.deps.readViews();
+      const unread: NonNullable<IdentityDivergenceRunRecord['unread']> = [];
+      const views = await this.deps.readViews(unread);
       const next = detectIdentityDivergences(views);
       const priorIds = new Set(previous.active.map((row) => row.id));
       const raised: IdentityDivergenceRunRecord['raised'] = [];
@@ -134,6 +136,7 @@ export class IdentityDivergenceMonitor {
           this.deps.record({
             at: checkedAt,
             sourcesRead: views.length,
+            ...(unread.length ? { unread } : {}),
             sources: views.map((view) => view.sourceMachineId),
             machinesCompared: machines.size,
             active: [...nextIds],

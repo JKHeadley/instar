@@ -179,6 +179,7 @@ describe('the hook for permission questions', () => {
     expect(Object.fromEntries(said.map(({ text, id }) => [text, seen[id][0]]))).toEqual({
       'No agent is set up here, so the deployment check did not run': 'yes',
       'The deployment check returned a warning': 'yes',
+      'The deployment check did not run, because the local server did not answer': 'yes',
       '=== SELF-VERIFICATION REQUIRED ===': 'no',
     });
   }, 20_000);

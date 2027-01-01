@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { identityProjectionBatchMessage } from '../../src/core/IdentityProjectionEnvelope.js';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,7 +50,7 @@ describe('identity re-announce HTTP lifecycle', () => {
     SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'identity-reannounce-routes.test.ts' });
   });
 
-  function setup(dryRun = false) {
+  function setup(dryRun = false, off = false) {
     let now = Date.parse('2026-08-30T12:00:00Z');
     const identityManager = new MachineIdentityManager(root);
     const localSigning = generateSigningKeyPair();
@@ -99,7 +100,8 @@ describe('identity re-announce HTTP lifecycle', () => {
       authDeps: { identityManager, nonceStore, securityLog, localMachineId: local.machineId },
       localMachineId: local.machineId,
       localSigningKeyPem: localSigning.privateKey,
-      identityReannounce: service,
+      stateDir: root,
+      identityReannounce: off ? undefined : service,
       getIdentityRecoveryBearerToken: () => 'shared-token',
       establishPeerRecoveryRoot: (machineIdentity, fromMachineId, operatorDelegation) => {
         const current = store.loadIdentity(machineIdentity.machineId, 'remote');
@@ -147,6 +149,32 @@ describe('identity re-announce HTTP lifecycle', () => {
     };
     return { app, store, service, identityManager, local, localSigning, peer, recovery, peerSigning, peerEncryption, now: () => now, mintGrant };
   }
+
+  it('serves only public comparison fields to signed callers with reannouncement off', async () => {
+    const f = setup(false, true);
+    const route = '/api/identity/projections';
+    const body = { nonce: '3'.repeat(64) };
+    await request(f.app).get(route).query(body).set('Authorization', 'Bearer shared-token').expect(503);
+    await request(f.app).post(route).set('Authorization', 'Bearer shared-token').send(body).expect(401);
+    const res = await request(f.app).post(route).set(signRequest('m-peer', f.peerSigning.privateKey, body)).send(body).expect(200);
+    expect(res.body.projections).toHaveLength(2);
+    for (const row of res.body.projections) {
+      expect(Object.keys(row).filter(k => !['machineId','keyEpoch','signingFingerprint','recoveryEpoch','recoveryFingerprint'].includes(k))).toEqual([]);
+      expect(row.signingFingerprint).toBeTruthy();
+    }
+    expect(res.body.nonce).toBe(body.nonce);
+    expect(verify(identityProjectionBatchMessage(body.nonce, 'm-local', res.body.projections), res.body.signature, f.localSigning.publicKey)).toBe(true);
+  });
+
+  it('rejects an active entry carrying a revocation timestamp', async () => {
+    const f = setup();
+    const registry = f.identityManager.loadRegistry();
+    registry.machines['m-peer'].revokedAt = new Date().toISOString();
+    f.identityManager.saveRegistry(registry);
+    const body = { nonce: '2'.repeat(64) };
+    await request(f.app).post('/api/identity/projections')
+      .set(signRequest('m-peer', f.peerSigning.privateKey, body)).send(body).expect(403);
+  });
 
   it('requires bearer auth and accepts a challenge-bound recovery-continuity claim', async () => {
     const f = setup(false);

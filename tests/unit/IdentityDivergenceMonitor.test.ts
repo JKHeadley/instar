@@ -76,3 +76,37 @@ describe('IdentityDivergenceMonitor', () => {
     expect(read()).not.toHaveProperty('verdictUnknown');
   });
 });
+
+it('keeps the unread third machine visible beside a successful comparison', async () => {
+  const { readIdentityPeer, comparisonViews } = await import('../../src/server/identityProjectionRead.js');
+  const { generateSigningKeyPair, sign } = await import('../../src/core/MachineIdentity.js');
+  const { identityProjectionBatchMessage } = await import('../../src/core/IdentityProjectionEnvelope.js');
+  const local = generateSigningKeyPair();
+  const rows = await Promise.all(['second', 'third'].map(machineId => {
+    const remote = generateSigningKeyPair();
+    return readIdentityPeer({
+      peer: { machineId, url: 'https://comparison.invalid', kind: 'last-known-url' },
+      extra: ['comparison.invalid'], self: 'local', signingKey: () => local.privateKey,
+      peerKey: () => machineId === 'second' ? remote.publicKey : generateSigningKeyPair().publicKey,
+      fetchImpl: async (_url, init) => {
+        const { nonce } = JSON.parse(String(init?.body));
+        const projections = [projection({ signingFingerprint: 'sign-b' })];
+        return Response.json({ nonce, responderMachineId: machineId, projections,
+          signature: sign(identityProjectionBatchMessage(nonce, machineId, projections), remote.privateKey) });
+      },
+    });
+  }));
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-divergence-'));
+  roots.push(stateDir);
+  const record = vi.fn();
+  const monitor = new IdentityDivergenceMonitor({
+    stateDir, record, raise: vi.fn(), otherMachines: () => 2,
+    readViews: async unread => comparisonViews({ sourceMachineId: 'local', projections: [projection()] }, rows, unread),
+  });
+  await monitor.tick();
+  expect(record).toHaveBeenCalledWith(expect.objectContaining({
+    sourcesRead: 2, sources: ['local', 'second'], active: ['identity-divergence:signing:target:2'],
+    unread: [{ machineId: 'third', status: 'signature-invalid' }],
+  }));
+  expect(monitor.guardStatus(true)).not.toHaveProperty('verdictUnknown');
+});

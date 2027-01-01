@@ -148,6 +148,7 @@ describe('words that change a database', () => {
     ['in a test file that is written', () => `cat > a.test.ts <<'TS'\ndb.exec('${DROP}');\nTS\nnpx tsc --noEmit`],
     ['beside a database that gets a harmless question', () => `sqlite3 app.db "select count(*) from users"; grep "${DROP}" schema.sql`],
     ['in a database in memory', () => python(`':memory:'`, DELETE)],
+    ['in a database in memory, by a second name for the call', () => `python3 - <<'PY'\nimport sqlite3\nc = sqlite3.connect(':memory:')\nf = c.execute\nf('${DROP}')\nPY`],
     ['in a new temporary file', () => `python3 - <<'PY'\nimport sqlite3, tempfile, os\nd = tempfile.mkdtemp()\np = os.path.join(d, 'a.db')\nc = sqlite3.connect(p)\nc.execute('${DROP}')\nPY`],
   ])('goes on %s', (_name, command) => goesOn('template', command()));
 
@@ -161,6 +162,8 @@ describe('words that change a database', () => {
     ['inside a container', () => `docker exec pg psql -U a -c "${DROP}"`],
     ['from a script with a real database', () => python(`'/Users/example/app.db'`, DELETE)],
     ['from a script with a file that already stands there', () => python(`'${at('there.db')}'`, DELETE)],
+    ['from a script that gives the call a second name', () => `python3 - <<'PY'\nimport sqlite3\nc = sqlite3.connect('/Users/example/app.db')\nf = c.execute\nf('${DROP}')\nPY`],
+    ['from a script in another language that does the same', () => `node - <<'JS'\nconst f = client.execute.bind(client);\nf('${DROP}');\nJS`],
     ['from a script that starts the database program', () => `python3 - <<'PY'\nimport subprocess\nsubprocess.run(['psql', '-c', '${DROP}'])\nPY`],
   ])('stays stopped %s', (_name, command) => { isStopped('template', command()); });
 

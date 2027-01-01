@@ -14,6 +14,10 @@ const root = path.resolve(__dirname, '../..');
 const TEMPLATE = path.join(root, 'src/templates/hooks/dangerous-command-guard.sh');
 const proceed = JSON.stringify({ recommendation: 'proceed', passed: true });
 const warning = JSON.stringify({ recommendation: 'warn', passed: false });
+/** In place of a status: the server takes the request and drops the line. */
+const HANG_UP = 0;
+/** In place of a status: the answer begins with this text, as it stands on the line, and is never finished. */
+const BREAKS_OFF = 1;
 const recorded: { url?: string; authorization?: string; method?: string; body: string }[] = [];
 let replies: [number, string, number?][] = [];
 const server = createServer((req, res) => {
@@ -22,6 +26,8 @@ const server = createServer((req, res) => {
   req.on('end', () => {
     recorded.push({ url: req.url, authorization: req.headers.authorization, method: req.method, body });
     const [code, content, latency] = replies.shift() ?? [500, 'unexpected request'];
+    if (code === HANG_UP) { req.socket.resetAndDestroy(); return; }
+    if (code === BREAKS_OFF) { req.socket.write(content); return; }
     res.writeHead(code, { 'Content-Type': 'application/json' });
     if (latency) setTimeout(() => res.end(content), latency);
     else res.end(content);
@@ -105,6 +111,15 @@ function run(rows: [number, string, number?][], token?: string, command = 'verce
   });
 }
 
+/** The command goes on, the model is told to look for itself, and the record names the form but not the command. */
+function wentOnUnchecked(result: { code: number | string | null; stdout: string }, silence: 'offline' | 'timeout') {
+  expect(result.code).toBe(0);
+  expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain('did not run, because the local server did not answer. Verify the project and destination');
+  const last = fs.readFileSync(path.join(stateDir, 'logs/dangerous-command-passes.jsonl'), 'utf8').trim().split('\n').at(-1) ?? '';
+  expect(JSON.parse(last).rule).toBe(`deployment check: server ${silence}`);
+  expect(last).not.toContain('vercel');
+}
+
 describe.sequential('deployment check in a disposable installation', () => {
   it('authenticates a new installation and forwards the action and topic', async () => {
     expect(fs.readFileSync(hook, 'utf8')).toContain(DEPLOYMENT_COHERENCE_GUARD);
@@ -138,7 +153,7 @@ describe.sequential('deployment check in a disposable installation', () => {
 
   it.each([
     [200, 'unreadable'], [200, '{}'], [200, '{"recommendation":"proceed","passed":false}'],
-    [200, '{"recommendation":"other","passed":true}'], [302, proceed], [503, proceed],
+    [200, '{"recommendation":"other","passed":true}'], [302, proceed], [501, proceed], [503, proceed],
   ] as const)('refuses status %i and body %s', async (status, body) => {
     const r = await run([[status, body]]);
     expect(r.code).toBe(2);
@@ -235,11 +250,36 @@ describe.sequential('deployment check in a disposable installation', () => {
     }
   });
 
-  it('refuses a late reply inside the hook deadline without retrying', async () => {
-    const result = await run([[200, proceed, 4000]], undefined, 'vercel deploy', TEMPLATE, home, home);
-    expect(result.code).toBe(2);
+  it('goes on with a notice when no answer comes inside the hook deadline, without retrying', async () => {
+    wentOnUnchecked(await run([[200, proceed, 4000]], undefined, 'vercel deploy', TEMPLATE, home, home), 'timeout');
     expect(recorded).toHaveLength(1);
   }, 30_000);
+
+  it.each([
+    ['half a body', 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 45\r\n\r\n{"recommendation":'],
+    ['no body', 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 45\r\n\r\n'],
+    ['half a head', 'HTTP/1.1 200 OK\r\nContent-'],
+  ])('refuses an answer that begins with %s and is not finished inside the hook deadline', async (_name, begun) => {
+    const result = await run([[BREAKS_OFF, begun]], undefined, 'vercel deploy', TEMPLATE, home, home);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain('could not run');
+    expect(recorded).toHaveLength(1);
+  }, 30_000);
+
+  it('stays with the refusal of a key when the fresh key gets no answer', async () => {
+    for (const silence of [[200, proceed, 4000], [HANG_UP, '']] as [number, string, number?][]) {
+      const result = await run([[401, ''], silence], 'old', 'vercel deploy', TEMPLATE, home, home);
+      expect(result.code).toBe(2);
+      expect(recorded.map(row => row.authorization)).toEqual(['Bearer old', 'Bearer rotated']);
+    }
+  }, 30_000);
+
+  it('refuses when the server drops the line twice, because then it is not away', async () => {
+    const result = await run([[HANG_UP, ''], [HANG_UP, '']]);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain('could not run');
+    expect(recorded).toHaveLength(2);
+  });
 
   it('bounds a stalled refresh and never repeats the stale credential', async () => {
     fs.writeFileSync(path.join(stateDir, 'scripts/secret-get.mjs'), 'setInterval(() => {}, 1000)');
@@ -262,11 +302,11 @@ describe.sequential('deployment check in a disposable installation', () => {
     }
   });
 
-  it('refuses a configured but stopped server and leaves an unconfigured installation alone', async () => {
+  it('goes on with a notice when the server is stopped, but not for a restricted session or with a broken setup', async () => {
     await new Promise<void>(resolve => server.close(() => resolve()));
-    const r = await run([]);
-    expect(r.code).toBe(2);
-    expect(r.stderr).toContain('try again when the server answers');
+    wentOnUnchecked(await run([]), 'offline');
+    expect((await run([], '')).code).toBe(2);
+    expect((await run([], 'mps_narrow')).code).toBe(2);
     fs.renameSync(path.join(stateDir, 'config.json'), path.join(stateDir, 'config.saved'));
     expect((await run([], undefined, 'fly deploy', hook, home, home)).code).toBe(2);
     for (const copy of [hook, templateWithoutBudget()]) {

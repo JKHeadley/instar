@@ -174,6 +174,7 @@ describe('/a2a/inbox E2E lifecycle (alive on production init path)', () => {
   });
 
   it('/a2a/inbox refuses a marker naming a different sender than the caller (SEC-154)', async () => {
+    const before = recorder.calls.filter((c) => c.method === 'dispatchAgentMessageHook').length;
     const res = await request(app).post('/a2a/inbox')
       .set('Authorization', `Bearer ${token}`)
       .send({
@@ -182,5 +183,6 @@ describe('/a2a/inbox E2E lifecycle (alive on production init path)', () => {
       });
     expect(res.status).toBe(403);
     expect(res.body).toMatchObject({ reason: 'marker-principal-mismatch' });
+    expect(recorder.calls.filter((c) => c.method === 'dispatchAgentMessageHook').length).toBe(before);
   });
 });
