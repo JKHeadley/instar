@@ -62,9 +62,13 @@ const state = {
   sentPrimaryRow: null,
   readySent: false,
   reopenTried: false,
+  wanted: null, // the newest page asked for: { versionId }
+  reading: null, // stops the request under way
+  loading: null, // the one running read; every caller waits for it
   computerEndsAt: null, // a joined computer's end, from the session answer (member-browser-any-computer §3.1 step 8)
   sheet: null,
   compareOpen: false,
+  allPlaces: false, // every further conversation is named, not only the first five
   appOps: null, // what the app said it can do (document-decisions §3.3); null until it says
   decisionPoll: 0,
 };
@@ -628,15 +632,42 @@ async function boot() {
   await load(null);
 }
 
-async function load(versionId) {
-  const q = versionId ? `?version=${encodeURIComponent(versionId)}` : '';
-  let r = await fetchJson(`/docs/${DOC_ID}/page-data${q}`);
-  if (r.status === 401) {
-    if (!(await expired())) return;
-    r = await fetchJson(`/docs/${DOC_ID}/page-data${q}`);
-    if (r.status === 401) { if (IN_APP) { await expired(); return; } showMessage('This page timed out. Reload it to continue.', { tone: 'bad' }); return; }
+/** Shows a version (null: the newest). One read runs at a time: a newer wish stops the request and takes its place. */
+function load(versionId) {
+  state.wanted = { versionId: versionId || null };
+  state.versionId = state.wanted.versionId; // a refresh before the answer asks for the same version
+  state.reading?.abort();
+  state.loading ??= readPage();
+  return state.loading;
+}
+
+async function readPage() {
+  try {
+    for (;;) {
+      const wanted = state.wanted;
+      const q = wanted.versionId ? `?version=${encodeURIComponent(wanted.versionId)}` : '';
+      state.reading = new AbortController();
+      const r = await fetchJson(`/docs/${DOC_ID}/page-data${q}`, { signal: state.reading.signal });
+      if (wanted !== state.wanted) continue;
+      if (r.status === 401) {
+        // Signed in again: read what is wanted by now. Refused: its own words stay on the page.
+        if (await expired()) continue;
+        return;
+      }
+      showPage(r);
+      return;
+    }
+  } finally { state.loading = null; }
+}
+
+function showPage(r) {
+  if (!r.ok || !r.data) {
+    const words = M.errorWords(r.status, r.data, errCtx());
+    if (!state.page) { showMessage(words, { tone: 'bad' }); return; }
+    state.versionId = state.page.version ? state.page.version.id : null;
+    notice(words);
+    return;
   }
-  if (!r.ok || !r.data) { if (state.page) notice(M.errorWords(r.status, r.data, errCtx())); else showMessage(M.errorWords(r.status, r.data, errCtx()), { tone: 'bad' }); return; }
   state.reopenTried = false;
   state.page = r.data;
   state.versionId = r.data.version ? r.data.version.id : null;
@@ -716,8 +747,23 @@ function renderHeader(page) {
   const full = fullScreenButton();
   if (full) meta.appendChild(full);
   const lines = [];
-  if (!M.primaryRemoved(page)) lines.push(el('p', { cls: 'discussed', text: `Discussed in: ${page.primary.name || 'a conversation'}` }));
+  const discussion = ({ name, href }) => {
+    const label = name || 'a conversation';
+    return page.me?.isOwner && href ? el('a', { text: label, attrs: { href, target: '_blank', rel: 'noopener' } }) : label;
+  };
+  if (!M.primaryRemoved(page)) lines.push(el('p', { cls: 'discussed' }, ['Discussed in: ', discussion(page.primary)]));
   else lines.push(el('p', { cls: 'discussed warn', text: 'This document\'s conversation was removed' }));
+  const others = page.discussions || [];
+  if (others.length) {
+    const also = el('p', { cls: 'discussed' });
+    const fill = () => {
+      const shown = state.allPlaces ? others : others.slice(0, 5);
+      also.replaceChildren('Also in: ', ...shown.flatMap((other, i) => (i ? [', ', discussion(other)] : [discussion(other)])));
+      if (shown.length < others.length) also.append(' ', button(`and ${others.length - shown.length} more`, () => { state.allPlaces = true; fill(); }, 'link-btn'));
+    };
+    fill();
+    lines.push(also);
+  }
   if (page.audience) lines.push(el('p', { cls: 'audience', text: page.audience }));
   if (page.concurrentEdits) lines.push(el('p', { cls: 'note', text: 'Two versions were written at the same time; showing the newest.' }));
   return el('header', { cls: 'doc-header' }, [el('h1', { text: page.title || 'Untitled' }), meta, ...lines]);
@@ -1146,7 +1192,7 @@ function renderBar(page) {
   const send = button(label, () => sendComments(send), 'btn primary');
   const ok = canWrite() && M.canSend(page);
   send.disabled = state.sendingComments || !ok;
-  if (M.primaryRemoved(page) || !page.primary.sendPath) send.title = 'This document’s conversation was removed';
+  if (M.primaryRemoved(page)) send.title = 'This document’s conversation was removed';
   bar.appendChild(send);
   if (sent && !M.primaryRemoved(page)) {
     const currentDestination = state.sentPrimaryRow === page.primary.primaryRow && page.primary.name;

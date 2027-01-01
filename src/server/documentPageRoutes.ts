@@ -21,11 +21,12 @@ import { Router, type Request, type Response } from 'express';
 import type { ResolvedPerson } from '../core/MobilePeople.js';
 import { checkBlob, type Blob } from '../documents/blobs.js';
 import { verifyDocpage, type DocpageOp } from '../documents/docpageAuth.js';
+import { projectConversationLink } from '../core/messageLinks.js';
 import { latestVersion } from '../documents/fold.js';
 import { renderPageTree } from '../documents/render.js';
 import { DocError, type Caller } from '../documents/service.js';
-import { isUuid, type Actor, type SignedOrigin } from '../documents/rows.js';
-import { isDocumentsEnabled, resolveCaller, type DocumentRouteDeps } from './documentRoutes.js';
+import { isConversationRef, isUuid, type Actor, type SignedOrigin } from '../documents/rows.js';
+import { isDocumentsEnabled, linkTargetVisible, resolveCaller, type DocumentRouteDeps } from './documentRoutes.js';
 import type { Principal } from '../documents/access.js';
 import { canonicalJson } from '../documents/chain.js';
 import { ActionChallengeStore, permissionPresenceMessage } from './mobilePermissionsRoutes.js';
@@ -86,9 +87,6 @@ export interface DocPageDeps extends DocumentRouteDeps {
   personName?: (personKey: string) => string | null;
   /** Words for who can see a conversation ("Only you", "Everyone in Instar Docs", …). */
   audienceWords?: (ref: string, viewerIsOwner: boolean) => string;
-  conversationName?: (ref: string) => string | null;
-  /** Was this primary conversation removed? (§3.7: the page says so and Send is disabled with that reason) */
-  conversationRemoved?: (ref: string) => boolean;
   /** The owner's active phone behind this device-signed request: its presence (Face ID) key and signed Host. */
   /** identity-security piece 3a: the approving device's host, and a check of its presence signature through the one approver reader. */
   ownerPresence?: (req: Request, deviceId: string) => { host: string; verify: (message: string, sig: unknown) => import('./mobileApprover.js').ApproverSigOutcome } | null;
@@ -545,9 +543,19 @@ export function createDocumentPageRoutes(deps: DocPageDeps): Router {
       // A removed conversation is reported as missing: no name, no send path, Send off (§3.7).
       const removed = !!primary && !!deps.conversationRemoved?.(primary);
       const sendPath = removed ? null : primary?.startsWith('telegram:') ? `/mobile/chat/${primary.slice(9)}` : primary?.startsWith('app:') ? `/mobile/chat/app/${primary.slice(4)}` : null;
+      const owner = c.principal.kind === 'owner-device' && !(c.principal.client === 'browser' && c.principal.approvedVia === 'dashboard-pin');
+      const destinations = owner ? { publicOrigin: deps.stableOrigin(), telegramChats: deps.telegramChats?.() } : null;
+      const destination = (ref: string) => destinations ? { href: projectConversationLink(ref, destinations) } : {};
+      const discussions = [];
+      for (const { to, kind } of d.state.links.values()) {
+        if (kind !== 'discusses' || to === primary || !isConversationRef(to) || !linkTargetVisible(svc, c, to, deps)) continue;
+        discussions.push({ name: deps.conversationName?.(to) ?? null, ...destination(to) });
+      }
+      const canSend = !removed && svc.can(id, c, 'send');
       res.json({
-        id, title: d.title,
-        primary: { ref: removed ? null : primary, ...(removed ? { removed: true, removedRef: primary } : {}), name: primary && !removed ? deps.conversationName?.(primary) ?? null : null, sendPath, primaryRow: d.state.primaryRowKey },
+        id, title: d.title, discussions,
+        primary: { ...(primary && !removed ? destination(primary) : {}), ...(owner ? { ref: removed ? null : primary } : {}), ...(removed ? { removed: true, ...(owner ? { removedRef: primary } : {}) } : {}),
+          name: primary && !removed ? deps.conversationName?.(primary) ?? null : null, sendPath: owner || canSend ? sendPath : null, primaryRow: d.state.primaryRowKey },
         agentName: deps.agentName?.() ?? 'Echo',
         audience: primary ? deps.audienceWords?.(primary, c.principal.kind === 'owner-device') ?? null : null,
         version: d.version ? { id: d.version.versionId, label: d.version.label, latest: latest?.versionId === d.version.versionId } : null,
@@ -556,7 +564,7 @@ export function createDocumentPageRoutes(deps: DocPageDeps): Router {
         blocks, comments,
         // The text is not here, for example still on its way from another computer: the page never calls that empty.
         ...(d.markdown === null && !d.version?.pruned ? { textMissing: true } : {}),
-        me: { key: me, canComment: svc.can(id, c, 'comment'), canSend: !removed && svc.can(id, c, 'send'), isOwner: c.principal.kind === 'owner-device', canAskPhone: c.principal.kind === 'owner-device' && c.principal.approvedVia !== 'dashboard-pin' },
+        me: { key: me, canComment: svc.can(id, c, 'comment'), canSend, isOwner: c.principal.kind === 'owner-device', canAskPhone: c.principal.kind === 'owner-device' && c.principal.approvedVia !== 'dashboard-pin' },
         // Document decisions (document-decisions §3.3): what the panel shows. Decisions are made on the phone.
         decision: (() => { const dd = svc.decision(id, c); return dd.ask || dd.current ? { ...decisionAnswer(dd), ownerName: deps.ownerName?.() ?? null, writesBlockedBy: deps.decisionWritesBlockedBy?.() ?? null } : null; })(),
       });

@@ -7,6 +7,8 @@
  * bearer), applies `mayDoDocument` through the service, and answers `404 unknown-document` for
  * anything the caller may not see, so nobody can probe.
  */
+import { projectConversationLink } from '../core/messageLinks.js';
+import { inboundTopicId } from '../messaging/telegramTopicSpace.js';
 import { projectText } from '../documents/projection.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { Router, type Request, type Response } from 'express';
@@ -16,7 +18,7 @@ import type { Reader, ReaderGrant } from '../documents/fold.js';
 import { DocError, type Caller, type DocumentService } from '../documents/service.js';
 import { decisionMessageRequestId } from '../documents/decisions.js';
 import { isDocumentsEnabled } from '../documents/gate.js';
-import { isConversationRef, isNodeRef, isUuid, LINK_KINDS, type Actor, type ConversationRef, type LinkKind, type NodeRef, type Vector } from '../documents/rows.js';
+import { conversationOfPlace, isConversationRef, isNodeRef, isUuid, LINK_KINDS, type Actor, type ConversationRef, type LinkKind, type NodeRef, type Vector } from '../documents/rows.js';
 import type { DocumentStore } from '../documents/store.js';
 import type { SessionTokenRecord } from '../users/MemoryPrivacy.js';
 
@@ -45,6 +47,9 @@ export interface DocumentRouteDeps {
   store: () => DocumentStore | null;
   /** This machine's head of the folded team log (the vector rows are decided under). */
   teamVector: () => Vector;
+  telegramChats?: () => { chatId?: unknown; issuesChatId?: unknown };
+  conversationName?: (ref: string) => string | null;
+  conversationRemoved?: (ref: ConversationRef) => boolean;
   /** The team-log grant rows that give this person this conversation (for the 2b reader). */
   grantsOf: (personKey: string, ref: ConversationRef) => ReaderGrant[];
   /** A person's own conversation (decided from its record). */
@@ -72,14 +77,7 @@ export interface DocumentRouteDeps {
   notifyDecisionAsk?: (docId: string, askId: string, versionId?: string) => void;
 }
 
-/** The conversation a session's place key belongs to, when it is one conversation (§3.3). */
-export function conversationOfPlace(placeKey: string): ConversationRef | null {
-  const topic = /^telegram:topic:(-?\d{1,20})$/.exec(placeKey);
-  if (topic) return `telegram:${topic[1]}`;
-  const app = /^app:([0-9a-f-]{36})$/.exec(placeKey);
-  if (app) return `app:${app[1]}`;
-  return null;
-}
+export { conversationOfPlace } from '../documents/rows.js';
 
 type Locals = { memorySession?: SessionTokenRecord };
 type DeviceReq = Request & { instarDevicePerson?: ResolvedPerson; instarDeviceClient?: 'browser'; instarPrincipal?: { kind: string; deviceId: string } };
@@ -162,13 +160,29 @@ export function createDocumentRoutes(deps: DocumentRouteDeps): Router {
     return { ...caller, reader: readerFor(caller, f?.primary ?? null, deps) };
   };
 
+  const documentsIn = (svc: DocumentService, caller: Caller, ref: ConversationRef) => {
+    const primaryOnly = !!deps.conversationRemoved?.(ref) ||
+      (caller.principal.kind === 'person' && !deps.ownsConversation(caller.principal.personKey, ref)
+        && !deps.grantsOf(caller.principal.personKey, ref).length);
+    return svc.listForConversation(ref, caller, { primaryOnly, readerOf: primary => readerFor(caller, primary, deps) });
+  };
+
   // ── Agent API (§3.9) ──────────────────────────────────────────────────────────────
 
   // The source is already durable. A failed link write must not invite another copy of the document.
   function addReferences(svc: DocumentService, caller: Caller, id: string, markdown: string): void {
-    if (!markdown.includes('/docs/')) return;
+    if (!markdown.includes('/docs/') && !markdown.includes('/dashboard/console/') && !markdown.includes('https://t.me/c/')) return;
     try {
-      svc.linkSavedReferences(id, forDoc(svc, caller, id), markdown, to => linkTargetVisible(svc, caller, to, deps));
+      const telegramChats = markdown.includes('https://t.me/c/') ? deps.telegramChats?.() : undefined;
+      svc.linkSavedReferences(id, caller, markdown, to =>
+        linkTargetVisible(svc, caller, to, deps) && (!isConversationRef(to) || !!deps.conversationName?.(to)?.trim()), {
+        origin: markdown.includes('/dashboard/console/') ? deps.linkOrigin?.() : null,
+        topic: (url, group, thread) => {
+          const topicId = inboundTopicId('-100' + group, thread, { issuesChatId: String(telegramChats?.issuesChatId ?? '') });
+          const ref = 'telegram:' + topicId;
+          return projectConversationLink(ref, { publicOrigin: null, telegramChats }) === url ? ref : null;
+        },
+      });
     } catch { // @silent-fallback-ok — the version is saved, and a missing reference is logged without naming its target
       console.warn('[documents] A saved version could not finish updating its references.');
     }
@@ -243,7 +257,7 @@ export function createDocumentRoutes(deps: DocumentRouteDeps): Router {
     // No conversation: every document this caller may see (the console's list, a title search).
     if (!conversation) { try { res.json({ documents: r.svc.listAll(r.caller, q) }); } catch (err) { fail(res, err); } return; }
     if (!isConversationRef(conversation)) { res.status(400).json({ error: 'conversation-required' }); return; }
-    try { res.json({ documents: r.svc.listForConversation(conversation, r.caller) }); } catch (err) { fail(res, err); }
+    try { res.json({ documents: documentsIn(r.svc, r.caller, conversation) }); } catch (err) { fail(res, err); }
   });
 
   router.get('/docs/session-context', (req, res) => {
@@ -254,7 +268,7 @@ export function createDocumentRoutes(deps: DocumentRouteDeps): Router {
     const asked = typeof req.query.conversation === 'string' ? req.query.conversation : null;
     const conversation = session ? (fromSession ?? (asked && isConversationRef(asked) ? asked : null)) : asked;
     if (!conversation || !isConversationRef(conversation)) { res.status(400).json({ error: 'conversation-required' }); return; }
-    try { res.json(renderSessionContext(conversation, r.svc.listForConversation(conversation, r.caller))); } catch (err) { fail(res, err); }
+    try { res.json(renderSessionContext(conversation, documentsIn(r.svc, r.caller, conversation))); } catch (err) { fail(res, err); }
   });
 
   router.get('/docs/health', (req, res) => {
@@ -360,7 +374,9 @@ export function createDocumentRoutes(deps: DocumentRouteDeps): Router {
     const depth = req.query.depth === '2' ? 2 : 1;
     if (!isNodeRef(from)) { res.status(400).json({ error: 'bad-ref' }); return; }
     const visible = (ref: string): boolean => {
-      if (r.caller.principal.kind === 'agent' && !r.caller.principal.ownerReach && !ref.startsWith('doc:')) return conversationOfPlace(r.caller.principal.placeKey) === ref;
+      if (r.caller.principal.kind === 'agent' && !r.caller.principal.ownerReach && !ref.startsWith('doc:')) {
+        return conversationOfPlace(r.caller.principal.placeKey) === ref && !(isConversationRef(ref) && deps.conversationRemoved?.(ref));
+      }
       return linkTargetVisible(r.svc, r.caller, ref as NodeRef, deps);
     };
     if (!visible(from)) { res.status(404).json({ error: 'unknown-document' }); return; }
@@ -485,7 +501,7 @@ export function createDocumentRoutes(deps: DocumentRouteDeps): Router {
     const conversation = typeof req.query.conversation === 'string' ? req.query.conversation : null;
     if (!conversation || !isConversationRef(conversation)) { res.status(400).json({ error: 'conversation-required' }); return; }
     try {
-      const docs = r.svc.listForConversation(conversation, r.caller);
+      const docs = documentsIn(r.svc, r.caller, conversation);
       res.json({ documents: docs.map((d) => ({ id: d.id, title: d.title, version: d.version, openComments: d.openComments })), more: false });
     } catch (err) { fail(res, err); }
   });
@@ -513,7 +529,7 @@ export function createDocumentRoutes(deps: DocumentRouteDeps): Router {
   return router;
 }
 
-function linkTargetVisible(svc: DocumentService, caller: Caller, to: NodeRef, deps: DocumentRouteDeps): boolean {
+export function linkTargetVisible(svc: DocumentService, caller: Caller, to: NodeRef, deps: DocumentRouteDeps): boolean {
   if (to.startsWith('doc:')) {
     const id = to.slice(4);
     try { svc.read(id, { ...caller, reader: readerFor(caller, svc.facts(id)?.primary ?? null, deps) }); return true; } catch { return false; } // @silent-fallback-ok — an unreadable target is simply not shown
@@ -522,7 +538,12 @@ function linkTargetVisible(svc: DocumentService, caller: Caller, to: NodeRef, de
     return caller.principal.kind === 'bearer' || caller.principal.kind === 'owner-device' || (caller.principal.kind === 'agent' && caller.principal.ownerReach);
   }
   // Conversation nodes: the caller's own view of that conversation.
-  if (caller.principal.kind === 'person') return deps.ownsConversation(caller.principal.personKey, to) || deps.grantsOf(caller.principal.personKey, to).length > 0;
+  if (isConversationRef(to) && deps.conversationRemoved?.(to)) return false;
+  if (caller.principal.kind === 'pin-session' || (caller.principal.kind === 'owner-device' && caller.principal.client === 'browser' && caller.principal.approvedVia === 'dashboard-pin')) return false;
+  if (caller.principal.kind === 'person') {
+    const k = caller.principal.personKey;
+    return (!isConversationRef(to) || svc.personReadsConversation(k, to)) && (deps.ownsConversation(k, to) || deps.grantsOf(k, to).length > 0);
+  }
   if (caller.principal.kind === 'agent' && !caller.principal.ownerReach) return false;
   return true;
 }

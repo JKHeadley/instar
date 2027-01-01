@@ -158,6 +158,15 @@ export const isHash = (s: unknown): s is string => typeof s === 'string' && HEX6
 export const isConversationRef = (s: unknown): s is ConversationRef => typeof s === 'string' && CONV_REF.test(s);
 export const isNodeRef = (s: unknown): s is NodeRef => typeof s === 'string' && NODE_REF.test(s);
 
+/** The conversation a session's place key belongs to, when it is one conversation (§3.3). */
+export function conversationOfPlace(placeKey: string): ConversationRef | null {
+  const topic = /^telegram:topic:(-?\d{1,20})$/.exec(placeKey);
+  if (topic) return `telegram:${topic[1]}`;
+  const app = /^app:([0-9a-f-]{36})$/.exec(placeKey);
+  if (app) return `app:${app[1]}`;
+  return null;
+}
+
 function isVector(v: unknown): v is Vector {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   return Object.entries(v as Record<string, unknown>).every(([k, n]) => k.length <= 200 && Number.isSafeInteger(n) && (n as number) >= 0);
