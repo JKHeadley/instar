@@ -114,6 +114,7 @@ import { mountMobilePlansPeopleRoutes, type PeerList as PlansPeoplePeerList } fr
 import { mountMobilePhonesMessagesRoutes, MAX_PEERS as MAX_PHONE_PEERS } from './mobilePhonesMessagesRoutes.js';
 import { mountMobilePermissionsRoutes, actionsState as mobileActionsState, isTrustApprovalEnabled } from './mobilePermissionsRoutes.js';
 import { createMobileTrustPort } from './mobileTrustApproval.js';
+import { devicePerson as resolveBoardPerson } from '../core/MobilePeople.js';
 import { registerWorkBoardRoutes, performOwnerTap, hasOpenDecision, type WorkBoardRouteDeps } from './workBoardRoutes.js';
 import { pageProofOf } from './everydayCards.js';
 import { resolveCallerSession } from './callerConversation.js';
@@ -3712,12 +3713,18 @@ export function createRoutes(ctx: RouteContext): Router {
       if (person) {
         const pairing = ctx.mobilePairingService;
         return {
-          kind: 'device', personKey: person.role === 'owner' ? workBoardOwnerKey() : (person.userId ?? null), isOwner: person.role === 'owner',
+          kind: 'device', team: person.role === 'team', personKey: person.role === 'owner' ? workBoardOwnerKey() : (person.userId ?? null), isOwner: person.role === 'owner',
           // The shared conversation check, on the card's one conversation (the card does not exist for a person it refuses).
           mayRead: (conversationKey) => !!pairing && deviceMayUse(pairing, req, `app:${conversationKey}`, 'read'),
         };
       }
       return { kind: 'bearer' };
+    },
+    memberCanRead: (key, conversation) => {
+      const pairing = ctx.mobilePairingService;
+      if (!pairing || pairing.teamRefusal()) return false;
+      const person = resolveBoardPerson({ role: 'team', userId: key }, null, pairing.ownerIdentity(), undefined, k => pairing.teamStanding(k));
+      return person.ok && (person.tier === 'member' || person.tier === 'admin') && pairing.mayUse(person, `app:${conversation}`, 'read');
     },
     ownerPersonKey: workBoardOwnerKey,
     requirePin: (req, res, message) => workBoardRequirePin(req, res, { message }),

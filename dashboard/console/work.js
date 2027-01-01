@@ -671,7 +671,8 @@ function openCard(card, refresh) {
       el('span', { class: `wc-chip wc-chip-${chip.kind}`, text: (!card.done && card.status !== 'done' && since) || chip.words })),
     el('h2', { class: 'wc-title', text: outcome || String(card.title || 'Card') }),
     !outcome && brief.ask && brief.ask !== card.title ? el('p', { class: 'wc-ask' }, askNode(card, brief.ask)) : null,
-    card.whyYou && !outcome ? el('p', { class: 'wc-why' }, el('span', { class: 'wc-why-label', text: 'Why you · ' }), document.createTextNode(String(card.whyYou))) : null);
+    card.whyYou && !outcome ? el('p', { class: 'wc-why' }, el('span', { class: 'wc-why-label', text: 'Why you · ' }), document.createTextNode(String(card.whyYou))) : null,
+    card.cardOwner && card.cardOwner !== 'none' ? el('p', { class: 'wc-why' }, el('span', { class: 'wc-why-label', text: 'Card owner · ' }), document.createTextNode(principalWords(card.cardOwner))) : null);
 
   // ── the recommendation, with the main button right under it ──
   const ranked = rankActions(cardActions(card, { inSheet: true }));
