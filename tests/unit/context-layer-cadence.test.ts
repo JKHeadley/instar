@@ -169,6 +169,18 @@ describe('projection into the layer store', () => {
     expect(store.read('141133', 'h2', 'current')).toMatchObject({ status: 'absent', data: { present: false } });
   });
 
+  it('a layer that ends with an app message is brought up to a later Telegram message, never back to an earlier one', () => {
+    const store = new LayerStore({ stateDir: tmp(), liveSecrets: () => [] });
+    const work = (source: string, updatedAt: string) => { const a = awareness(3, 2, 'explicit', source); return { ...a, currentWork: { ...a.currentWork, updatedAt } } as TopicAwarenessState; };
+    let known = work('43', '2026-11-10T10:05:00.000Z');
+    const capture = wireLayerCapture({ layers: { store } as never, store: { read: () => ({ awareness: known }) } as never, machine: 'desk', projectDir: tmp(), sessions: { listRunningSessions: () => [], checkSessionWorkState: async () => 'idle' } as never });
+    projectAwareness(store, '98', work('4600000000000000', '2026-11-10T10:00:00.000Z'), { ...ctx, lastMessageId: 4_600_000_000_000_000 });
+    expect(capture.reproject(98)).toBe('reprojected');
+    expect(store.read('98', 'h1', 'current')!.asOf.lastMessageId).toBe(43);
+    known = work('4600000000000000', '2026-11-10T10:00:00.000Z');
+    expect(capture.reproject(98)).toBe('awareness-behind');
+  });
+
   it('the first arc is shown but marks no boundary, and a real change of subject after it is written even with the same words', () => {
     const store = new LayerStore({ stateDir: tmp(), liveSecrets: () => [] });
     const boundary = () => phaseBoundaryFrom(store, 't');
