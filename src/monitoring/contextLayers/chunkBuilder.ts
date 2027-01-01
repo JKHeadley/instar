@@ -124,12 +124,39 @@ export interface C2Json { summary: string; artifacts: string[] }
 
 export type ValidateResult<T> = { ok: true; value: T } | { ok: false; reason: string };
 
-function extractJson(raw: string): unknown {
+export function extractJson(raw: string): unknown {
   const t = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
   const a = t.indexOf('{');
   const b = t.lastIndexOf('}');
-  if (a < 0 || b <= a) throw new Error('no JSON object');
-  return JSON.parse(t.slice(a, b + 1));
+  if (a < 0) throw new Error('no JSON object');
+  try {
+    return JSON.parse(t.slice(a, b + 1));
+  } catch {
+    // @silent-fallback-ok: retry only literal controls and missing final object delimiters.
+    // Keep the whole tail for brace repair. A nested object may precede a cut string.
+    let quoted = false;
+    let repaired = '';
+    let end = -1;
+    for (let i = a; i < t.length; i++) {
+      const c = t[i];
+      if (quoted && c === '\\' && i + 1 < t.length) {
+        repaired += c + t[++i];
+        continue;
+      }
+      if (c === '"') quoted = !quoted;
+      repaired += quoted && c.charCodeAt(0) < 32 ? JSON.stringify(c).slice(1, -1) : c;
+      if (i === b) end = repaired.length;
+    }
+    if (end > 0) {
+      try { return JSON.parse(repaired.slice(0, end)); } catch {
+        // @silent-fallback-ok: the complete tail must parse with one or two closing braces.
+      }
+    }
+    try { return JSON.parse(repaired + '}'); } catch {
+      // @silent-fallback-ok: the last parse propagates failure to the validator.
+      return JSON.parse(repaired + '}}');
+    }
+  }
 }
 
 function strField(o: Record<string, unknown>, k: string, max: number, required: boolean): string | { bad: string } {

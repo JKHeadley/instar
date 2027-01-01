@@ -464,9 +464,19 @@ export function parseExtractorAnalysis(raw: string, opts: { referentStub?: boole
     return parseExtractorResponse(cleaned);
   }
   const objectEnd = cleaned.lastIndexOf('}');
-  if (objectStart !== -1 && objectEnd > objectStart) {
+  if (objectStart !== -1) {
     try {
-      const parsed = JSON.parse(cleaned.slice(objectStart, objectEnd + 1)) as Record<string, unknown>;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(cleaned.slice(objectStart, objectEnd + 1));
+      } catch {
+        // @silent-fallback-ok: append only at the true end, never after a nested object before a cut field.
+        const tail = cleaned.slice(objectStart);
+        try { parsed = JSON.parse(tail + '}'); } catch {
+          // @silent-fallback-ok: the outer catch reports invalid awareness if two braces also fail.
+          parsed = JSON.parse(tail + '}}');
+        }
+      }
       const signals = Array.isArray(parsed.signals)
         ? parsed.signals.filter((p) => p && typeof p === 'object' && typeof (p as { kind?: unknown }).kind === 'string') as SignalProposal[]
         : [];

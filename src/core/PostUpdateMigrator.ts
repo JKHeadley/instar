@@ -25313,9 +25313,34 @@ try {
     const p = JSON.parse(fs.readFileSync(path.join(dir, topic + '.json'), 'utf-8'));
     const page = Number(process.argv[2] || 1);
     const text = fs.readFileSync(path.join(dir, topic + '.lasting' + (page > 1 ? '-' + page : '') + '.md'));
-    const age = Date.now() - p.builtAt;
-    const same = crypto.createHash('sha256').update(text).digest('hex') === (page > 1 ? (p.lastingMoreSha256 || [])[page - 2] : p.lastingSha256);
-    if (p.topicKey === topic && p.verified === true && age < 7 * 86400000 && age > -300000 && same && text.length < 30000) process.stdout.write(text + '\\n');
+    const now = Date.now();
+    const age = now - p.builtAt;
+    const expected = page > 1 ? (p.lastingMoreSha256 || [])[page - 2] : p.lastingSha256;
+    const same = crypto.createHash('sha256').update(text).digest('hex') === expected;
+    // The stager writes an empty first file with a null digest when there are no extra words.
+    const empty = page === 1 && expected === null && text.length === 0;
+    if (p.topicKey === topic && p.verified === true && age < 7 * 86400000 && age > -300000 && (same || empty) && text.length < 30000) {
+      let output = text.toString('utf8');
+      if (page === 1) {
+        const elapsed = (at) => {
+          if (!Number.isSafeInteger(at) || at <= 0 || at > now) return 'age not known';
+          const min = Math.floor((now - at) / 60000);
+          return min < 180 ? min + ' min' : Math.floor(min / 60) + ' h';
+        };
+        const { h1, h2, h3 } = p.layerTimes || {};
+        // Only the derived short block, after all verbatim rows. Never edit the hashed packet.
+        const start = output.lastIndexOf('=== THIS CONVERSATION IN SHORT (');
+        if (start >= 0 && output.endsWith('=== END THIS CONVERSATION IN SHORT ===')) {
+          output = output.slice(0, start) + output.slice(start).replace(
+            /^(CURRENT WORK|CURRENT PHASE):\\n(as of \\S+, )0 messages behind(?= · author: )/gm,
+            (_, title, stamp) => title + ':\\n' + stamp + elapsed(title === 'CURRENT WORK' ? h1 : h2).replace(/ (min|h)$/, ' $1 old'));
+        }
+        const phase = elapsed(h2);
+        const line = 'Age now: current work ' + elapsed(h1) + ', phase ' + (phase === 'age not known' ? phase : 'unchanged for ' + phase) + ', long-term view ' + elapsed(h3) + '. Message counts do not measure elapsed time.';
+        output = (output ? output + '\\n' : '') + line;
+      }
+      process.stdout.write(output + '\\n');
+    }
   }
 } catch { /* @silent-fallback-ok — no staged text: the recovery block of the other hook stands alone, as before */ }
 `;

@@ -398,6 +398,20 @@ describe('parseExtractorAnalysis — three awareness levels', () => {
     expect((parsed as SignalProposal[])[0].propositionText).toBe('keep the signal');
   });
 
+  it('recovers missing final braces without accepting misplaced levels or cut text', () => {
+    const level = { goal: 'Grow mint', trend: 'Planting', themes: ['garden'] };
+    const awareness = { topic: level, recentArc: level, currentWork: level };
+    const raw = JSON.stringify({ signals: [{ kind: 'reref', refId: 'r1' }], awareness });
+    for (const n of [1, 2]) {
+      expect(parseExtractorAnalysis(raw.slice(0, -n))).toMatchObject({
+        signals: [{ kind: 'reref' }], awareness: { currentWork: { goal: level.goal } },
+      });
+    }
+    expect(parseExtractorAnalysis(raw.slice(0, -3))).toEqual({ signals: [] });
+    expect(parseExtractorAnalysis(raw.slice(0, -1) + ',"more":"unfinished')).toEqual({ signals: [] });
+    expect(parseExtractorAnalysis(JSON.stringify({ signals: [], awareness: { topic: level, recentArc: { ...level, currentWork: level } } }))).toEqual({ signals: [] });
+  });
+
   it('parses the structured object and rejects a partial awareness block', () => {
     const raw = JSON.stringify({
       signals: [{ kind: 'reref', refId: 'r1' }],

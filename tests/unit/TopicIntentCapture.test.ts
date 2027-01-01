@@ -127,6 +127,14 @@ describe('createQueuedIntelligence (transport: queue + subscription provider)', 
     expect(seen.cost).toBe(TOPIC_INTENT_CAPTURE_COST_CENTS);
   });
 
+  it('asks the provider at each call whether its subscription can answer, not only once when the server starts', () => {
+    const provider: { singleSubscription?: boolean } & IntelligenceProvider = { singleSubscription: false, async evaluate() { return 'x'; } };
+    const queued = createQueuedIntelligence(provider, async (_lane, fn) => fn(new AbortController().signal));
+    expect(queued.singleSubscription).toBe(false);
+    provider.singleSubscription = true; // a login became readable again
+    expect(queued.singleSubscription).toBe(true);
+  });
+
   it('propagates a queue cap-breach throw (so the extractor can degrade)', async () => {
     const provider: IntelligenceProvider = { async evaluate() { return 'x'; } };
     const enqueue = async () => { throw new Error('LLM daily spend cap exceeded'); };

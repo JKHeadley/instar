@@ -149,6 +149,22 @@ describe('assembleStandingPacket', () => {
     expect(verifyStandingPacket(p, t.src)).toEqual({ ok: true, problems: [] });
   });
 
+  it('explains an absent phase from current turns even when the stored absence is unchanged', () => {
+    const t = topic();
+    expect(build(t).full).toContain('not been evaluated yet');
+    t.store.writeDerived(T, 'h1', 'current', { basis: 'work-only', goal: 'Sow beans' }, { ...meta(), status: 'live' });
+    expect(build(t).full).toContain('no message from a person has been processed yet');
+    layers(t);
+    const phase = (turnAtUpdate: number) => assembleStandingPacket(t.store, t.src, T, {
+      fullPacketPath: fullPacketPathFor(t.stateDir, T),
+      intent: { awareness: { currentArcId: 'seed', arcs: [{ arcId: 'seed', startedTurn: 3, status: 'active' }], turnAtUpdate } } as never,
+    }).full;
+    expect(phase(3)).toContain('no message from a person since the phase began');
+    expect(phase(4)).toContain('too few turns');
+    expect(phase(5)).toContain('reason not known');
+    expect(build(t).full).toContain('reason not known');
+  });
+
   it('missing layers are disclosed in-band, and the packet still verifies', () => {
     const t = topic();
     const p = build(t);
