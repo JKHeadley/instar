@@ -569,7 +569,7 @@ import { DP_COMPLETION_EVALUATE, DP_MESSAGING_TONE_GATE, PROVENANCE_COVERAGE, ba
 import { CheckInReminderReconciler } from '../monitoring/CheckInReminderReconciler.js';
 import { buildDateMissingHint } from '../monitoring/lateNoticeCore.js';
 import { detectPromisedTime } from '../monitoring/promisedUpdateDetector.js';
-import { makeHandOffPromise, makeLateEpochStore } from '../monitoring/promiseHandoff.js';
+import { connectEndHandoffs, makeHandOffPromise, makeLateEpochStore } from '../monitoring/promiseHandoff.js';
 import { CheckInReminderTicker, resolveCheckInTickIntervalMs } from '../monitoring/CheckInReminderTicker.js';
 import { recordSessionsReadDiscrepancy } from '../monitoring/SessionsReadDiscrepancyProbe.js';
 import { RemoteCloseAudit } from '../core/RemoteCloseAudit.js';
@@ -45772,6 +45772,79 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (!heard || Date.now() - heard.at > 10_000) heard = { at: Date.now(), listing: poolListing() };
       return heard.listing;
     };
+    if (ctx.commitmentTracker && typeof ctx.commitmentTracker.on === 'function' && typeof ctx.sessionManager?.on === 'function') {
+      const ended = connectEndHandoffs(ctx.commitmentTracker, {
+        machine: selfId(),
+        project: row => {
+          try {
+            const board = ctx.workBoard?.();
+            const id = board?.gate?.cardFor({ id: row.id, originMachineId: row.originMachineId ?? selfId() });
+            if (!id) return row.cardId ? undefined : null;
+            const card = board?.svc.view(id)?.card;
+            if (!card?.created || card.redacted) return undefined;
+            return card.projectKey ?? null;
+          } catch {
+            // @silent-fallback-ok — withhold only this promise's words and address.
+            return undefined;
+          }
+        },
+        projectLive: async key => locateFromPoolListing(await recentListing(), key).state === 'live',
+        chief: () => {
+          const configured = ftCfg<string | null>('chiefOfStaffConversation', null);
+          if (configured) return configured;
+          const topic = ctx.state.get<number>('chief-of-staff-topic');
+          return topic && topic > 1 ? 'telegram:' + topic : null;
+        },
+        visible: key => {
+          const topic = /^telegram:(\d+)$/.exec(key);
+          const place = topic ? { telegramTopicId: Number(topic[1]) }
+            : key.startsWith('slack:') ? { slackChannelId: conversationKeys(key)?.id.split(':')[0] ?? key.split(':')[1] }
+            : { memoryPlaceKey: key.startsWith('app:') ? key : 'app:' + key };
+          try {
+            const audience = ctx.sessionManager.memoryAudienceKind?.(place);
+            return audience === 'open' || audience === 'owner';
+          } catch {
+            // @silent-fallback-ok — unreadable audiences receive only the number and day.
+            return false;
+          }
+        },
+        presence: async key => {
+          const listing = await recentListing() as {
+            sessions?: unknown[];
+            pool?: { truncated?: string[] };
+          } | null;
+          if (!Array.isArray(listing?.sessions)) return 'unknown';
+          const ref = conversationKeys(key);
+          let owner: string | null | undefined;
+          try {
+            owner = ctx.sessionOwnershipRegistry?.ownerOf(ref?.kind === 'app' ? ref.ref : ref?.id ?? key.replace(/^slack:/, ''));
+          } catch {
+            // @silent-fallback-ok — without a readable owner every computer matters.
+            owner = null;
+          }
+          const truncated = listing.pool?.truncated;
+          if (owner ? truncated?.includes(owner) : truncated?.length) return 'unknown';
+          return locateFromPoolListing(listing, key, owner ? [owner] : undefined).state;
+        },
+        deliver: async (key, end, body) => {
+          if (!ctx.messageRouter) return false;
+          const to = locateFromPoolListing(await recentListing(), key);
+          if (to.state !== 'live' || to.session === '*' || to.session === 'best') return false;
+          if (to.machineId === 'local' && conversationOfTmux(to.session) !== key) return false;
+          return await ctx.messageRouter.sendPromiseReport(to, end, body) === true;
+        },
+      });
+      ctx.sessionManager.on('conversationEnded', (s: Session, immediate = false) => {
+        if (s.jobSlug || s.launchLane === 'headless') return;
+        const topic = s.telegramTopicId ?? ctx.telegram?.getTopicForSession?.(s.tmuxSession);
+        const key = topic && Number(topic) > 0 ? 'telegram:' + topic
+          : s.memoryPlaceInput?.memoryPlaceKey?.startsWith('app:') ? s.memoryPlaceInput.memoryPlaceKey
+          : conversationRefForSession(s.tmuxSession, orderPresent(s) as unknown as { platform: string; platformId?: number | string });
+        if (!key || (key.startsWith('telegram:') && ctx.config.monitoring?.autonomousHeartbeat?.helperTopics?.[key.slice(9)])) return;
+        ended(s, key, immediate);
+      });
+      ctx.sessionManager.replayBootEnds?.();
+    }
     if (ctx.messageRouter && ctx.replicatedRecordEmitter) ctx.projectMomentumWaitCheck?.connectSessionWaits({
       order: async id => ftCfg<boolean>('enabled', true) ? ctx.orderRuntime?.service.read(id) ?? null : null,
       commitment: id => ctx.commitmentTracker?.get(id),

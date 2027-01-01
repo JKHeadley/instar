@@ -11,6 +11,7 @@
  * exactly once, and an old backlog promise does not.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -69,18 +70,21 @@ function stubTelegramHttp() {
 }
 
 async function boot(config: InstarConfig, stateDir: string, telegram?: TelegramAdapter) {
+  const events = new EventEmitter();
+  const sendPromiseReport = vi.fn(async (): Promise<boolean> => true);
   const spawnSession = vi.fn();
   const tracker = new CommitmentTracker({ stateDir, liveConfig: () => config as never });
   tracker.start();
   const server = new AgentServer({
     config,
-    sessionManager: { listRunningSessions: () => [], getSession: () => null, spawnSession, spawnInteractiveSession: spawnSession, isSessionAlive: () => false } as never,
+    messageRouter: { sendPromiseReport },
+    sessionManager: { on: events.on.bind(events), memoryAudienceKind: () => 'owner', listRunningSessions: () => [], getSession: () => null, spawnSession, spawnInteractiveSession: spawnSession, isSessionAlive: () => false } as never,
     state: new StateManager(stateDir),
     commitmentTracker: tracker,
     ...(telegram ? { telegram } : {}),
   } as never);
   await server.start();
-  return { server, tracker, spawnSession, stop: async () => { tracker.stop(); await server.stop(); } };
+  return { server, tracker, spawnSession, events, sendPromiseReport, stop: async () => { tracker.stop(); await server.stop(); } };
 }
 
 const promise = (tracker: CommitmentTracker, topicId: number, agentResponse: string, softDeadlineAt: string) =>
@@ -160,3 +164,77 @@ describe('overdue promise follow-through (feature is alive)', () => {
     await running.stop();
   }, 15_000);
 });
+
+it('a refused letter waits on disk and reaches the Chief after server restart without spawning', async () => {
+  const { tmpDir, stateDir } = makeHome();
+  const config = Object.assign(makeConfig(tmpDir, stateDir, { tickEnabled: false }), {
+    followThrough: { chiefOfStaffConversation: 'telegram:6' },
+  });
+  const real = globalThis.fetch;
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => String(url).endsWith('/sessions?scope=pool')
+    ? Promise.resolve(Response.json({ sessions: [{
+      conversationRef: 'telegram:6', remote: true, machineId: 'peer', tmuxSession: 'garden',
+    }] })) : real(url, init));
+  const first = await boot(config, stateDir);
+  const c = promise(first.tracker, 4, 'Count the saplings', new Date(Date.now() + 7200000).toISOString());
+  try {
+    first.sendPromiseReport.mockResolvedValue(false);
+    first.events.emit('conversationEnded', { id: 'spring', telegramTopicId: 4, startedAt: 'morning' }, true);
+    await until(() => first.sendPromiseReport.mock.calls.length === 1, 2000);
+    expect(first.spawnSession).not.toHaveBeenCalled();
+  } finally {
+    await first.stop();
+  }
+  const next = await boot(config, stateDir);
+  const realNow = Date.now;
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 6 * 60_000);
+  try {
+    next.tracker.verify();
+    await until(() => next.sendPromiseReport.mock.calls.length === 1, 2000);
+    expect(next.sendPromiseReport).toHaveBeenCalledWith(expect.objectContaining({ session: 'garden' }),
+      expect.any(String), expect.stringContaining(c.id));
+    next.tracker.verify();
+    expect(next.sendPromiseReport).toHaveBeenCalledTimes(1);
+    expect(next.spawnSession).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+    await next.stop();
+  }
+}, 25000);
+
+it('a restart during the first day away preserves the end time and sends only after a day', async () => {
+  const { tmpDir, stateDir } = makeHome();
+  const config = Object.assign(makeConfig(tmpDir, stateDir, { tickEnabled: false }), {
+    followThrough: { chiefOfStaffConversation: 'telegram:6' },
+  });
+  const real = globalThis.fetch;
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => String(url).endsWith('/sessions?scope=pool')
+    ? Promise.resolve(Response.json({ sessions: [{
+      conversationRef: 'telegram:6', remote: true, machineId: 'peer', tmuxSession: 'garden',
+    }] })) : real(url, init));
+  const first = await boot(config, stateDir);
+  const c = promise(first.tracker, 4, 'Count the pots', new Date(Date.now() + 3 * 86400_000).toISOString());
+  const at = Date.now();
+  try {
+    first.events.emit('conversationEnded', { id: 'summer', telegramTopicId: 4, endedAt: new Date(at).toISOString() }, false);
+    expect(first.sendPromiseReport).not.toHaveBeenCalled();
+  } finally {
+    await first.stop();
+  }
+  const next = await boot(config, stateDir);
+  const realNow = Date.now;
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 12 * 3600_000);
+  try {
+    expect(next.tracker.get(c.id)?.endHandoff?.at).toBe(at);
+    next.tracker.verify();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(next.sendPromiseReport).not.toHaveBeenCalled();
+    clock.mockImplementation(() => realNow() + 86400_000);
+    next.tracker.verify();
+    await until(() => next.sendPromiseReport.mock.calls.length === 1, 2000);
+    expect(next.spawnSession).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+    await next.stop();
+  }
+}, 25000);
