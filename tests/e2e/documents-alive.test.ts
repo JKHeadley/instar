@@ -160,6 +160,15 @@ describe('Instar Documents — feature is alive', () => {
     // The bearer, too.
     const bearer = await request(app).post('/docs').set(auth()).send({ title: 'Bearer', markdown: '# b\n' });
     expect(await edgeOf(bearer.body.id)).toBe('telegram:7');
+    const save = request(app).post('/docs/' + bearer.body.id + '/versions').set('Authorization', 'Bearer ' + asker);
+    await save.send({ markdown: 'New planting chart', placeKey: 'telegram:topic:19' }).expect(201);
+    const linked = await request(app).get('/docs/' + bearer.body.id + '/links').set(auth()).expect(200);
+    expect(linked.body.links).toEqual([{ to: 'telegram:42', kind: 'discusses' }]);
+    const made = await request(app).post('/docs').set('Authorization', 'Bearer ' + asker)
+      .send({ title: 'Seed tray', primary: 'telegram:7', markdown: 'Tray layout' }).expect(201);
+    const context = await request(app).get('/docs/session-context?conversation=telegram:42').set(auth()).expect(200);
+    expect(context.body.text).toContain('/docs/' + made.body.id);
+    expect(context.body.text).toContain('/docs/' + bearer.body.id);
   });
 
   it('without a permanent address, a create says so instead of handing out a link nobody can open', async () => {

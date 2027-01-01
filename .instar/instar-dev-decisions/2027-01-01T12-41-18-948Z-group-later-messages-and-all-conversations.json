@@ -1,0 +1,197 @@
+{
+  "ts": "2027-01-01T12:41:18.948Z",
+  "slug": "group-later-messages-and-all-conversations",
+  "headCommit": "3a1197ec0f32d6d81bd7bb6e5824ed7bbbe6a5a7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 15,
+  "loc": 427,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/docs/doc-page.js",
+      "src/core/CommitmentMutation.ts",
+      "src/core/CommitmentsSync.ts",
+      "src/data/awareness/overdue-promise-follow-through.md",
+      "src/documents/fold.ts",
+      "src/documents/rows.ts",
+      "src/documents/service.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/intentAlignment/runtime.ts",
+      "src/monitoring/CommitmentTracker.ts",
+      "src/monitoring/PromiseReview.ts",
+      "src/server/AgentServer.ts",
+      "src/server/documentPageRoutes.ts",
+      "src/server/documentRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 352,
+    "deletedLines": 75
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e5ce930aa02c8b4e15944c4324c24d8a6bbe21d323f3542112d3c9e82f31c6a0",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both act only when a promise is changed, a review already runs or a document is read or saved."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections of links between things that are already stored. The first adds a checked message to an open promise, and it can neither close nor approve nor start anything. The second shows the conversations stored with the versions of a document, and every name passes the existing check of who may read it. No message goes to a person, and no right is given. No secret store is touched.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T12-40-50-691Z-group-later-messages-and-all-conversations-f25d6aae.json",
+      "hash": "e0c7c3f1d7da72b365e5c18066f4d0848a97187e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-later-messages-and-all-conversations.md",
+      "hash": "6729e4ab791d36bd6bf83b6c69652635233db3dd",
+      "stagedHash": "6729e4ab791d36bd6bf83b6c69652635233db3dd"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 100
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 534
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 769
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/docs/doc-page.js",
+        "added": 56,
+        "deleted": 10,
+        "baseBlob": "7bab7a8115ec67e5b8a6d6e68d868f81458d0587",
+        "stagedBlob": "db7ae7deba8fd73dc6fd0b19a592fc88d6d4cf9f"
+      },
+      {
+        "path": "src/core/CommitmentMutation.ts",
+        "added": 62,
+        "deleted": 2,
+        "baseBlob": "5ec29005d45a60264d927edbbd9cd2d72ecd53bb",
+        "stagedBlob": "b2c79b4b7667ecc107aeb1f1c40efadb09e9a1d7"
+      },
+      {
+        "path": "src/core/CommitmentsSync.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "f7249fd75da422a6002d28f4254b2b2b66795035",
+        "stagedBlob": "cd3d19c9a405b8ea66d96285dea943c6c3cff3c3"
+      },
+      {
+        "path": "src/data/awareness/overdue-promise-follow-through.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "fe91aa17ddaa43dec0677758c6b4a689b7ac6f3e",
+        "stagedBlob": "85e0e1cf398bc4b0d63ca4443d3021935664a6be"
+      },
+      {
+        "path": "src/documents/fold.ts",
+        "added": 21,
+        "deleted": 2,
+        "baseBlob": "d78a8a6876d6cd8759c0a91a0d184462971a5bc7",
+        "stagedBlob": "a3de10339bff289cac4431c108065cb741cc9309"
+      },
+      {
+        "path": "src/documents/rows.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "edac4a351b6d293b9e1458830231f371b99e0d80",
+        "stagedBlob": "468409b9f96c23d21dcb25f38a15d0a32182d37a"
+      },
+      {
+        "path": "src/documents/service.ts",
+        "added": 67,
+        "deleted": 18,
+        "baseBlob": "75d35e411f8bd5ff72b7feb49bf1ef2c860322f5",
+        "stagedBlob": "36ec2ed0d95709ac630cdc2a5056fd364357e489"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 27,
+        "deleted": 6,
+        "baseBlob": "c0241eff4d73f232771fca6e14236f8797270566",
+        "stagedBlob": "3e19a0f5eabda3410742a1c2ea3946cdf291e5fd"
+      },
+      {
+        "path": "src/intentAlignment/runtime.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "9ec065c0ed5d13177952d690b3b51ff7239dc666",
+        "stagedBlob": "1819aa316200ebeee19cd9a3a42f6f857eab85a8"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "cf30d5e4f37c934ed3e279f541d85f2444e5c5c4",
+        "stagedBlob": "256aa1c89b7c81690469fa1fb768dc2d402eead9"
+      },
+      {
+        "path": "src/monitoring/PromiseReview.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "c5153c756572d10e4ba5f4259217fcf231e92151",
+        "stagedBlob": "e91b86db0062bddc2010c425db19984a09952cc6"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 10,
+        "deleted": 6,
+        "baseBlob": "f70b947adac785a10fac92af64190c8053239205",
+        "stagedBlob": "8ccc79c11c380d7af50bae5d20a3d0a46028f275"
+      },
+      {
+        "path": "src/server/documentPageRoutes.ts",
+        "added": 16,
+        "deleted": 8,
+        "baseBlob": "9cff87972bcc168aa7e85e6a6bbeaa4436218e78",
+        "stagedBlob": "6de2bab3b8c639ee328f56141af74062f738455a"
+      },
+      {
+        "path": "src/server/documentRoutes.ts",
+        "added": 38,
+        "deleted": 17,
+        "baseBlob": "5ffda2ccde01a2658a14450b45629d0e183df517",
+        "stagedBlob": "871350882885702bbb9e818c08704827ab4ed29f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 21,
+        "deleted": 2,
+        "baseBlob": "3a3c3c46dc4caa5196a686f2e04d7c5664ee1eba",
+        "stagedBlob": "d6d66ff0b495577a67d7158961750dfb2b520a9c"
+      }
+    ]
+  }
+}
