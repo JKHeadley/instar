@@ -53,7 +53,9 @@ export interface DegradationEvent {
   impact: string;
   /** When the degradation was detected */
   timestamp: string;
-  /** Whether this was reported to the feedback system */
+  /** A local finding. Skip downstream delivery even if receivers connect later. */
+  recordOnly?: boolean;
+  /** Whether feedback is complete or deliberately suppressed */
   reported: boolean;
   /** Whether this was sent as a Telegram alert */
   alerted: boolean;
@@ -561,7 +563,7 @@ export class DegradationReporter {
     const full: DegradationEvent = {
       ...event,
       timestamp: new Date().toISOString(),
-      reported: false,
+      reported: event.recordOnly === true,
       alerted: false,
     };
 
@@ -579,6 +581,7 @@ export class DegradationReporter {
       this.events.splice(0, this.events.length - DegradationReporter.MAX_EVENTS);
     }
     this.persistToDisk(full);
+    if (full.recordOnly) return;
 
     // F-3 path: produce a NormalizedDegradationEvent and either dispatch
     // it to the Remediator (if set) or queue it (if RestartPending).
@@ -1078,7 +1081,7 @@ export class DegradationReporter {
 
   private drainQueue(): void {
     for (const event of this.events) {
-      if (!event.reported || !event.alerted) {
+      if (!event.recordOnly && (!event.reported || !event.alerted)) {
         this.reportEvent(event);
       }
     }
@@ -1203,6 +1206,25 @@ export class DegradationReporter {
         operation: 'DegradationReporter.replayRestartPendingQueue: drain queue after replay',
       });
     } catch { /* ignore */ }
+  }
+
+  /** Recover just the requested open agent finding after restart. Reuse its
+   * original timestamp so resolveFeature updates the same persisted record. */
+  openInternalEvent(feature: string): DegradationEvent | undefined {
+    if (this.isIgnored(feature)) return undefined;
+    const matches = (e: DegradationEvent) => e.feature === feature && e.internalOnly && !e.resolvedAt;
+    const current = this.events.find(matches);
+    if (current || !this.stateDir) return current;
+    const file = path.join(this.stateDir, 'degradations.json');
+    if (!fs.existsSync(file)) return undefined;
+    // Let an unreadable record fail the comparison. Never overwrite it with a duplicate.
+    const rows: DegradationEvent[] = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const previous = rows.find(matches);
+    if (previous) {
+      this.events.push(previous);
+      if (this.events.length > DegradationReporter.MAX_EVENTS) this.events.shift();
+    }
+    return previous;
   }
 
   private persistToDisk(event: DegradationEvent): void {

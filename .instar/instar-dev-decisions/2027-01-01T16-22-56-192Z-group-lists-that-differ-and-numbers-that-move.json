@@ -1,0 +1,165 @@
+{
+  "ts": "2027-01-01T16:22:56.192Z",
+  "slug": "group-lists-that-differ-and-numbers-that-move",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 301,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/MomentumCaptureService.ts",
+      "src/core/machineCoherenceAdvert.ts",
+      "src/data/awareness/machine-inventory-differences.md",
+      "src/data/awareness/project-metrics.md",
+      "src/monitoring/DegradationReporter.ts",
+      "src/monitoring/MachineCoherenceSentinel.ts",
+      "src/server/ProjectMetricsService.ts",
+      "src/server/projectMomentumCaptureRuntime.ts",
+      "src/server/projectMomentumMetricCheck.ts",
+      "src/server/projectMomentumRuntime.ts"
+    ],
+    "addedLines": 276,
+    "deletedLines": 25
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bcd9a33cd366aa20f37bf99105567bcfa3ea486ecd02c5ec84b873c39729275b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The regular report and the look at the end of a turn run as often as before."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections inside the agent. The first compares two lists that the computers of one agent already keep and writes a difference into the local health record. It opens no account and reads no secret store, and the lists hold short labels of accounts. The second lets a stored number count as progress of an open step, and it finishes no step. No message goes to a person and no right is given.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T16-22-09-498Z-group-lists-that-differ-and-numbers-that-move-6829ec39.json",
+      "hash": "f706dc33d6db3ff32e2724d9714362a3c4e7ae76",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-lists-that-differ-and-numbers-that-move.md",
+      "hash": "15d28a78c139e008e445aa6c2fd954cfe02bec56",
+      "stagedHash": "15d28a78c139e008e445aa6c2fd954cfe02bec56"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 73
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "f7a3ba3ca86a8629559901dde95fc6cfe13554df",
+        "stagedBlob": "b72eb2754a1bd2fec4da3b19376195f498a1f15a"
+      },
+      {
+        "path": "src/core/MomentumCaptureService.ts",
+        "added": 62,
+        "deleted": 15,
+        "baseBlob": "8c2cca7411a8190f10b9212fa46c3bbc34d54948",
+        "stagedBlob": "60f5c085587d2a1ec917c7677d2f2dcab3bd8ef0"
+      },
+      {
+        "path": "src/core/machineCoherenceAdvert.ts",
+        "added": 70,
+        "deleted": 1,
+        "baseBlob": "52c3f51f31d222ce143c4cc77d99590580c028ba",
+        "stagedBlob": "febee3c19fa7c6eaa498baeb0cd99cc539eb0c3d"
+      },
+      {
+        "path": "src/data/awareness/machine-inventory-differences.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "44cb7c984f1124051188a5ecdf1851c2381d2018"
+      },
+      {
+        "path": "src/data/awareness/project-metrics.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d26eea393aea9cb724a25c728e21dcd4f61c4d8c",
+        "stagedBlob": "70249979350389da85b948305c6b3f9195baabb8"
+      },
+      {
+        "path": "src/monitoring/DegradationReporter.ts",
+        "added": 25,
+        "deleted": 3,
+        "baseBlob": "1c66ddbbdb2bb06738db109bd28acb910b26b974",
+        "stagedBlob": "e08a48de79ca5946c66fe1fa1b44ea52587e87a7"
+      },
+      {
+        "path": "src/monitoring/MachineCoherenceSentinel.ts",
+        "added": 49,
+        "deleted": 0,
+        "baseBlob": "2549ca204f6c35e5ed1b235d4608813b78e4c712",
+        "stagedBlob": "16b114be11c254223a1838495d9797bb097909b5"
+      },
+      {
+        "path": "src/server/ProjectMetricsService.ts",
+        "added": 26,
+        "deleted": 0,
+        "baseBlob": "bff1fc39c869bc835a8d51b0a78e34f13a8f22e2",
+        "stagedBlob": "c79a53f81d81d57b365891e74ad13091d7064a6b"
+      },
+      {
+        "path": "src/server/projectMomentumCaptureRuntime.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "c5f9411e9b895cec8e05ece43a19fe13e3529933",
+        "stagedBlob": "65e6530166edc77ee1e74e38867710bd5c8af3bd"
+      },
+      {
+        "path": "src/server/projectMomentumMetricCheck.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "b98e64dcf5435268cb2c54c19d69ba997dc0e019",
+        "stagedBlob": "94640141674899939ed5f719e632a5f63a796d58"
+      },
+      {
+        "path": "src/server/projectMomentumRuntime.ts",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "2a4f39137de2562356bc08448639afcd68d901f1",
+        "stagedBlob": "7f0a3ac17b457233619796ca97b8db3ec22252fb"
+      }
+    ]
+  }
+}
