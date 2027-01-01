@@ -72,6 +72,7 @@ describe('GET /pool/failover-gap (increment-2 status route)', () => {
       getCapacities: () => registry.getCapacities(),
       selfMachineId: () => 'm-self',
       ownReadiness: () => ({ mayLead: true, lacks: [], unsure: [] }),
+      lockedLoginsStopAllWork: () => false,
       attention: () => null,
     });
     detector.tick();

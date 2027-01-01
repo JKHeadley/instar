@@ -263,7 +263,8 @@ import { ClaudeCliIntelligenceProvider } from '../core/ClaudeCliIntelligenceProv
 import { wrapIntelligenceWithCircuitBreaker, getFeatureMetricsRecorder } from '../core/CircuitBreakingIntelligenceProvider.js';
 import { configureLlmCircuitBreaker, isLoginCircuitOpen, llmCircuitAvailable } from '../core/LlmCircuitBreaker.js';
 import { computeSelfQuotaState, computeSignedInUsable } from '../core/selfQuotaState.js';
-import { modelUsable, ownTakeover, type TakeoverAdvert } from '../core/takeoverReadiness.js';
+import { canWorkElsewhere, claudeLoginsLocked, lockedLoginsStopAllWork, startUnreadableLoginsLook, tellOwner, UNREADABLE_LOGINS_NOTICE_ID } from '../monitoring/unreadableLogins.js';
+import { modelUsable, ownTakeover, telegramUsable, type TakeoverAdvert } from '../core/takeoverReadiness.js';
 import { SessionStartFailureTracker } from '../core/startFailureTracker.js';
 import { isClaudeForbidden } from '../core/claudeForbiddenGuard.js';
 import { SUPPORTED_FRAMEWORKS } from '../core/TopicFrameworksStore.js';
@@ -6368,9 +6369,10 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     // Multi-machine coordinator — determines role (awake/standby) before other components start.
     // If standby, StateManager becomes read-only and processing is gated.
+    const coordinatorMachineConfig = config.multiMachine;
     const coordinator = new MultiMachineCoordinator(state, {
       stateDir: config.stateDir,
-      multiMachine: config.multiMachine,
+      multiMachine: coordinatorMachineConfig,
       developmentAgent: (config as { developmentAgent?: boolean }).developmentAgent,
       // U4.4 — the hand-back reconciler's observation rides the existing lease
       // pull tick (late-bound: the reconciler is constructed after boot wiring).
@@ -19679,8 +19681,12 @@ export async function startServer(options: StartOptions): Promise<void> {
       console.log(pc.green('  Subscription quota poller started'));
     }
     if (process.platform === 'darwin') {
-      const { startUnreadableLoginsLook } = await import('../monitoring/unreadableLogins.js');
-      startUnreadableLoginsLook(() => subscriptionPool.list().some((a) => a.provider === 'anthropic' && a.status !== 'disabled'));
+      const machines = () => _resourcePoolRegistryRef?.getCapacities() ?? [];
+      startUnreadableLoginsLook(() => subscriptionPool.list().some((a) => a.provider === 'anthropic' && a.status !== 'disabled'), {
+        canWorkElsewhere: () => canWorkElsewhere(subscriptionPool.list(), machines(), _meshSelfId),
+        tell: () => tellOwner(telegram, machines().find((m) => m.machineId === _meshSelfId)?.nickname?.trim() || os.hostname().replace(/\.local$/, '')),
+        closeNotice: () => { telegram?.clearAttentionCondition({ conditionKey: UNREADABLE_LOGINS_NOTICE_ID }, 'the sign-ins can be read again'); },
+      });
     }
 
     // Antigravity quota gate + reader, spawn gates, credit verification, key boot, rollback hooks (antigravityWiring.ts).
@@ -29854,7 +29860,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const readSignedIn = (): boolean | undefined => {
             try {
               return subscriptionPool.getAvailability().state === 'ready'
-                ? computeSignedInUsable(subscriptionPool.list(), _defaultFramework)
+                ? computeSignedInUsable(subscriptionPool.list(), _defaultFramework, claudeLoginsLocked())
                 : undefined;
             } catch { return undefined; /* @silent-fallback-ok — an unreadable pool is unknown, which never blocks placement */ }
           };
@@ -29881,12 +29887,13 @@ export async function startServer(options: StartOptions): Promise<void> {
                 quotaTracker?.getState(), llmCircuitAvailable(), Date.now(),
                 startFailureTracker.state(), { usable: signedInUsable },
               );
-            } catch { return undefined; /* unknown ≠ blocked */ }
+            } catch { return undefined; /* @silent-fallback-ok: unknown ≠ blocked */ }
           };
           // May this machine lead, and could it answer? Every machine says it about itself (takeoverReadiness).
           const selfTakeover = (): TakeoverAdvert => ownTakeover({
             mayLead: () => !coordinator.isLeaseObserveOnly,
-            telegram: () => !telegramConfig || !!telegramBotToken,
+            multiMachine: coordinatorMachineConfig,
+            telegram: () => telegramUsable(!!telegramConfig, !!telegramBotToken, coordinatorMachineConfig),
             owner: () => !telegramConfig || ['open', 'owner'].includes(sessionManager.memoryAudienceKind({ telegramTopicId: 1 })),
             model: () => modelUsable(selfQuotaState(), readSignedIn()),
           });
@@ -37325,6 +37332,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 getCapacities: () => machinePoolRegistry?.getCapacities() ?? [],
                 selfMachineId: () => meshSelfId ?? null,
                 ownReadiness: () => ownTakeoverReport?.() ?? { mayLead: true, lacks: [], unsure: [] },
+                lockedLoginsStopAllWork,
                 attention: () => {
                   const queue = telegram;
                   return queue ? {

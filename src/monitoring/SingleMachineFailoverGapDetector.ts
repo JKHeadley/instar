@@ -53,6 +53,10 @@ export interface SingleMachineFailoverGapDetectorDeps {
   /** Only the leading machine asks; the others are what it asks about. */
   leads: () => boolean;
   selfName: () => string;
+  /** False: this machine itself is known to have no AI account it can use. */
+  selfAnswers: () => boolean;
+  /** True: the owner hears from unreadableLogins.ts that all work has stopped, and what helps. This line waits. */
+  lockedLoginsStopAllWork: () => boolean;
   /** Every OTHER machine of this agent. */
   readOthers: () => TakeoverReading[];
   itemState: (id: string) => FailoverGapItemState;
@@ -256,7 +260,7 @@ export class SingleMachineFailoverGapDetector {
   }
 
   /** The shared tick never waits on delivery. A late answer cannot reopen a resolved gap. */
-  private notify(reader: GapReader, item: FailoverGapAttention, now: number, repeat: boolean): void {
+  private notify(reader: GapReader, gap: FailoverGapMode, now: number, repeat: boolean): void {
     const r = this.receipt ?? {
       first: now, last: now, letter: null, owner: null, unreachable: null,
     };
@@ -266,6 +270,7 @@ export class SingleMachineFailoverGapDetector {
     const deadline = new Date(r.first + OWNER_DELAY).toTimeString().slice(0, 5);
     const line = repeat ? 'I have no way to tell the owner.' : `If this still stands at ${deadline}, the owner gets one line.`;
     if (!this.deps.sendLetter) return;
+    const item = buildAttention(gap, this.deps.selfName(), this.machines, this.deps.selfAnswers(), 'reader');
     this.pending = r;
     void this.deps.sendLetter(reader, `${item.body}\n${line}`).then(accepted => {
       if (this.receipt !== r || !accepted) return;
@@ -281,10 +286,11 @@ export class SingleMachineFailoverGapDetector {
   }
 
   private say(gap: FailoverGapMode): boolean {
-    const item = buildAttention(gap, this.deps.selfName(), this.machines);
+    const item = buildAttention(gap, this.deps.selfName(), this.machines, this.deps.selfAnswers());
     if (this.deps.dryRun()) {
       const due = this.receipt && this.now() >= this.receipt.first + OWNER_DELAY;
       const target = gap !== 'one-machine' && this.reader && (!due || this.deps.hasOwner?.() === false) ? 'reader' : 'owner';
+      if (target === 'owner' && this.deps.lockedLoginsStopAllWork()) return false;
       if (this.wouldHaveRaised !== target) {
         this.counters.wouldRaise += 1;
         this.audit('would-raise', { mode: gap, target });
@@ -304,14 +310,15 @@ export class SingleMachineFailoverGapDetector {
     if (reader && !again) {
       const r = this.receipt;
       if (!r || nowMs < r.first + OWNER_DELAY) {
-        if (r?.letter == null) this.notify(reader, item, nowMs, false);
+        if (r?.letter == null) this.notify(reader, gap, nowMs, false);
         return false;
       }
       if (missing) {
-        if (r.unreachable === null && r.owner === null) this.notify(reader, item, nowMs, true);
+        if (r.unreachable === null && r.owner === null) this.notify(reader, gap, nowMs, true);
         return false;
       }
     }
+    if (this.deps.lockedLoginsStopAllWork()) return false;
     this.raisedAtMs = nowMs;
     this.deps.raiseAttention(item);
     this.ownerAt ??= nowMs;
@@ -363,16 +370,22 @@ export class SingleMachineFailoverGapDetector {
 const REASON_WORDS: Record<TakeoverReason, string> = {
   offline: 'does not answer. If it is switched off, please switch it on.',
   'may-not-lead': 'is set never to take over. If it should, tell me in our chat and I change it.',
-  telegram: 'has no key for Telegram, so it could not write to you.',
+  telegram: 'is not ready to answer you on Telegram.',
   owner: 'has no record of who you are, so it could not answer you.',
   model: 'cannot use an AI account right now.',
   'no-report': 'runs an older version that does not say whether it could take over.',
   'old-report': 'has not said for a while whether it could take over.',
 };
+/** Only for the repair session: which setting it is, and what it does and does not do. */
+const CAUSE_WORDS: Record<NonNullable<TakeoverReading['cause']>, string> = {
+  'polling-default': 'The cause there: multiMachine.telegramPolling is false, so it follows by default. Permission to lead and the ability to read Telegram are checked separately. This may be deliberate. Ask whoever looks after that computer before you change it.',
+  'explicit-role': 'The cause there: multiMachine.leaseSelfHeal.leaseRole is set to observe-only. This may be deliberate. Ask whoever looks after that computer before you change it.',
+  'telegram-muted': 'The cause there: it may lead, but its Telegram polling is switched off, so it would lead without reading Telegram. This may be deliberate. Ask whoever looks after that computer before you change it.',
+};
 const UNSURE_WORDS = 'could not check everything it needs to take over.';
 
-/** The line to the owner: which machine, why, and what they have to do, which is mostly nothing. */
-export function buildAttention(gap: FailoverGapMode, selfName: string, others: readonly TakeoverReading[]): FailoverGapAttention {
+/** The warning, with configuration details only for the repair session: which machine, why, and what they have to do, which is mostly nothing. */
+export function buildAttention(gap: FailoverGapMode, selfName: string, others: readonly TakeoverReading[], selfAnswers: boolean, audience: 'owner' | 'reader' = 'owner'): FailoverGapAttention {
   const base = { priority: 'high' as const, source: 'single-machine-failover-gap' as const };
   if (gap === 'one-machine') {
     return {
@@ -385,12 +398,12 @@ export function buildAttention(gap: FailoverGapMode, selfName: string, others: r
   const lines = others.map((o) => {
     const words = o.ready === 'unknown' && !o.reasons.some((r) => r === 'no-report' || r === 'old-report')
       ? UNSURE_WORDS : o.reasons.map((r) => REASON_WORDS[r]).join(' It ');
-    return `${o.name} ${words}`;
+    return `${o.name} ${words}${audience === 'reader' && o.cause ? ' ' + CAUSE_WORDS[o.cause] : ''}`;
   });
   return {
     ...base,
     dedupKey: NO_SECOND_MACHINE_ID,
     title: gap === 'nobody' ? 'No other computer could take over right now' : 'I cannot tell whether another computer could take over',
-    body: `${selfName} answers you as usual. If it stops, ${gap === 'nobody' ? 'no other computer could answer you' : 'I am not sure that another computer could answer you'}.\n${lines.join('\n')}\nThis note closes by itself as soon as one is ready.`,
+    body: `${selfName} ${selfAnswers ? 'answers you as usual' : 'cannot use an AI account right now'}. If it stops, ${gap === 'nobody' ? 'no other computer could answer you' : 'I am not sure that another computer could answer you'}.\n${lines.join('\n')}\nThis note closes by itself as soon as one is ready.`,
   };
 }
