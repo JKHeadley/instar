@@ -102,6 +102,7 @@ export function validateIntentRecord(raw: unknown): IntentRecord | null {
       if (!isId(r.conversationKey) || !isId(r.nativeId) || !isIso(r.at) || !isStr(r.textHash, 128)) return null;
       if (!['pending', 'judged', 'unknown'].includes(r.status as string) || !isNum(r.attempts, 0, 1000)) return null;
       if (!arr(r.promises, 20) || !r.promises.every(validPromise)) return null;
+      if (r.firstPromises !== undefined && r.firstPromises !== null && (!arr(r.firstPromises, 20) || !r.firstPromises.every(validPromise))) return null;
       if (r.sealedText !== undefined && !validSealed(r.sealedText)) return null;
       return r as unknown as IntentRecord;
     }

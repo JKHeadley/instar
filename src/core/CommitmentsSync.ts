@@ -39,6 +39,8 @@ import type { Commitment } from '../monitoring/CommitmentTracker.js';
 export const DEFAULT_SYNC_PAGE_BYTES = 256 * 1024;
 /** A tied-seq group may exceed the page cap (it must ship whole) up to this. */
 export const MAX_TIED_GROUP_PAGE_BYTES = 4 * 1024 * 1024;
+/** Only cuts off a damaged list. The writer and the copy share it, so a copy never drops what the writer accepted. */
+export const MAX_ANSWERED_MESSAGES = 100;
 export const DEFAULT_REPLICA_STALE_WARN_MS = 10 * 60 * 1000;
 
 /** The free-text fields scanned + redacted per §3.2. */
@@ -211,6 +213,18 @@ function clampReplicatedOrder(row: ReplicatedCommitment, nowMs: number): Replica
 
 export function clampReplicatedRow(row: ReplicatedCommitment): ReplicatedCommitment {
   row = clampReplicatedOrder(withoutGoneFields(row), Date.now());
+  if (row.answersMessages !== undefined) {
+    const ids = new Set<string>();
+    if (Array.isArray(row.answersMessages)) {
+      for (const id of row.answersMessages) {
+        if (typeof id === 'string' && id && id.trim() === id && id.length <= 200) ids.add(id);
+        if (ids.size === MAX_ANSWERED_MESSAGES) break;
+      }
+    }
+    row = { ...row };
+    if (ids.size) row.answersMessages = [...ids];
+    else delete row.answersMessages;
+  }
   const owner = OWNER_VALUES.has(((row as { owner?: string }).owner ?? '')) ? row.owner : 'agent';
   const blockedOn = BLOCKED_ON_VALUES.has(((row as { blockedOn?: string }).blockedOn ?? ''))
     ? row.blockedOn

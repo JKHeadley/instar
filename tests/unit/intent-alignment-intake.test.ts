@@ -6,6 +6,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { IntelligenceRouter } from '../../src/core/IntelligenceRouter.js';
+import { startUserIntentAlignment } from '../../src/intentAlignment/runtime.js';
 import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
 import { SourceKeyStore, newSourceKey, seal } from '../../src/intentAlignment/SealedQuotes.js';
 import { IntentIntake } from '../../src/intentAlignment/IntentIntake.js';
@@ -334,6 +336,22 @@ describe('intake', () => {
       expect(requests().join()).not.toContain('the kettle leaks');
     });
 
+    it('marks the main request when the last receipt is an album part', async () => {
+      const see = judge;
+      let prompt = '';
+      judge = (p, t, c) => {
+        if (c === 'intent-capture') prompt = p;
+        return see(p, t, c);
+      };
+      intake.receipt(tg(1, '[photo] Please repair it'));
+      intake.receipt(tg(2, '[photo]'));
+      await intake.queue.drain();
+      ours(3, 'I see it: the kettle leaks.');
+      await intake.queue.drain();
+      expect(of(2).partOf).toBe(of(1).sourceKey);
+      expect(prompt).toContain(of(1).asks[0].requestId + ' [open, answered here]');
+    });
+
     it('takes the pictures of an album as one message, in either order', async () => {
       intake.receipt(tg(1, '[photo]'));
       intake.receipt(tg(2, '[photo] Please repair it'));
@@ -542,5 +560,364 @@ describe('intake', () => {
   it('says so when a yes leaves open which offer it means, and never shows an offer we did not make', async () => {
     const [a, b] = ['paint the fence green', 'move the bench'];
     expect(await goAhead(`I could ${a} or ${b}.`, [a, b, 'sell the shed'])).toEqual([`Yes / (the agent had offered several things, and which one is meant is open: "${a}" or "${b}")`]);
+  });
+});
+
+describe('matching a reply to its requests', () => {
+  async function ask(id: number, words: string, topicId = 42) {
+    const row = intake.receipt(tg(id, words, { topicId }))!;
+    await intake.queue.drain();
+    return store.fold(false).receipts.find((r) => r.sourceKey === row.sourceKey)!.asks[0].requestId!;
+  }
+
+  it('marks only the last earlier message here and follows its merged request', async () => {
+    const first = await ask(1, 'Sort the clay samples');
+    const other = await ask(2, 'Clean the kiln');
+    const alias = await ask(3, 'Group the clay by colour');
+    const third = store.fold(false).receipts[2];
+    store.put({ ...third, asks: [...third.asks, { kind: 'more-of', targetId: other }] });
+    await ask(4, 'Label the shelves', 43);
+    const later = await ask(6, 'Fire the bowls');
+    store.put({ t: 'merge', fromId: alias, intoId: first, at: new Date(now).toISOString(), reason: 'same samples' });
+    const prompts: string[] = [];
+    judge = (p) => { prompts.push(p); return '{"items":[]}'; };
+    for (const id of [5, 0]) {
+      intake.receipt(tg(id, 'I can start.', { fromUser: false }));
+      await intake.queue.drain();
+    }
+    expect(prompts[0]).toContain(first + ' [open, answered here]');
+    expect(prompts[0]).toContain(other + ' [open, answered here]');
+    expect(prompts[0]).not.toContain(later);
+    expect(prompts[0].split(', answered here]')).toHaveLength(3);
+    expect(prompts).toHaveLength(1); // No request existed for the earlier reply.
+    intake.receipt(tg(7, 'I can begin.', { fromUser: false, timestamp: new Date(now + 1000).toISOString() }));
+    await intake.queue.drain();
+    expect(prompts[1]).toContain(first + ' [open]'); // Equal time is eligible but not an earlier turn.
+    expect(prompts[1]).not.toContain(', answered here]');
+  });
+
+  it('keeps the two matching instructions together before the empty verdict', async () => {
+    await ask(1, 'Pack the glaze jars');
+    let prompt = '';
+    judge = (p) => { prompt = p; return '{"items":[]}'; };
+    intake.receipt(tg(2, 'I can pack them.', { fromUser: false }));
+    await intake.queue.drain();
+    const lines = prompt.split('\n');
+    const end = lines.indexOf('If the reply promises or claims nothing about a candidate, return an empty list.');
+    const expected = [
+      `Go through the reply sentence by sentence: a long reply can hold several promises and claims, each for another candidate. Give each to the candidate that asks for exactly that work, not to one that only shares its subject.`,
+      `Candidates marked "answered here" are what the person's last message before this reply was about, so a short reply like "on it" means those. This is a hint, not a rule.`,
+    ];
+    expect(lines.slice(end - 2, end)).toEqual(expected);
+    for (const line of expected) expect(lines.filter((s) => s === line)).toHaveLength(1);
+  });
+
+  it('defers a failed capture and retries only at the frontier tier on the next attempt', async () => {
+    await ask(1, 'Weigh the clay');
+    const original = judge;
+    judge = () => { throw new Error('provider unavailable'); };
+    const row = intake.receipt(tg(2, 'I will weigh it.', { fromUser: false }))!;
+    await intake.queue.drain();
+    expect(store.fold(false).replies[0]).toMatchObject({ status: 'pending', promises: [] });
+    expect(calls.map((c) => c.tier)).toEqual(['fast', 'frontier']);
+    judge = original;
+    await intake.capture(row.sourceKey);
+    expect(calls.map((c) => c.tier)).toEqual(['fast', 'frontier', 'frontier']);
+    expect(store.fold(false).replies[0].promises).toHaveLength(1);
+  });
+
+  it('limits only capture to one capable provider and discards a late answer', async () => {
+    const options: unknown[] = [];
+    let finish!: () => void;
+    const rt = startUserIntentAlignment({
+      config: { stateDir: dir, port: 0, userIntentAlignment: { enabled: true } },
+      machineId: 'm1', identity: deps, sessions: () => [], isConfined: () => false, timers: false, now: () => now,
+      intelligence: { defaultFramework: 'codex-cli', subscriptionOn: () => true, evaluate: async (p, opts) => {
+        options.push(opts);
+        if (!p.includes('<<<REPLY')) return judge(p, 'fast', 'intent-intake');
+        await new Promise<void>((resolve) => { finish = resolve; });
+        return judge(p, 'frontier', 'intent-capture');
+      } },
+    });
+    try {
+      rt.intake.receipt(tg(1, 'Count the cups'));
+      await rt.intake.queue.drain();
+      expect(options[0]).toMatchObject({ model: 'fast' });
+      expect(options[0]).not.toHaveProperty('timeoutMs');
+      rt.intake.receipt(tg(3, 'Sort the saucers'));
+      await rt.intake.queue.drain();
+      await rt.review.rank(rt.store.fold(false));
+      expect(options[2]).toMatchObject({ model: 'capable' });
+      expect(options[2]).not.toHaveProperty('timeoutMs');
+      expect(options[2]).not.toHaveProperty('singleSubscription');
+      options.length = 0;
+      vi.useFakeTimers();
+      rt.intake.receipt(tg(2, 'I will count them.', { fromUser: false }));
+      await vi.advanceTimersByTimeAsync(60_001);
+      const idle = rt.intake.queue.idle();
+      finish?.();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(options).toHaveLength(1);
+      expect(options[0]).toMatchObject({ model: 'capable', timeoutMs: 60_000, singleSubscription: true, strictModelPin: true, pinnedFramework: 'codex-cli' });
+      expect(idle).toBe(true);
+      expect(rt.store.fold(false).replies[0]).toMatchObject({ status: 'pending', promises: [] });
+    } finally { vi.useRealTimers(); rt.stop(); }
+  });
+
+  it('refuses a substitute model and leaves a missing provider pending without a swap', async () => {
+    let available = false;
+    let attempts = 0;
+    const rt = startUserIntentAlignment({
+      config: { stateDir: dir, port: 0, userIntentAlignment: { enabled: true } },
+      machineId: 'm1', identity: deps, sessions: () => [], isConfined: () => false, timers: false, now: () => now,
+      intelligence: { defaultFramework: 'codex-cli', subscriptionOn: () => available, evaluate: async (p, opts) => {
+        if (!p.includes('<<<REPLY')) return judge(p, 'fast', 'intent-intake');
+        attempts++;
+        opts?.onModel?.({ model: 'stand-in', fastPaused: true });
+        return judge(p, 'frontier', 'intent-capture');
+      } },
+    });
+    try {
+      rt.intake.receipt(tg(1, 'Wrap the saucer'));
+      await rt.intake.queue.drain();
+      const rp = rt.intake.receipt(tg(2, 'I will wrap it.', { fromUser: false }))!;
+      await rt.intake.queue.drain();
+      expect(attempts).toBe(0);
+      available = true;
+      await rt.intake.capture(rp.sourceKey);
+      expect(attempts).toBe(1);
+      expect(rt.store.fold(false).replies[0]).toMatchObject({ status: 'pending', promises: [] });
+    } finally { rt.stop(); }
+  });
+
+  async function legacy() {
+    const wrong = await ask(1, 'Paint the jug');
+    const right = await ask(2, 'Paint the tray');
+    intake.receipt(tg(3, 'I will paint the tray.', { fromUser: false }));
+    await intake.queue.drain();
+    const row = store.fold(false).replies[0];
+    const link = { originMachineId: 'm1', id: 'clay' };
+    const old = { ...row, promises: [{ ...row.promises[0], requestId: wrong, commitment: link }] };
+    Reflect.deleteProperty(old, 'firstPromises');
+    store.put(old);
+    calls.length = 0;
+    return { old, wrong, right, link };
+  }
+
+  async function step(allowed = true) {
+    const wake: (budget: () => boolean) => number = intake.wakeWaiting.bind(intake);
+    wake(() => allowed);
+    await intake.queue.drain();
+  }
+
+  async function mixedReply(extra: string[] = []) {
+    const closed = await ask(1, 'Glaze the blue cups');
+    const open = await ask(2, 'Glaze the green cups');
+    const unrelated = await ask(3, 'Glaze the red cups');
+    const blue = { id: closed, quote: 'I will glaze the blue cups', claim: false };
+    const green = { id: open, quote: 'I will glaze the green cups', claim: false };
+    judge = () => JSON.stringify({ items: [blue, green] });
+    intake.receipt(tg(4, [blue.quote, green.quote, ...extra].join('. '), { fromUser: false }));
+    await intake.queue.drain();
+    const old = { ...store.fold(false).replies[0] };
+    Reflect.deleteProperty(old, 'firstPromises');
+    store.put(old);
+    for (const rc of store.fold(false).receipts) {
+      const targetId = rc.asks[0].requestId;
+      if (targetId === closed || targetId === unrelated) {
+        store.put({ ...rc, rejudged: true, asks: [...rc.asks, { kind: 'withdrawal', targetId }] });
+      }
+    }
+    return { old, closed, open, unrelated, blue, green };
+  }
+
+  it('shows only the tied closed request and preserves its verdict without renewing the open tie', async () => {
+    const { old, closed, unrelated, blue } = await mixedReply();
+    let prompt = '';
+    judge = (p) => { prompt = p; return JSON.stringify({ items: [blue] }); };
+    await step();
+    expect(prompt).toContain(closed + ' [withdrawn]');
+    expect(prompt).not.toContain(unrelated);
+    expect(store.fold(false).replies[0]).toMatchObject({ firstPromises: old.promises, promises: [old.promises[0]] });
+  });
+
+  it('allows the open request to receive a quote already tied to the closed one', async () => {
+    const { old, open, blue } = await mixedReply();
+    judge = () => JSON.stringify({ items: [{ ...blue, id: open, claim: true }] });
+    await step();
+    expect(store.fold(false).replies[0]).toMatchObject({
+      firstPromises: old.promises, promises: [old.promises[0], { requestId: open, claim: true }],
+    });
+  });
+
+  it('renews the open verdict when the same answer includes a closed request', async () => {
+    const { old, open, blue, green } = await mixedReply();
+    judge = () => JSON.stringify({ items: [{ ...blue, claim: true }, { ...green, claim: true }] });
+    await step();
+    expect(store.fold(false).replies[0]).toMatchObject({
+      firstPromises: old.promises, promises: [old.promises[0], { requestId: open, claim: true }],
+    });
+  });
+
+  it('discards closed answers before counting the twenty stored promises', async () => {
+    const extra = Array.from({ length: 19 }, (_, n) => 'I will finish blue cup ' + (n + 1));
+    const { old, open, blue, green } = await mixedReply(extra);
+    judge = () => JSON.stringify({ items: [...extra.map((quote) => ({ ...blue, quote })), { ...green, claim: true }] });
+    await step();
+    expect(store.fold(false).replies[0]).toMatchObject({
+      firstPromises: old.promises, promises: [old.promises[0], { requestId: open, claim: true }],
+    });
+  });
+
+  it('discards a second reading when another write replaces the reply during the call', async () => {
+    const { old, right } = await legacy();
+    const replacement = { ...old, promises: [{ ...old.promises[0], requestId: right }] };
+    judge = () => {
+      store.put(replacement);
+      return '{"items":[]}';
+    };
+    await step();
+    expect(store.fold(false).replies[0]).toEqual(replacement);
+  });
+
+  it('moves an old tie only within budget and remembers the first verdict across restart', async () => {
+    const { old, wrong, right } = await legacy();
+    judge = () => JSON.stringify({ items: [{ id: right, quote: 'I will paint the tray', claim: false }] });
+    await step(false);
+    expect(calls).toHaveLength(0);
+    await step();
+    expect(store.fold(false).requests.get(wrong)!.promises).toEqual([]);
+    expect(store.fold(false).replies[0]).toMatchObject({ firstPromises: old.promises, promises: [{ requestId: right, commitment: null }] });
+    store = new IntentStore({ stateDir: dir, machineId: 'm1', now: () => now });
+    intake = new IntentIntake({ store, keys: new SourceKeyStore(dir), identify: deps, scrub: (s) => s, enabled: () => true,
+      timeZone: () => 'UTC', isConfined: () => false, ask: async (_p, tier, component) => { calls.push({ tier, component }); return '{}'; } });
+    await step();
+    expect(store.fold(false).replies[0]).toMatchObject({ firstPromises: old.promises });
+    expect(calls).toEqual([{ tier: 'frontier', component: 'intent-capture' }]);
+  });
+
+  it('keeps the commitment when the same quote still belongs to the same request', async () => {
+    const { old, wrong, link } = await legacy();
+    judge = () => JSON.stringify({ items: [{ id: wrong, quote: 'I will paint the tray', claim: false }] });
+    await step();
+    expect(store.fold(false).replies[0]).toMatchObject({ firstPromises: old.promises, promises: [{ requestId: wrong, commitment: link }] });
+  });
+
+  it('leaves the first verdict active on failure or unreadable output', async () => {
+    const { old } = await legacy();
+    judge = () => { throw new Error('busy'); };
+    await step();
+    expect(calls).toHaveLength(1);
+    expect(store.fold(false).replies[0]).toEqual(old);
+    judge = () => 'broken';
+    now += 30 * 60_000;
+    await step();
+    expect(calls).toHaveLength(2);
+    expect(store.fold(false).replies[0].promises).toEqual(old.promises);
+  });
+
+  it('skips closed requests and fresh captures but retires an unsupported open tie', async () => {
+    const { old, wrong, right } = await legacy();
+    const rc = store.fold(false).receipts[0];
+    store.put({ ...rc, rejudged: true, asks: [...rc.asks, { kind: 'withdrawal', targetId: wrong }] });
+    expect(store.fold(false).requests.get(wrong)!.state).toBe('withdrawn');
+    judge = () => '{"items":[]}';
+    await step();
+    expect(calls).toHaveLength(0);
+    const open = { ...old.promises[0], requestId: right };
+    store.put({ ...old, promises: [...old.promises, open] });
+    await step();
+    expect(store.fold(false).replies[0]).toMatchObject({ promises: old.promises, firstPromises: [...old.promises, open] });
+    expect(store.fold(false).requests.get(right)!.promises).toEqual([]);
+    judge = () => JSON.stringify({ items: [{ id: right, quote: 'I will sand it', claim: false }] });
+    intake.receipt(tg(4, 'I will sand it.', { fromUser: false }));
+    await intake.queue.drain();
+    now += 30 * 60_000;
+    await step();
+    expect(calls).toHaveLength(2);
+  });
+
+  it('pins capture to the routed subscription and defers when it signs out', async () => {
+    let signedIn = true;
+    const engines: string[] = [];
+    const router = new IntelligenceRouter({
+      defaultFramework: 'claude-code',
+      defaultProvider: { frameworkId: 'claude-code', singleSubscription: true, evaluate: async () => {
+        engines.push('claude-code');
+        return '{"items":[]}';
+      } },
+      resolveConfig: () => ({ default: 'codex-cli' }),
+      buildProvider: (framework) => framework === 'codex-cli' ? {
+        frameworkId: framework,
+        get singleSubscription() { return signedIn; },
+        evaluate: async (p) => {
+          engines.push(framework);
+          return p.includes('<<<REPLY') ? judge(p, 'frontier', 'intent-capture') : judge(p, 'fast', 'intent-intake');
+        },
+      } : null,
+    });
+    const rt = startUserIntentAlignment({
+      config: { stateDir: dir, port: 0, userIntentAlignment: { enabled: true } },
+      machineId: 'm1', identity: deps, sessions: () => [], isConfined: () => false, timers: false, now: () => now,
+      intelligence: router,
+    });
+    try {
+      rt.intake.receipt(tg(1, 'Box the jars'));
+      await rt.intake.queue.drain();
+      engines.length = 0;
+      rt.intake.receipt(tg(2, 'I will box the jars.', { fromUser: false }));
+      await rt.intake.queue.drain();
+      expect(engines).toEqual(['codex-cli']);
+      expect(rt.store.fold(false).replies[0].promises).toHaveLength(1);
+      signedIn = false;
+      rt.intake.receipt(tg(3, 'I will wrap each jar.', { fromUser: false }));
+      await rt.intake.queue.drain();
+      expect(engines).toEqual(['codex-cli']);
+      expect(rt.store.fold(false).replies[1]).toMatchObject({ status: 'pending', promises: [] });
+    } finally { rt.stop(); }
+  });
+
+  it('excludes later requests on both readings and preserves a tie outside the pool', async () => {
+    const { old, right } = await legacy();
+    const later = await ask(6, 'Paint the tray again');
+    const excluded = { ...old.promises[0], requestId: later };
+    store.put({ ...old, promises: [...old.promises, excluded] });
+    const prompts: string[] = [];
+    judge = (p) => { prompts.push(p); return '{"items":[]}'; };
+    intake.receipt(tg(5, 'I can paint it.', { fromUser: false }));
+    await intake.queue.drain();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toContain(later);
+    await step();
+    expect(prompts).toHaveLength(2);
+    for (const prompt of prompts) {
+      expect(prompt).toContain(right);
+      expect(prompt).not.toContain(later);
+    }
+    expect(store.fold(false).replies[0].promises).toEqual([excluded]);
+  });
+
+  it('spaces old attempts by thirty minutes even after failure and advances to the next reply', async () => {
+    const { old } = await legacy();
+    intake.receipt(tg(4, 'I will paint the jug.', { fromUser: false }));
+    await intake.queue.drain();
+    const second = { ...store.fold(false).replies[1] };
+    Reflect.deleteProperty(second, 'firstPromises');
+    store.put(second);
+    const prompts: string[] = [];
+    judge = (p) => { prompts.push(p); throw new Error('offline'); };
+    await step();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('I will paint the tray.');
+    await step();
+    expect(prompts).toHaveLength(1);
+    now += 30 * 60_000 - 1;
+    await step();
+    expect(prompts).toHaveLength(1);
+    now++;
+    await step();
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain('I will paint the jug.');
+    expect(store.fold(false).replies[0]).toEqual(old);
   });
 });

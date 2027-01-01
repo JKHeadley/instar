@@ -9,6 +9,17 @@ const NOW = Date.parse('2026-12-02T18:00:00.000Z');
 const MSG = 'Please make the Devices page show every phone, by Friday. This is urgent.';
 
 describe('checkIntake floors', () => {
+  it('accepts a bracketed target only for an unambiguous candidate and a known kind', () => {
+    const check = (kind: string, id: string | null = null) =>
+      checkIntake({ asks: [{ kind, id, quotes: [] }] }, MSG, new Set(['req-1', 'req-2']), NOW);
+    for (const kind of ['answer-or-approval', 'more-of']) {
+      expect(check(`${kind}(req-1)`)).toMatchObject({ ok: true, asks: [{ kind, targetId: 'req-1' }] });
+    }
+    for (const result of [check('withdrawal(other)', 'req-1'), check('other(req-1)'), check('withdrawal(req-1)', 'req-2')]) {
+      expect(result).toEqual({ ok: false, reason: 'bad-kind' });
+    }
+  });
+
   it('accepts a new request whose quotes are exact substrings, and resolves a stated time', () => {
     const r = checkIntake({ asks: [{ kind: 'new-request', id: null, quotes: ['make the Devices page show every phone'], priorityWords: ['urgent'], timing: 'by Friday', dueAt: '2026-12-05T02:00:00Z', projectTag: 'devices', reason: 'asks for a change' }] }, MSG, new Set(), NOW);
     expect(r.ok).toBe(true);

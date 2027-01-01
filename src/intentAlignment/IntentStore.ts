@@ -85,6 +85,14 @@ export class IntentStore {
         } catch { this.stats.invalidLines++; /* @silent-fallback-ok — a torn last line from a crash is skipped and counted */ }
       }
     }
+    // A verdict can move between logs. Resolve the pair before coverage expires, or
+    // a restart after retention brings the earlier pending receipt back to life.
+    for (const [key, row] of this.coverage) {
+      const own = this.own.get(key);
+      if (!own) continue;
+      if (row.at > own.at) this.own.delete(key);
+      else this.coverage.delete(key);
+    }
     this.pruneCoverage();
     this.ownGen++;
   }
@@ -164,7 +172,13 @@ export class IntentStore {
     this.load();
     if (refreshPeers || !this.peers) this.peers = this.readPeers();
     const best = new Map<string, { at: number; rec: IntentRecord }>();
-    const offer = (k: string, at: number, rec: IntentRecord) => { const b = best.get(k); if (!b || at >= b.at) best.set(k, { at, rec }); };
+    const verdict = (r: IntentRecord) => r.t !== 'reply' || r.firstPromises === undefined ? 0 : r.firstPromises === null ? 1 : 2;
+    const offer = (k: string, at: number, rec: IntentRecord) => {
+      const b = best.get(k);
+      // A peer can resend a pre-correction verdict with a later clock. Keep the archived first verdict.
+      const newerReading = b ? verdict(rec) - verdict(b.rec) : 0;
+      if (!b || newerReading > 0 || (newerReading === 0 && at >= b.at)) best.set(k, { at, rec });
+    };
     for (const r of this.own.values()) offer(r.k, r.at, r.rec);
     for (const r of this.coverage.values()) offer(r.k, r.at, r.rec);
     for (const r of this.peers.rows) offer(r.k, r.at, r.rec);

@@ -89,7 +89,11 @@ export function projectViews(registry: unknown, work: unknown, isConfined: (conv
     const topic = typeof it.topicId === 'number' ? it.topicId : typeof it.telegramTopicId === 'number' ? it.telegramTopicId : null;
     const ck = typeof it.conversationKey === 'string' ? it.conversationKey : topic !== null ? `telegram:${topic}` : null;
     const home = ck ?? (typeof it.telegramTopicId === 'string' && /^-?\d+$/.test(it.telegramTopicId) ? `telegram:${it.telegramTopicId}` : null);
-    out.push({ key: String(it.id ?? it.slug ?? it.title ?? ''), title: String(it.title ?? it.name ?? it.id ?? ''), conversationKey: ck, home, goal: goalOf(it.description, it.title, home), session: typeof it.sessionName === 'string' ? it.sessionName : null, priority: typeof it.priority === 'number' ? it.priority : it.priority === 'high' ? 2 : it.priority === 'low' ? 0 : 1, active: it.status === undefined || it.status === 'active' || it.status === 'in-progress' });
+    // The same single registry reference used by the Work list. Keep the target
+    // even when closed so the old project is not offered again.
+    const targets: string[] = (Array.isArray(it.links) ? it.links : []).flatMap((link) =>
+      typeof link?.ref === 'string' && link.ref.startsWith('now-part-of:') ? [link.ref.slice('now-part-of:'.length)] : []);
+    out.push({ ...(targets.length === 1 && targets[0] ? { partOf: targets[0] } : {}), key: String(it.id ?? it.slug ?? it.title ?? ''), title: String(it.title ?? it.name ?? it.id ?? ''), conversationKey: ck, home, goal: goalOf(it.description, it.title, home), session: typeof it.sessionName === 'string' ? it.sessionName : null, priority: typeof it.priority === 'number' ? it.priority : it.priority === 'high' ? 2 : it.priority === 'low' ? 0 : 1, active: it.status === undefined || it.status === 'active' || it.status === 'in-progress' });
   }
   for (const it of ((work as { projects?: Row[] })?.projects ?? [])) {
     // A row without actions is a registry project nobody tracks: the first list holds it already.
@@ -113,11 +117,14 @@ export interface RuntimeDeps {
   appStore?: {
     addAppendListener: (fn: (ev: never, how: { replicated: boolean }) => void) => () => void;
     messageIndexPage?: (beforeRow: number | null, limit: number) => Array<{ row: number; canonicalKey: string; eventId: string }>;
+    getMessageEvent?: (conversationKey: string, messageId: string) => { eventId: string } | null;
     getEvent?: (conversationKey: string, eventId: string) => unknown;
   } | null;
   identity: IdentifyDeps;
   isConfined: (conversationKey: string) => boolean;
-  intelligence?: IntelligenceProvider | null;
+  intelligence?: (IntelligenceProvider & {
+    previewPrimary?(component: string): { framework: NonNullable<IntelligenceProvider['defaultFramework']> } | null;
+  }) | null;
   /** MessageRouter.send for the one handoff message. */
   sendMessage?: (toSession: string, subject: string, body: string, episodeId: string) => Promise<boolean>;
   /** Write/update the owner-only summary document. */
@@ -188,22 +195,64 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
     store.put({ t: 'spend', machineId: d.machineId, day, cents: Math.round(ownSpendToday.cents * 100) / 100 });
   };
   const queue = new LlmQueue({ maxConcurrent: 2, interactiveReservePct: 0, maxDailyCents: GRANT_CAP_CENTS });
-  const ask = async (prompt: string, tier: Tier, component: string): Promise<string> => {
+  const ask = async (prompt: string, tier: Tier, component: string, timeoutMs?: number): Promise<string> => {
     if (!d.intelligence) throw new Error('no-intelligence-provider');
     const est = EST_CENTS[tier];
     // A refusal defers, never drops: callers keep the work pending.
     if (spentTodayCents() + est > budgetCents()) throw new Error('intent-budget-deferred');
-    const out = await queue.enqueueMetered({
+    const provider = d.intelligence;
+    const capture = component === 'intent-capture';
+    let pinnedFramework = provider.defaultFramework;
+    if (capture && provider.previewPrimary) {
+      const route = provider.previewPrimary('intent-alignment/intent-capture');
+      if (!route) throw new Error('intent-capture-provider-unavailable');
+      pinnedFramework = route.framework;
+    }
+    if (capture && !(pinnedFramework ? provider.subscriptionOn?.(pinnedFramework) : provider.singleSubscription)) {
+      throw new Error('intent-capture-provider-unavailable');
+    }
+    const deadline = timeoutMs === undefined ? undefined : Date.now() + timeoutMs;
+    const controller = new AbortController();
+    const work = queue.enqueueMetered({
       component: INTENT_LLM_COMPONENT, estimatedInputTokens: Math.ceil(prompt.length / 4), maxOutputTokens: 800, estimatedCostCents: est,
       hourly: { requests: 2_000 }, daily: { requests: 20_000, inputTokens: 40_000_000, outputTokens: 4_000_000, costCents: GRANT_CAP_CENTS },
-      run: (signal) => d.intelligence!.evaluate(prompt, { model: tier === 'frontier' ? 'capable' : 'fast', temperature: 0, maxTokens: 800, signal, noLocalTools: true, attribution: { component: `intent-alignment/${component}` /* literal base: the attribution wiring scan reads it as written; equals INTENT_LLM_COMPONENT */ } } as never),
+      run: async (signal) => {
+        const remaining = deadline === undefined ? undefined : deadline - Date.now();
+        if (remaining !== undefined && (remaining <= 0 || controller.signal.aborted)) throw new Error('intent-capture-timeout');
+        let substituted = false;
+        const answer = await provider.evaluate(prompt, {
+          ...(capture ? { pinnedFramework, singleSubscription: true, strictModelPin: true,
+            onModel: (info: { framework?: string; fastPaused?: true }) => {
+              if (info.fastPaused || (pinnedFramework && info.framework && info.framework !== pinnedFramework)) substituted = true;
+            } } : {}),
+          ...(remaining === undefined ? {} : { timeoutMs: remaining }),
+          model: tier === 'frontier' ? 'capable' : 'fast', temperature: 0, maxTokens: 800,
+          signal: deadline === undefined ? signal : AbortSignal.any([signal, controller.signal]),
+          noLocalTools: true, attribution: { component: `intent-alignment/${component}` /* literal base: the attribution wiring scan reads it as written; equals INTENT_LLM_COMPONENT */ } } as never);
+        if (substituted) throw new Error('intent-capture-substitution');
+        return answer;
+      },
     });
-    recordSpend(est);
-    return out;
+    // Metered admission can wait. Expire the caller even if a provider ignores cancellation.
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const out = deadline === undefined ? await work : await Promise.race([work, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error('intent-capture-timeout'));
+        }, Math.max(0, deadline - Date.now()));
+      })]);
+      if (deadline !== undefined && Date.now() >= deadline) throw new Error('intent-capture-timeout');
+      recordSpend(est);
+      return out;
+    } finally { if (timer) clearTimeout(timer); }
   };
 
   // Old messages use at most half of the day's budget, so a message written today is still judged today.
-  const budgetForOld = () => spentTodayCents() < budgetCents() / 2;
+  const budgetForOld = (reserve = 0) => {
+    const left = budgetCents() / 2 - spentTodayCents();
+    return left > 0 && left >= reserve;
+  };
 
   const scrub = (t: string) => redactForLiveTail(t).text;
   const timeZone = () => cfg().timeZone ?? d.config.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
@@ -227,11 +276,16 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
 
   // Cached snapshots refreshed before each pass (the review's seams are synchronous).
   let projects: ProjectView[] = []; let commitments: { rows: CommitmentView[]; fresh: boolean } = { rows: [], fresh: false };
-  const cards = new Map<string, { state: string | null; carrier: string | null }>();
+  const cards = new Map<string, { state: string | null; carrier: string | null; project?: string }>();
+  let projectListStatus = { registry: 0, work: 0 };
   const refresh = async () => {
+    projectListStatus = { registry: 0, work: 0 };
     try {
       const [p, w] = await Promise.all([getLocal('/projects'), getLocal('/work/projects')]);
-      projects = projectViews(p.body, w.body, d.isConfined);
+      const registry = Array.isArray((p.body as { items?: unknown })?.items) ? p.status : 0;
+      const work = Array.isArray((w.body as { projects?: unknown })?.projects) ? w.status : 0;
+      projects = projectViews(registry === 200 ? p.body : null, work === 200 ? w.body : null, d.isConfined);
+      projectListStatus = { registry, work };
     } catch { /* @silent-fallback-ok — keep the previous project list; the watch list reports what it has */ }
     try {
       const c = await getLocal('/commitments?scope=mesh');
@@ -244,7 +298,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
         const v = await getLocal(`/work-board/cards/${encodeURIComponent(r.cardId)}`);
         const card = (v.body as { card?: Record<string, unknown> })?.card;
         const carrier = card ? ((card.carrier as { session?: string } | undefined)?.session ?? (typeof card.carrierSession === 'string' ? card.carrierSession : null)) : null;
-        cards.set(r.cardId, { state: card ? String(card.state ?? card.status ?? card.column ?? 'unknown') : null, carrier });
+        cards.set(r.cardId, { state: card ? String(card.state ?? card.status ?? card.column ?? 'unknown') : null, carrier, ...(typeof card?.projectKey === 'string' ? { project: card.projectKey } : {}) });
       } catch { cards.set(r.cardId, { state: null, carrier: null }); }
     }
   };
@@ -262,10 +316,13 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
   const review = new IntentReview({
     store, intake, keys, reads, ask, now, repo, enabled,
     holdsLease: () => (seams ? seams.holdsLease() : true),
+    appEventId: (key, id) => d.appStore?.getMessageEvent?.(key, id)?.eventId,
+    appMessageId: (key, id) => (d.appStore?.getEvent?.(key, id) as { messageId?: string } | null | undefined)?.messageId,
     commitments: () => commitments,
-    projects: () => projects,
+    projects: () => projects, projectListStatus: () => projectListStatus,
     sessionFor,
     cardCarrier: (id) => cards.get(id)?.carrier ?? null,
+    cardProject: (id) => cards.get(id)?.project ?? null,
     cardState: (id) => cards.get(id)?.state ?? null,
     chiefOfStaffSession: () => d.chiefOfStaffSession?.() ?? null,
     chiefOfStaffChat: () => d.chiefOfStaffChat?.() ?? null,
@@ -348,7 +405,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
 
   const timers: NodeJS.Timeout[] = [];
   if (d.timers !== false) {
-    timers.push(setInterval(() => { if (!enabled()) return; try { catchUp.step(); applyRevokes(); intake.wakeWaiting(); } catch (e) { console.warn(`[intent] catch-up step failed: ${(e as Error)?.message}`); } void exchange?.flush(); }, 30_000));
+    timers.push(setInterval(() => { if (!enabled()) return; try { catchUp.step(); applyRevokes(); intake.wakeWaiting(() => budgetForOld(EST_CENTS.frontier)); } catch (e) { console.warn(`[intent] catch-up step failed: ${(e as Error)?.message}`); } void exchange?.flush(); }, 30_000));
     timers.push(setInterval(() => { if (!enabled()) return; void refresh().then(() => review.tick()).catch((e) => console.warn(`[intent] review tick failed: ${(e as Error)?.message}`)); }, 10 * 60_000));
     for (const t of timers) t.unref?.();
   }
