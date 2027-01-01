@@ -18,7 +18,7 @@ import {
   correctionsUrl, kindWords, confidenceWords, correctionStatusWords, ADVISORY_LINE,
   buildOwnWords, buildLearnedSkillsView, DISAGREE_REASONS, buildPending, buildRetired, buildLocked, retireAllWords,
 } from './learned-model.js';
-import { el, setKids, pageHead, section, sheet, story, details, note, cantTell, firstPaint, askLink, askPin, markNeed, cardProofHeaders, forgetCardProof } from './ui.js';
+import { el, setKids, pageHead, section, sheet, closeSheetOf, actionButton, story, details, note, cantTell, firstPaint, askLink, askPin, markNeed, cardProofHeaders, forgetCardProof } from './ui.js';
 import { sendPageAct, signInWithPhone, PAGE_SIGNED_IN_WORDS } from './owner-send.js';
 
 const PAGE = 20;
@@ -61,7 +61,7 @@ export async function renderLearned(main, ctx) {
   if (skillAttention.rows.length) skillsSection.append(skillAttentionBlock(skillAttention));
   const sections = pendingSkills.ok && pendingSkills.rows.length ? [pendingBlock(pendingSkills, { post, refresh })]
     : !pendingSkills.ok && !pendingSkills.off && learnedSkills.ok ? [el('section', { class: 'list-section', id: 'sec-pending' }, el('div', { class: 'list-head' }, el('h2', { class: 'eyebrow', text: 'Waiting for your OK' })), cantTell(pendingSkills.reason))] : [];
-  sections.push(...(learnedSkills.pendingCount ? [skillsSection, prefsBlock(prefs)] : [prefsBlock(prefs), skillsSection]));
+  sections.push(...(learnedSkills.pendingCount ? [skillsSection, prefsBlock(prefs, refresh)] : [prefsBlock(prefs, refresh), skillsSection]));
   // Locked and retired skills follow the skills section: present only when there are any (an off / failed answer was said once above).
   if (lockedSkills.ok && lockedSkills.rows.length) sections.push(lockedBlock(lockedSkills, { post, refresh }));
   if (retiredSkills.ok && retiredSkills.rows.length) sections.push(retiredBlock(retiredSkills, { post, refresh }));
@@ -81,7 +81,7 @@ export async function renderLearned(main, ctx) {
 }
 
 // ── How you like things ───────────────────────────────────────────────────
-function prefsBlock(prefs) {
+function prefsBlock(prefs, refresh) {
   const head = el('div', { class: 'list-head' }, el('h2', { class: 'eyebrow', text: 'How you like things' }), prefs.ok ? el('span', { class: 'list-count', text: String(prefs.total) }) : null);
   const wrap = el('section', { class: 'list-section', id: 'sec-prefs' }, head);
   if (!prefs.ok) {
@@ -92,7 +92,7 @@ function prefsBlock(prefs) {
   if (!prefs.rows.length) {
     wrap.append(el('p', { class: 'empty-line', text: prefs.total ? 'I keep some preferences, but none fit in what loads at the start of a conversation.' : 'Nothing saved yet. Correct me the same way on a couple of different days and it shows up here.' }));
   } else {
-    wrap.append(el('div', { class: 'pref-cards' }, prefs.rows.map((p) => prefCard(p, prefs))));
+    wrap.append(el('div', { class: 'pref-cards' }, prefs.rows.map((p) => prefCard(p, prefs, refresh))));
   }
   if (prefs.notLoadedWords) wrap.append(note(prefs.notLoadedWords));
   if (prefs.meshWords) wrap.append(note(prefs.meshWords));
@@ -100,7 +100,25 @@ function prefsBlock(prefs) {
   return wrap;
 }
 
-function prefCard(p, prefs) {
+function removePreference(p, refresh) {
+  const unclear = 'I couldn’t confirm removal. Refresh the list to check.';
+  return actionButton({
+    label: 'Remove', kind: 'danger-quiet',
+    confirm: 'Remove this preference from future conversations? The original correction will stay in my history. This also affects computers that share these preferences.',
+    run: async () => {
+      try {
+        const response = await fetch(p.removePath, { method: 'DELETE', signal: AbortSignal.timeout(20000),
+          headers: { Authorization: `Bearer ${localStorage.getItem('instar_token') || ''}` } });
+        return response.ok && (await response.json()).removed === true ? { ok: true } : { ok: false, message: unclear };
+      } catch { // @silent-fallback-ok: the sheet says that the result is unknown.
+        return { ok: false, message: unclear };
+      }
+    },
+    done: (box) => { lastGood = null; closeSheetOf(box); void refresh(); },
+  });
+}
+
+function prefCard(p, prefs, refresh) {
   const b = el('button', { class: 'pref-card', type: 'button', 'data-focus-key': p.key },
     p.fresh === 'new this week' ? el('span', { class: 'pill pref-new', 'data-new': '1', text: 'New this week' }) : null,
     el('span', { class: 'pref-quote', text: `“${p.text}”` }),
@@ -113,7 +131,7 @@ function prefCard(p, prefs) {
     if (p.redacted) lines.push({ label: 'Hidden', text: 'Part of it looked like a password or key, so that part is hidden here.' });
     lines.push({ label: 'Loaded', text: prefs.structured ? 'At the start of a conversation, highest-ranked first' : 'At the start of every conversation' });
     if (prefs.mesh && !p.machine) lines.push({ label: 'Where', text: 'This machine’s list, including what my other machines learned' });
-    sheet({ title: 'A preference I picked up' }, story(lines), note(ADVISORY_LINE), note('To change or drop it, tell me in chat.'), details({ line: p.raw }, ['line']));
+    sheet({ title: 'A preference I picked up' }, story(lines), note(ADVISORY_LINE), p.removePath && !prefs.stale ? removePreference(p, refresh) : note('To change or drop it, tell me in chat.'), details({ line: p.raw }, ['line']));
   });
   return b;
 }

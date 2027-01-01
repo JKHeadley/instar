@@ -140,6 +140,7 @@ export function buildPreferenceEntries(res, { lastGood = null, now = Date.now(),
     const when = dateWords(recordedAt, now);
     const fresh = recencyWords(recordedAt, seen, now);
     rows.push({
+      removePath: typeof e.dedupeKey === 'string' && e.dedupeKey ? `/preferences/${encodeURIComponent(e.dedupeKey)}` : null,
       key: `pref:${typeof e.dedupeKey === 'string' ? e.dedupeKey : rows.length}`,
       text, confidence, seen, recordedAt, when, origin, machine, fresh,
       redacted: e.textRedacted === true,
