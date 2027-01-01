@@ -33,6 +33,8 @@ async function main() {
   const result = spawnSync('bash', ['.instar/scripts/telegram-reply.sh', String(topic)], {
     input: digest, stdio: ['pipe', 'ignore', 'ignore'], timeout: 45000,
   });
+  // 2: nobody knows whether it arrived. A failed run is repeated, and that would send it twice.
+  if (result.status === 2) return 'ok The daily connection report may not have arrived. It is not sent again.';
   if (result.status !== 0) throw new Error('Delivery failed');
   return 'ok Sent the daily connection report.';
 }
