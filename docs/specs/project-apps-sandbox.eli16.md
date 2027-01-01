@@ -1,6 +1,6 @@
 # Project apps, part 2: custom apps — Plain-English Overview
 
-> The one-line version: the agent can build a small app for one project, and that app runs in a locked box where it cannot touch anything of the owner's, and only the owner's phone decides which version of it runs.
+> The one-line version: the agent can build a small app for one project, and that app runs in a locked box where it cannot touch anything of the owner's, and a checked personal page starts without a phone approval. Pages with broader access still need approval. Restore page and data brings back the previous version and what it had saved. A second restore reverses that choice.
 
 ## The problem in one breath
 
@@ -12,13 +12,13 @@ Part 1 lets a project show one of Instar's own pages (the maturation board). But
 - **It runs in a locked box.** The browser treats the page as coming from nowhere, so it cannot read the dashboard's sign-in, its storage or anything on the dashboard page, even if someone opens it on its own.
 - **A narrow key.** The box gets a short-lived key that can only read and write that one app's own data and its summary. The key cannot approve anything, change who has access, check a PIN, send messages or read conversations. Tests try each of these and must be refused.
 - **Instar's own frame around it.** The top bar always says "made by your agent for <project>", with buttons to go back. The app cannot cover it, open popups or send the window to another site.
-- **Only the owner's phone decides which code runs.** When the agent writes a new version, the old one keeps running until the owner approves the new one on their phone with Face ID. The agent cannot fake that approval, even though it knows the dashboard PIN.
+- **Personal pages start automatically.** The agent reviews the design and checks each version. If other people can open the page or it can send or spend, the owner still decides on the phone.
 - **The design process stays.** Every custom app needs a reviewed design document first, as Justin asked.
 
 ## The safeguards against a hijacked agent
 
 - It can't reach the owner's sign-in or powers (locked box + narrow key).
-- It can't swap in new code after approval (phone approval per version).
+- The owner can stop the page or reject a version.
 - It can't trick the owner into a fake page opened on its own (the app only loads inside Instar's frame, with a one-time ticket).
 - It can't fish for the PIN: a save that contains the PIN is refused and the owner is told.
 - It can't flood storage or the conversation (a daily size budget per app; at most one "new version waiting" message a day).
@@ -29,7 +29,7 @@ A hostile app can still pass small amounts of its own project data out through t
 
 ## What gets built
 
-The storage and the locked box, the narrow key and its tests, the phone approval of versions, then an example: a sales-pipeline app on a demo project, made through this whole flow, which Justin attaches.
+The design review, locked box and limited key apply to each custom app. A page with uncertain access still needs phone approval.
 
 **What the first build leaves for stage 2.** Some machine-to-machine pieces come in a second build: sending an app's writes to the coordinating machine, fetching keys from it, and confirming erasures on every machine. That work is tracked as CMT-1882. Until it lands, only the coordinating machine opens custom apps; another machine shows "still copying" and exposes nothing. An app that sends requests too fast is slowed down, with a plain "asking too often" answer.
 

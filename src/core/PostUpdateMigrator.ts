@@ -18479,7 +18479,7 @@ ${PRIVATE_VIEWS_SENTENCE}
 **Dashboard** — Visual web interface for monitoring and managing sessions. Accessible from any device (phone, tablet, laptop) via tunnel.
 - Local: \`http://localhost:${port}/dashboard\`
 - Remote: When a tunnel is running, the dashboard is accessible at \`{tunnelUrl}/dashboard\`
-- Authentication: Uses a 6-digit PIN (auto-generated in \`dashboardPin\` in \`.instar/config.json\`). NEVER mention "bearer tokens" or "auth tokens" to users. The owner gets the PIN by writing "fix dashboard" in the Attention topic; it comes to their private chat. NEVER write the PIN into a group or a shared chat.
+- Authentication: Uses a 6-digit PIN (auto-generated in \`dashboardPin\` in \`.instar/config.json\`). NEVER mention "bearer tokens" or "auth tokens" to users. The owner gets the PIN by writing "fix dashboard" in the Attention topic; their private chat then gets it, or says where their phone shows it. NEVER write the PIN into a group or a shared chat.
 - Features: Real-time terminal streaming of all running sessions, session management, model badges, mobile-responsive
 - **Sharing the dashboard**: When the user wants to check on sessions from their phone, give them the tunnel URL; how the owner gets the PIN is under Authentication above. Check tunnel status: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/tunnel\`
 `;

@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { PhoneDesktopSessionStore } from '../../src/server/PhoneDesktopSessionStore.js';
-import { ownerPresenceMessage, revealablePin, isOwnerPresenceEnabled, DESKTOP_UNLOCK_VERSION, PIN_REVEAL_VERSION, actionApprovalMessage, ACTION_APPROVAL_VERSION } from '../../src/server/mobileOwnerPresenceRoutes.js';
+import { ownerPresenceMessage, revealablePin, isOwnerPresenceEnabled, isPinRevealEnabled, DESKTOP_UNLOCK_VERSION, PIN_REVEAL_VERSION, actionApprovalMessage, ACTION_APPROVAL_VERSION } from '../../src/server/mobileOwnerPresenceRoutes.js';
 import { presenceMessage, PRESENCE_MESSAGE_VERSION } from '../../src/server/mobileConsoleTicket.js';
 import { DASHBOARD_PIN_PLACEHOLDER } from '../../src/core/dashboardPin.js';
 
@@ -120,6 +120,11 @@ describe('the switch', () => {
     expect(isOwnerPresenceEnabled({} as never)).toBe(false);
     expect(isOwnerPresenceEnabled({ developmentAgent: true, mobilePairing: { ownerPresence: { enabled: false } } } as never)).toBe(false);
     expect(isOwnerPresenceEnabled({ mobilePairing: { ownerPresence: { enabled: true } } } as never)).toBe(true);
+  });
+  it('the PIN page alone: omitted is on for every agent; an explicit off stays off', () => {
+    expect(isPinRevealEnabled({} as never)).toBe(true);
+    expect(isPinRevealEnabled({ mobilePairing: { ownerPresence: { enabled: true } } } as never)).toBe(true);
+    for (const developmentAgent of [true, false]) expect(isPinRevealEnabled({ developmentAgent, mobilePairing: { ownerPresence: { enabled: false } } } as never)).toBe(false);
   });
 });
 

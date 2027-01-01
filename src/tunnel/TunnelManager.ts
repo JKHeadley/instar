@@ -456,11 +456,11 @@ export class TunnelManager extends EventEmitter {
    *     adapter handles "no owner configured" / "owner hasn't DM'd
    *     the bot yet" failure modes itself).
    *
-   * The credentialProvider returns the current URL + dashboard PIN
-   * at compose time. The notifier substitutes them into owner-DM
+   * The credentialProvider returns the current URL + the line about the
+   * dashboard PIN at compose time. The notifier substitutes them into owner-DM
    * messages; the credentials NEVER appear in group messages.
    */
-  attachTelegram(adapter: TunnelMessagingAdapter, dashboardPin: () => string | undefined): void {
+  attachTelegram(adapter: TunnelMessagingAdapter, pinLine: () => string | undefined): void {
     this._consentAdapter = adapter;
     const sink: NotifierSink = {
       sendGroup: async (text: string) => {
@@ -474,7 +474,7 @@ export class TunnelManager extends EventEmitter {
     };
     const credentialProvider = () => ({
       url: this._legacyState.url,
-      pin: dashboardPin(),
+      pinLine: pinLine(),
     });
     // The notifier handles the GROUP pointer for awaiting-consent; the
     // owner-DM consent PROMPT (with buttons) is sent by the manager

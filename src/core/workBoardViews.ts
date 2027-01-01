@@ -124,10 +124,11 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
   const c = v.card;
   const lane: Lane = svc.lane(v, { isOwner: viewer.isOwner || viewer.isAgent, personKey: viewer.personKey }, extra?.ownerStartDecision);
   const phoneOnly = extra?.phoneOnly === true;
+  const running = phoneOnly && lane === 'done' && svc.isAutomaticPage(c.cardId, c.materialHash);
   const appStopped = phoneOnly && svc.isStoppedAppCard(c.cardId);
   const startedAt = svc.startedAt(c.cardId);
   const agentInternal = isAgentInternalCard(c);
-  const base = { agentInternal, ...(agentInternal ? { ownerAction: false } : {}), conversationAvailable: extra?.conversationAvailable ?? !agentInternal, id: c.cardId, conversationKey: c.conversationKey, status: v.status, lane, turn: turnFor(lane), started: startedAt !== null, startedAt, needLine: needLine(v, { phoneOnly, appStopped }), newestAt: new Date(c.newestRecordAt).toISOString(), ...(appStopped ? { appStopped: true } : {}) };
+  const base = { agentInternal, ...(agentInternal ? { ownerAction: false } : {}), conversationAvailable: extra?.conversationAvailable ?? !agentInternal, id: c.cardId, conversationKey: c.conversationKey, status: running ? 'done' : v.status, lane, turn: turnFor(lane), started: startedAt !== null, startedAt, needLine: running ? 'This personal page is running.' : needLine(v, { phoneOnly, appStopped }), newestAt: new Date(c.newestRecordAt).toISOString(), ...(appStopped ? { appStopped: true } : {}) };
   if (c.redacted) {
     return { ...base, title: `Removed by ${byName(c.redacted.by, name)}`, removed: { by: byJson(c.redacted.by, name), at: c.redacted.at, note: 'The text is hidden from every read. Its bytes stay in the journal until compaction, and a backup taken earlier still holds it.' } };
   }
@@ -160,7 +161,7 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     questions: c.questions.map((q) => ({ id: q.id, text: q.text, options: q.options ?? null, state: q.state, reason: q.reason ?? null, answer: q.answer ?? null, replacedBy: q.replacedBy ?? null, at: q.at })),
     evidence: c.evidence.map((e) => ({ id: e.id, itemId: e.itemId, text: e.text, attachmentIds: e.attachmentIds ?? [], counts: e.counts, at: e.at, by: byJson(e.by, name) })),
     claim: c.currentClaim ? { id: c.currentClaim.id, evidenceIds: c.currentClaim.evidenceIds, needsConfirm: c.needsConfirm, confirmedBy: c.currentClaim.confirmedBy ?? null, at: c.currentClaim.at } : null,
-    done: c.done, doneByAgentOwnEvidence: c.doneByAgentOwnEvidence, reopens: c.reopens, holds: c.holds, archives: v.joinedInto ? [] : c.archives,
+    done: running || c.done, doneByAgentOwnEvidence: c.doneByAgentOwnEvidence, reopens: c.reopens, holds: c.holds, archives: v.joinedInto ? [] : c.archives,
     // A person's Done / Not important close in force; `unarchive` naming `tapId` reopens the card.
     closeout: c.closeout ? { as: c.closeout.as, note: c.closeout.note, by: byJson(c.closeout.by, name), at: c.closeout.at, tapId: c.closeout.tapId, title: c.closeout.title } : null,
     // agent-withdraw-own-card: the agent's own withdrawal, never shown as a person's archive or close.

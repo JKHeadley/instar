@@ -18,6 +18,7 @@ import {
 } from './ProjectAppSandbox.js';
 
 export interface ProjectAppSandboxRouteDeps {
+  ownerSession?: (req: Request) => boolean;
   sandbox: () => ProjectAppSandbox | null;
   /** projectApps.custom.enabled (with part 1's switch). Off ⇒ every route answers 503. */
   enabled: () => boolean;
@@ -97,17 +98,37 @@ export function mountProjectAppSandboxRoutes(router: Router, deps: ProjectAppSan
     return { sb, appId };
   };
 
+  router.post('/project-apps/:appId/restore', (req, res) => {
+    const g = gate(req, res, true); if (!g) return;
+    if (!deps.ownerSession?.(req)) { res.status(403).json({ error: 'owner-session-required' }); return; }
+    const r = g.sb.source.restorePage?.(g.appId, req.body?.change, req.body?.data, req.body?.save);
+    res.status(r?.ok ? 200 : r?.status ?? 409).json(r ?? { error: 'unavailable' });
+  });
+
+  router.post('/project-apps/:appId/decision', (req, res) => {
+    const g = gate(req, res, true); if (!g) return;
+    if (!deps.ownerSession?.(req)) { res.status(403).json({ error: 'owner-session-required' }); return; }
+    const answer = req.body?.answer;
+    if (answer !== 'reject' && answer !== 'disable') { res.status(400).json({ error: 'invalid-decision' }); return; }
+    const r = g.sb.source.pageDecision?.(g.appId, req.body.activation, req.body.revision, answer);
+    res.status(r?.ok ? 200 : r?.status ?? 409).json(r ?? { error: 'unavailable' });
+  });
+
   // ── ticket ──
   router.post('/project-apps/:appId/ticket', (req, res) => {
     const g = gate(req, res, true); if (!g) return;
     res.set('Cache-Control', 'no-store');
+    if (g.sb.source.personalFrame?.(g.appId) && !deps.ownerSession?.(req)) {
+      res.status(403).json({ error: 'owner-session-required' }); return;
+    }
     const meta = g.sb.source.meta(g.appId);
     if (!meta) { res.status(404).json({ error: 'unknown-app' }); return; }
     const v = g.sb.source.servedVersion(g.appId);
     if (v.state !== 'served') { res.status(409).json({ error: 'not-served', state: v.state, meta }); return; }
-    const t = g.sb.tickets.issue(g.appId, v.contentSha);
+    const activation = g.sb.source.personalFrame?.(g.appId) ? g.sb.source.epoch(g.appId) : undefined;
+    const t = g.sb.tickets.issue(g.appId, v.contentSha, activation);
     res.json({
-      ticket: t.ticket, expiresAt: t.expiresAt, contentSha: v.contentSha, meta,
+      revision: activation ? g.sb.source.servedRevision?.(g.appId) : undefined, ticket: t.ticket, activation, recovery: activation ? g.sb.source.recovery?.(g.appId) : undefined, expiresAt: t.expiresAt, contentSha: v.contentSha, meta,
       frameUrl: `/project-apps/${g.appId}/frame?t=${encodeURIComponent(t.ticket)}`,
     });
   });
@@ -116,8 +137,14 @@ export function mountProjectAppSandboxRoutes(router: Router, deps: ProjectAppSan
   router.post('/project-apps/:appId/key', (req, res) => {
     const g = gate(req, res, true); if (!g) return;
     res.set('Cache-Control', 'no-store');
+    if (g.sb.source.personalFrame?.(g.appId) && !deps.ownerSession?.(req)) {
+      res.status(403).json({ error: 'owner-session-required' }); return;
+    }
     const raw = ((req.body ?? {}) as { contentSha?: unknown }).contentSha;
     if (typeof raw !== 'string' || !/^[0-9a-f]{64}$/.test(raw)) { res.status(400).json({ error: 'content-sha-required' }); return; }
+    if (g.sb.source.personalFrame?.(g.appId) && req.body?.activation !== g.sb.source.epoch(g.appId)) {
+      res.status(409).json({ error: 'version-changed' }); return;
+    }
     const r = g.sb.mint(g.appId, raw);
     if (!r.ok) { res.status(r.status).json({ error: r.error, ...(r.state ? { state: r.state } : {}), ...(r.contentSha ? { contentSha: r.contentSha } : {}) }); return; }
     log({ event: 'key-minted', appId: g.appId, contentSha: r.contentSha });
@@ -137,7 +164,8 @@ export function mountProjectAppSandboxRoutes(router: Router, deps: ProjectAppSan
     if (!origin) { plainPage(res, 400, 'This address is not one of this agent\'s addresses.'); return; }
     const v = g.sb.source.servedVersion(g.appId);
     const served = v.state === 'served' ? v : null;
-    const t = g.sb.tickets.consume(req.query.t, g.appId, served?.contentSha ?? null);
+    const t = g.sb.tickets.consume(req.query.t, g.appId, served?.contentSha ?? null,
+      g.sb.source.personalFrame?.(g.appId) ? g.sb.source.epoch(g.appId) : undefined);
     if (!t.ok) {
       log({ event: 'frame-refused', appId: g.appId, reason: `ticket-${t.reason}` });
       plainPage(res, 403, 'This page opens only inside its app. Open the app from your project in Work.');

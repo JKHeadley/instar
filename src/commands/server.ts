@@ -130,6 +130,8 @@ import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 import { compareVersions as compareInstarVersions } from '../core/threadlineMcpSpawn.js';
 import { StandDownRegistry, readStandDownConfig } from '../core/StandDownRegistry.js';
 import { ensureDashboardPin, persistDashboardPin, pickDashboardPin } from '../core/dashboardPin.js';
+import { dashboardPinAnswer, dashboardPinUnderLink, phoneShowsPin, rotateDashboardCredentials } from '../server/dashboardPinDelivery.js';
+import type { MobilePairingService } from '../server/mobilePairingRoutes.js';
 import { telegramNoticeReceipt as telegramNoticeReceiptFn } from '../core/ChiefOfStaffMeasuredItems.js';
 import { restorePath as restorePathFn, remeasureSender } from '../server/chiefOfStaffAgentItemRoute.js';
 import { getActiveOverloadShedPlanner, getMoveAftercare } from '../core/OverloadShedPlanner.js';
@@ -621,6 +623,8 @@ export interface FixCommandDeps {
   config: InstarConfig;
   orphanReaper?: OrphanProcessReaper;
   coherenceMonitor?: CoherenceMonitor;
+  /** The phones paired with this server, once it runs: can one of them show the PIN? */
+  pairing?: () => MobilePairingService | null | undefined;
 }
 
 /**
@@ -763,10 +767,16 @@ export async function handleFixCommand(topicId: number, text: string, deps: FixC
     // the agent, so the value is never put in the group reply (D-064). It goes only
     // to the owner's private chat, whoever in the group typed the command.
     const existing = deps.liveConfig.get<unknown>('dashboardPin', '');
-    if (!existing) deps.liveConfig.set('dashboardPin', String(randomInt(100000, 1000000)));
+    if (!existing) {
+      const minted = String(randomInt(100000, 1000000));
+      persistDashboardPin(deps.config.stateDir, minted, (value) => deps.liveConfig.set('dashboardPin', value));
+      deps.config.dashboardPin = minted;
+    }
     const pin = pickDashboardPin(deps.liveConfig.get<unknown>('dashboardPin', ''), deps.config.stateDir);
+    const onPhone = pin !== null && phoneShowsPin(deps.pairing?.(), deps.config, pin);
     const sent = pin !== null && await withNotificationEnvelope(stampResponse(), async () =>
-      deps.telegram.sendToOwnerDM(`Your dashboard PIN: ${pin}`)) !== null;
+      deps.telegram.sendToOwnerDM(dashboardPinAnswer(pin, onPhone))) !== null;
+    if (sent && onPhone) { await send('I sent the owner a private message about the dashboard.'); return true; }
     await send(`${existing ? 'Your dashboard already has a PIN.' : 'Done! Your dashboard now has a PIN.'} ${sent
       ? 'I sent it to the owner\'s private chat with me.' : DASHBOARD_PIN_WHERE}`);
     return true;
@@ -10716,7 +10726,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // reached the AI session as plain chat text.
       const userManagerSendOnly = new UserManager(config.stateDir, config.users);
       attachUserReplication(userManagerSendOnly); // WS2.6 send-side (dark by default)
-      _fixDeps = { state, liveConfig, sessionManager, telegram, config };
+      _fixDeps = { state, liveConfig, sessionManager, telegram, config, pairing: () => _agentServerRef?.mobilePairing };
       wireTelegramRouting(telegram, sessionManager, quotaTracker, topicMemory, userManagerSendOnly,
         (topicId, text, fromUserId) => handleFixCommand(topicId, text, _fixDeps!, fromUserId),
         () => (collaborationSurfacer && conversationStore && telegram) ? { collaborationSurfacer, conversationStore, commitmentTracker, telegram, brief: briefDeps } : null,
@@ -10925,6 +10935,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // Fix command dependencies — populated later when subsystems initialize.
       // Uses a mutable ref so wireTelegramRouting can capture it in a closure now.
       _fixDeps = {
+        pairing: () => _agentServerRef?.mobilePairing,
         state,
         liveConfig,
         sessionManager,
@@ -12037,6 +12048,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             wbLeaseWatch.unref();
             // Project apps part 2: a stopped custom app's serve card reads as settled (read lazily: the
             // custom-app source is wired later in boot, and absent ⇒ no card is one).
+            wbRuntime.svc.setAutomaticPageCheck((id, hash) => _projectAppCustom?.automaticCard(id, hash) === true);
             wbRuntime.svc.setStoppedAppCardCheck((cardId) => _projectAppCustom?.stoppedServeCard(cardId) === true, {
               // waiting-in-app-checked-links §2: an outbound review reads card lanes only from a built index.
               ready: () => !_projectAppCustom || _projectAppCustom.isIndexed(),
@@ -17136,33 +17148,21 @@ export async function startServer(options: StartOptions): Promise<void> {
       // Wire credential rotation (tunnel-failure-resilience spec Part 6).
       // The manager owns WHEN to rotate (every terminal exit from
       // relay-active + boot-recovery); this closure owns WHAT: regenerate
-      // the dashboard PIN + authToken, persist them, and DM the owner the
-      // new PIN. Rotating authToken invalidates every previously-signed
+      // the dashboard PIN + authToken, persist them, and tell the owner
+      // (dashboardPinDelivery.ts). Rotating authToken invalidates every previously-signed
       // view URL and the dashboard session — the documented UX cost of
       // having briefly routed private traffic through a third-party relay.
       tunnel.setCredentialRotator(async () => {
         const { randomUUID, randomInt } = await import('node:crypto');
-        const newPin = String(randomInt(100000, 1000000)); // 6-digit, matches startup gen
-        const newToken = randomUUID();
-        // Persist to config.json (survives restart; boot reads the new token)…
-        liveConfig.set('authToken', newToken);
-        liveConfig.set('dashboardPin', newPin);
-        // …and mutate the in-memory config the running server reads live,
-        // so the auth middleware + view-URL signing reject the old token
-        // and old signed links immediately, without a restart.
-        config.authToken = newToken;
-        config.dashboardPin = newPin;
+        await rotateDashboardCredentials({
+          config,
+          newPin: String(randomInt(100000, 1000000)), // 6-digit, matches startup gen
+          newToken: randomUUID(),
+          setConfig: (key, value) => liveConfig.set(key, value),
+          pairing: () => _agentServerRef?.mobilePairing,
+          tellOwner: telegram ? (text) => telegram.sendToOwnerDM(text) : null,
+        });
         console.log(pc.yellow('  [tunnel] rotated dashboard PIN + auth token after relay episode'));
-        if (telegram) {
-          const msg = [
-            `Security cleanup after the backup tunnel: I've rotated your dashboard PIN and access token.`,
-            ``,
-            `New dashboard PIN: ${newPin}`,
-            ``,
-            `Heads up: any dashboard tab you had open will need to sign in again with this new PIN, and any private view links you shared earlier no longer work. That's deliberate — it makes sure the backup operator can't reuse anything they may have seen while the backup was running.`,
-          ].join('\n');
-          await telegram.sendToOwnerDM(msg).catch(() => { /* best-effort; adapter logs its own failures */ });
-        }
       });
     }
 
@@ -34525,7 +34525,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               // union, the key file, the disk blob store and the Work Board's approvals; and the sealed frame.
               if (_projectAppsCustomOn) {
                 const { ProjectAppCustomSource } = await import('../server/ProjectAppCustomSource.js');
-                const { ProjectAppSandbox } = await import('../server/ProjectAppSandbox.js');
+                const { ProjectAppSandbox, KEY_RIGHTS } = await import('../server/ProjectAppSandbox.js');
                 const blobStore = await import('../core/ProjectAppBlobStore.js');
                 const unionOf = (store: string) => () => {
                   const out: Array<{ data: Record<string, unknown>; origin: string }> = [];
@@ -34535,6 +34535,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                   return out;
                 };
                 _projectAppCustom = new ProjectAppCustomSource({
+                  // The personal sandbox issues tickets to the owner only. It has no send or spend API.
+                  sandboxScope: () => config.authToken && KEY_RIGHTS.every(right =>
+                    ['data:read', 'data:write', 'summary:write'].includes(right)) ? 'personal' : 'unknown',
                   machineId: meshSelfId,
                   stateDir: config.stateDir,
                   projectDir: config.projectDir,
@@ -41491,8 +41494,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         if (notifierTopicId && tunnel) {
           tunnel.attachTelegram(telegram, () => {
             // A vault-backed config holds {secret:true}; resolve it to the real PIN.
-            return pickDashboardPin(liveConfig.get<unknown>('dashboardPin', ''), config.stateDir)
-              ?? pickDashboardPin(config.dashboardPin, config.stateDir) ?? '';
+            const pin = pickDashboardPin(liveConfig.get<unknown>('dashboardPin', ''), config.stateDir)
+              ?? pickDashboardPin(config.dashboardPin, config.stateDir);
+            return pin ? dashboardPinUnderLink(pin, phoneShowsPin(_agentServerRef?.mobilePairing, config, pin)) : '';
           });
         }
         if (dashTopicId) {

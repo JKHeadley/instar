@@ -6,8 +6,7 @@
  *                                                               on the lease holder, the app's version card
  *   GET  /project-apps                    Bearer               the apps (no source, no data)
  *
- * The agent's Bearer is NOT an approval: a new version runs only after the owner approves its card
- * on their phone. Off (`projectApps.custom.enabled`) ⇒ every route answers 503.
+ * The agent can submit a checked personal version. Other pages still use the phone route. Off (`projectApps.custom.enabled`) ⇒ every route answers 503.
  */
 import type { Request, Response, Router } from 'express';
 import type { ProjectAppCustomSource } from './ProjectAppCustomSource.js';
@@ -53,7 +52,7 @@ export function mountProjectAppCustomRoutes(router: Router, deps: ProjectAppCust
     const appId = String(req.params.appId ?? '');
     if (!APP_ID_RE.test(appId)) { res.status(404).json({ error: 'unknown-app' }); return; }
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const r = s.writeSource(appId, b.html, b.note);
+    const r = s.writeSource(appId, b.html, b.note, b.review);
     if (!r.ok) { fail(res, r); return; }
     res.json(r);
   });

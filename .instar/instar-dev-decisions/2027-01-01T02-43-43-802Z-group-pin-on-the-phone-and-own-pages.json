@@ -1,0 +1,283 @@
+{
+  "ts": "2027-01-01T02:43:43.802Z",
+  "slug": "group-pin-on-the-phone-and-own-pages",
+  "headCommit": "aeb3a8708b2a312495809e42087cabe910ceeb3e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 25,
+  "loc": 610,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/project-app/index.html",
+      "dashboard/project-app/wrapper.css",
+      "dashboard/project-app/wrapper.js",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/ProjectAppBlobStore.ts",
+      "src/core/ProjectAppCustomFold.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/dashboardPinSentenceText.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/workBoardViews.ts",
+      "src/data/awareness/project-apps.md",
+      "src/messaging/TelegramAdapter.ts",
+      "src/scaffold/templates.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/ProjectAppCustomSource.ts",
+      "src/server/ProjectAppSandbox.ts",
+      "src/server/dashboardPinDelivery.ts",
+      "src/server/everydayPages.ts",
+      "src/server/mobileOwnerPresenceRoutes.ts",
+      "src/server/projectAppCustomRoutes.ts",
+      "src/server/projectAppSandboxRoutes.ts",
+      "src/server/routes.ts",
+      "src/tunnel/TunnelManager.ts",
+      "src/tunnel/TunnelNotifier.ts"
+    ],
+    "addedLines": 519,
+    "deletedLines": 91
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b502b539d15dd83635bd3016795f39f89d1c8139459c66b59443154bb9e31220",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The PIN message and the personal page act only on an occasion that exists."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One correction and one addition for the owner. The message about the dashboard PIN names the way to the page on the phone where a paired phone can show it; the PIN page still asks for Face ID, a new PIN goes to the secret store as before, and where no phone can show it the PIN is sent as before. A checked personal page starts inside the sealed frame that exists; its source and data are kept as a pair in sealed notes, and only the signed-in owner restores, rejects or stops it. Pages for others, or pages that send or spend, ask as before.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T02-43-15-762Z-group-pin-on-the-phone-and-own-pages-0885465b.json",
+      "hash": "ea5e94dc50e9f6a92287a9706f41865a6ccacf78",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-pin-on-the-phone-and-own-pages.md",
+      "hash": "c345a407e7f9a8113b65ea227ee8558ead2b8059",
+      "stagedHash": "c345a407e7f9a8113b65ea227ee8558ead2b8059"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 116
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 531
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 813
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/project-app/index.html",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "03d6194a3e92e3d5cdc2d456e4531b3368e63ed4",
+        "stagedBlob": "759c155eda1f8be947b8a9381e5f4c8e28d6e33b"
+      },
+      {
+        "path": "dashboard/project-app/wrapper.css",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "bd7dfce34b4764cde7d71356066dce09524e654f",
+        "stagedBlob": "3c7a17a13ade81e3103857513ad688cad8728770"
+      },
+      {
+        "path": "dashboard/project-app/wrapper.js",
+        "added": 55,
+        "deleted": 6,
+        "baseBlob": "d9a8dc477587be6faab0bac2493b7014651595b8",
+        "stagedBlob": "62dc5ed4505f8c14ac5d2dbae016285c87b8a8ce"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 32,
+        "deleted": 28,
+        "baseBlob": "2a8915357c3dd891d6730951156900e7c87a2374",
+        "stagedBlob": "81f24ff5f3b55ba208ef1a51d04fce63334def5e"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "6775dc99d697000e74fa91849c49c1a3d3aeab54",
+        "stagedBlob": "5cba8369107ffc064a4bfc40cdbec99e1a0fd7c4"
+      },
+      {
+        "path": "src/core/ProjectAppBlobStore.ts",
+        "added": 30,
+        "deleted": 1,
+        "baseBlob": "9f8ee5ed989bdafea6ab21c51051c66bd63d7b9b",
+        "stagedBlob": "76b57e0600f699a2fe34914d6a753766ce083873"
+      },
+      {
+        "path": "src/core/ProjectAppCustomFold.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "b1776f08711da08e6fc543adaf636d7cb1fc2779",
+        "stagedBlob": "a8add9e6a4f28cef673168213333b69532a908e5"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "47a3846ad21835d70ac55108ad8e46eb1f178680",
+        "stagedBlob": "c213b8010afd6e61578d6f544fd348c825eefeec"
+      },
+      {
+        "path": "src/core/dashboardPinSentenceText.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "7e6997eb893592b027205417bd5c7818f1bac7d3",
+        "stagedBlob": "f5582b7828d6f3b0691392916292d9a3f601fe86"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "97eb339c880348d0894710632a8713e922f6b522",
+        "stagedBlob": "f361eaae0e6919072cab08ccc2458fcaf9c96a71"
+      },
+      {
+        "path": "src/core/workBoardViews.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "e0e3780f1536ba7d03e869064f2b61debc6e6bd2",
+        "stagedBlob": "2ac8914199e77ea102ac6d5cf6b697d3e62398dd"
+      },
+      {
+        "path": "src/data/awareness/project-apps.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "60bfc3b493c3ab18e6331f1b8b426c15a0fbf8e3",
+        "stagedBlob": "395b671270675f962107a654eaecc7c1a957f428"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9fbd0f4513bbcded4bc82af3cd20f4d66582727e",
+        "stagedBlob": "850827651f53938d532e881ac07e0eb08af603e1"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "f5ca49a26f6f4dfd17fde557d34f472a895a7562",
+        "stagedBlob": "29daf027183d6c8a34a15744b97c8ae732785ee1"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "28146b17b94fd8bbbb2e85db27ada840a7cbfcd5",
+        "stagedBlob": "c3dce80e28df65d273186b29c72a598672a3cc24"
+      },
+      {
+        "path": "src/server/ProjectAppCustomSource.ts",
+        "added": 229,
+        "deleted": 17,
+        "baseBlob": "ac3b4c57f94967d7873ff8e59631bf815c3222c3",
+        "stagedBlob": "921c7d68dae210c3e10e0ae5a20e3ece04de9a66"
+      },
+      {
+        "path": "src/server/ProjectAppSandbox.ts",
+        "added": 10,
+        "deleted": 5,
+        "baseBlob": "c07d1a67a2bff1b04ddbcef01b198f0a6d13f433",
+        "stagedBlob": "09ffa5d2438211f9f1bba2c57a1acd2d2113d93b"
+      },
+      {
+        "path": "src/server/dashboardPinDelivery.ts",
+        "added": 71,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1db72692b32920166c1ac9960d55392e1fdeaf15"
+      },
+      {
+        "path": "src/server/everydayPages.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "e6c648e1b94e94a2aa739ec2a12ed0b0973a5f55",
+        "stagedBlob": "1659293b39b635c63ad49566527ed8ae1caa0f72"
+      },
+      {
+        "path": "src/server/mobileOwnerPresenceRoutes.ts",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "859850582dfc591555c9d7bb3aea0017e64d2a7e",
+        "stagedBlob": "0e19a7798857e59429f048164be6e2fd43af1d3a"
+      },
+      {
+        "path": "src/server/projectAppCustomRoutes.ts",
+        "added": 2,
+        "deleted": 3,
+        "baseBlob": "87878f75e0fd8605d2bbccdfec4bdc67d2e948d7",
+        "stagedBlob": "09da298e4f6f18a888a26ddebbd53a9d9aa95097"
+      },
+      {
+        "path": "src/server/projectAppSandboxRoutes.ts",
+        "added": 31,
+        "deleted": 3,
+        "baseBlob": "3ccebcd4e6f9ac8b66bc7ca1ab7e227bf19a8504",
+        "stagedBlob": "e2bebb9b4b8e776c96011cffb65342e84a49bd0f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "a23178744eb914174ddaa0a934d2228e98daf23d",
+        "stagedBlob": "3af9bc52fcff4bded44b19d057d6ddecf7f31e8e"
+      },
+      {
+        "path": "src/tunnel/TunnelManager.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "821d9bf5ca8c8ffba29ed2a16a85d1c1ac82d494",
+        "stagedBlob": "1ab29c69bd1bf5f3e16536b0a6940dec12727ef4"
+      },
+      {
+        "path": "src/tunnel/TunnelNotifier.ts",
+        "added": 6,
+        "deleted": 5,
+        "baseBlob": "6a5b8453a3bc23cdbb9c2cace506817c7c35483d",
+        "stagedBlob": "10a30d499668e9239fe0bad8fbde86c23a39ec02"
+      }
+    ]
+  }
+}

@@ -9,11 +9,12 @@ approved: true
 approved-by: Justin
 approval-source: "telegram 141385, 2026-11-16 16:34 PST ('go!'), answering the 16:30 recommendation. Brief: .instar/autonomous-briefs/143902-project-apps.md."
 depends-on: "docs/specs/project-apps.md (app refs, offers, owner answers, the project-app-record kind with forward-compatible inert stubs, the Work row and conversation strip)"
-lessons-engaged: "P2 Signal vs Authority (checks on app code are signals shown to the owner; the owner's phone decides); P17 Bounded Notification Surface (one message per approval card, no reminders); P20 Verify the State Not Its Symbol (the served version is the one the owner's phone approved, by hash, not a review tag); P21 Multi-Machine (a new kind with its own advert, HLC-keyed revisions, content-addressed chunks); Archiving May Never Mean Deleting (versions are kept)"
+lessons-engaged: "P2 Signal vs Authority (originally the phone decided every version. For a personal page the agent reviews new findings and records a reason. Wider or unknown access keeps the original procedure); P17 Bounded Notification Surface (one message per approval card, no reminders); P20 Verify the State Not Its Symbol (the original phone decision bound the source hash. For personal pages check the served revision and activation, including after recovery); P21 Multi-Machine (a new kind with its own advert, HLC-keyed revisions, content-addressed chunks); Archiving May Never Mean Deleting (versions are kept)"
 review-convergence: "2026-11-17T02:51:11.344Z"
 review-iterations: 6
 review-completed-at: "2026-11-17T02:51:11.344Z"
 review-report: "docs/specs/reports/project-apps-sandbox-convergence.md"
+related-work-review-sha256: e11fe247725202339b6181fb733068701a31428c99d1f141d05564b71f614129
 cross-model-review: "codex-cli:gpt-6-astra"
 single-run-completable: true
 frontloaded-decisions: 3
@@ -36,7 +37,7 @@ A custom app is one web page the agent writes for one project (a sales pipeline,
 **Out of scope, by nature: an agent with shell access on the host.** It holds the master token, the dashboard PIN (plain text in config), the machine signing key, the journal files and the console's code on disk. It can write records straight into the journal, pair a software "phone", or change the code the owner's browser is served. Nothing that host decides can be trusted, and this spec claims no protection against it — including the phone approval and the browser sandbox, which both depend on the host serving honest code. (Instar sessions do run with shell access; that is the platform's standing trust model, stated in every agent's instructions, and it is the same for every other Instar feature.)
 
 What the design protects in scope:
-1. **Which code runs** — only a version the owner approved on their phone (§3.4).
+1. **Which code runs** — a checked personal page or a version approved on the phone (§3.4).
 2. **What lives in the owner's browser** on the dashboard origin (the console's session and the browser device key) — the app can never read it (§3.6).
 3. **Owner powers** (approvals, trust, PIN-gated controls, messages, sessions) — the app's key cannot reach them (§3.7).
 
@@ -61,10 +62,16 @@ What the design protects in scope:
 
 - `project-app-version-answer` `vanswer:<appId>:<contentSha>:<hlc>` (immutable): `{appId, contentSha, answer: 'reject'|'disable'|'enable', by, via, at}` — only the "no" direction and the on/off switch; "yes" lives on the Work Board card (§3.4).
 - `project-app-version-card` (immutable, written by the lease holder each time it opens or rewrites a card): `{appId, contentSha?, gen, purpose: 'serve'|'allow-again'|'enable'|'budget'|'erase-data'|'delete-app', target? (the budget value, or the key generation being erased), cardId, materialHash, at}` (key `vcard:<appId>:<purpose>:<contentSha or target>:<gen>`) — the material hash of exactly what that card showed, recorded once, so a later build that words cards differently never invalidates an approval already given. Each approval request is its own generation; an approve counts only for the generation whose material it signed, so an old approval can never be replayed onto a newer request.
-- **The served version is derived, never written** (the card and its approvals are the lease holder's, below): every machine on a current build computes it from (a) the Work Board's replicated cards — an approve record carrying `by.proof: 'presence'` whose person is the owner (the same owner check the phone route's `activeOwnerPhone` makes; a member's phone does not count), on a card of the server-owned version class named by a `project-app-version-card` record, with the approve's material hash equal to that record's `materialHash` (any generation for that content hash matches, so an agent that reverts to an earlier content with a new note still gets a working card) — and (b) the answers above. Rules: **decisions on a content hash fold by HLC over its generations**: a reject (Decline on any generation) blocks the hash; only a later phone approve on an `allow-again` generation unblocks it; a later reject blocks it again (tests cover reject → allow again → reject, and replaying any earlier approve); the served version is the newest approved, not-rejected, complete revision; a newest `disable` stops serving until an `enable` card is approved on the phone. So no single machine has to be alive or current for an approval to take effect.
+- **The served version is derived, never written** (the card and its approvals are the lease holder's, below): for versions requiring approval, every machine on a current build computes it from (a) the Work Board's replicated cards — an approve record carrying `by.proof: 'presence'` whose person is the owner (the same owner check the phone route's `activeOwnerPhone` makes; a member's phone does not count), on a card of the server-owned version class named by a `project-app-version-card` record, with the approve's material hash equal to that record's `materialHash` (any generation for that content hash matches, so an agent that reverts to an earlier content with a new note still gets a working card) — and (b) the answers above. Rules: **decisions on a content hash fold by HLC over its generations**: a reject (Decline on any generation) blocks the hash; only a later phone approve on an `allow-again` generation unblocks it; a later reject blocks it again (tests cover reject → allow again → reject, and replaying any earlier approve); the served version is the newest approved, not-rejected, complete revision; a newest `disable` stops serving until an `enable` card is approved on the phone. So no single machine has to be alive or current for an approval to take effect.
 - `project-app-summary` `appsum:<appId>` (last-writer by HLC): `{appId, keyGen, sealed (the headline and counts, encrypted under the app's data key generation), asOf, by: 'app'|'agent', at}` — never plain text in the journal; after an erase of that generation the row reads "(erased)". Bound to the app; a removed or replaced app's summary is not shown; `asOf` later than `at` is refused; drawn as plain text, never links. Size: the record stays within the kind's 64 KiB serialized cap; the row shows the first 140 characters and three counts and opens to the rest, so nothing is cut, only folded.
 
-### 3.4 Which code runs: the owner's phone, through a server-written Work Board card
+### 3.4 Which code runs
+
+A personal page in the sealed frame starts with its first clean version and on each clean replacement. Only an authenticated owner session or owner device can obtain its ticket and key. Each version still needs a converged design with a security review. The agent reads findings before the page changes. It can revise the source or return the review identifier with a reason. The identifier binds the app, source hash and findings. The reason is sealed with the source. Direct sending remains outside this route. A stopped page stays stopped and a rejected version stays rejected. An existing request closes only when that exact page is running.
+
+Restore page and data in the wrapper selects the prior source and writes the matching saved data as a new revision. That revision records the reverse pair. Rejecting a replacement also blocks its code. A separate data recovery action can recover its later writes without running that code. A changed head, missing copy, erased key or refused version leaves the current page in place. Tickets and renewals identify the activation even when the same page returns.
+
+The design process, security review, sealed frame and limited key remain required. The automatic start is a later operational decision. The server checks the convergence date and report reference. The designer checks the security assessment in that report. The following phone procedure applies to pages with wider or unknown access or capabilities.
 
 - **One open version card per app, made by the lease holder.** The card's identity is deterministic per app **and purpose** (`wc_` + the first 16 hex of sha256 of `<appId>:<purpose>`, a valid Work Board card id), so there is only ever one open card of each kind per app and a version card never collides with an erase or budget card. When a new source revision lands whose content is neither served nor already pending, the lease holder creates that card or **rewrites it** to the newest revision (any earlier approval no longer matches the new rendering, so it cannot serve). Content that is already served or pending gets no card.
 - **The server writes every field the card shows**: title "Run <title> new version for <project>?"; need in plain words (what changed, quoting the agent's change note while its source key exists, the size, the check's findings) followed by a muted "For support" line with the full app id and content hash; `doneWhen`, `links`, `carrier`, `outward` set by the server; no `recommendation`. The card class is **server-owned**: the agent's edits to it are refused (403), and **a console tap on it is refused** (403 "Approve this on your phone"), except **withdraw-approval**, which only stops an app and is accepted from any surface so a PIN tap can never make the card read as approved while nothing runs.
@@ -111,7 +118,7 @@ The phone apps draw the custom summary natively (part 1). **Open** mints a conso
 | Top navigation / popups / modals | Not granted |
 | Direct-open phishing page | `Sec-Fetch-Dest` (the browser marks a top-level open as `document`, refused); the single-use ticket is a second check for browsers that omit the header, though an API-hijacked agent could mint one itself |
 | Fake sign-in box (Google, Apple, a password) | The bar says "anything you type here goes to your agent"; the version check flags password fields on the approval card before it runs. Residual: a password typed into an approved app reaches the agent; there is no reliable detector and none is claimed |
-| Swap in hostile code after approval | Only an owner-phone Approve on a server-written card whose material matches the server's rendering for that content hash serves it; the agent cannot edit that card; a reject holds until a later owner-phone allow-again |
+| Swap in hostile code after approval | Checked personal versions run in the sealed frame. For other versions only an owner-phone Approve on a server-written card whose material matches the server's rendering for that content hash serves it; the agent cannot edit that card; a reject holds until a later owner-phone allow-again |
 | Replay an old approval | Approvals bind one card generation's material; a reject holds until a later owner-phone `allow-again` approval; disable needs a fresh phone approval |
 | Team member edits app code | Not Documents; only the agent's Bearer writes source |
 | Key leak | ≤ 15 min, one app and version, revoked by epoch, redacted |
@@ -191,3 +198,112 @@ Until they ship, app keys never leave the lease holder. Another machine shows th
 > **CMT-1882** — "Echo builds stage 2 of docs/specs/project-apps-sandbox.md (branch echo/project-apps-b): (1) server-side mesh forward of a custom-app write to the lease holder; (2) the project-app-key-fetch mesh verb so a non-holder can fetch app keys from the holder; (3) the lease-epoch timeline that fences late writes from an old holder; (4) the catch-up barrier after restart/reconnect plus the revocation push t"
 > (Regenerate `docs/specs/carriers/project-apps-sandbox.json` with `node scripts/refresh-carrier-ledger.mjs project-apps-sandbox CMT-1882`.)
 
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-31T01:39:20Z",
+  "paths": [
+    "dashboard/project-app",
+    "src/server/ProjectAppCustomSource.ts",
+    "src/core/ProjectAppBlobStore.ts",
+    "src/server/everydayPages.ts"
+  ],
+  "keywords": [
+    "project apps",
+    "custom apps",
+    "personal project page",
+    "project pages",
+    "project-apps-sandbox"
+  ],
+  "mergedLookbackHours": 720,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "One related work description among 61 projects returned by the work board.",
+      "locator": "evidence:project-pages-20261230",
+      "matches": [
+        {
+          "ref": "Personal project pages",
+          "decision": "extend",
+          "reason": "Reduce repeated requests while keeping the existing controls for wider access."
+        }
+      ],
+      "matchCount": 1
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "The registry returned 68 entries. None matched the search terms.",
+      "locator": "evidence:registry-pages-20261230",
+      "matches": [],
+      "matchCount": 0
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "Searched project and specification Markdown for project-apps-sandbox, custom project app and personal project page, excluding review reports.",
+      "locator": "repo:docs/specs/project-apps.md",
+      "matches": [
+        {
+          "ref": "project-apps.md",
+          "decision": "reuse",
+          "reason": "Keep the existing project and page association."
+        },
+        {
+          "ref": "project-apps-sandbox.md",
+          "decision": "extend",
+          "reason": "Record the previous source and saved data together inside the existing sandbox design."
+        }
+      ],
+      "matchCount": 2
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "evidence": "The local record of issued changes showed no matching open request. Two local branch names refer to the original specifications.",
+      "locator": "evidence:open-pages-20261230",
+      "matches": [
+        {
+          "ref": "project-apps-spec",
+          "decision": "reuse",
+          "reason": "Use the existing project specification."
+        },
+        {
+          "ref": "project-apps-sandbox-spec",
+          "decision": "extend",
+          "reason": "Update the existing sandbox specification in place."
+        }
+      ],
+      "matchCount": 2,
+      "limit": "Local branch references do not establish current pull request status."
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "evidence": "Reviewed 30 days of local main history for page routes, wrapper, storage, version selection and owner access.",
+      "locator": "repo:src/server/ProjectAppCustomSource.ts",
+      "matches": [
+        {
+          "ref": "#5417",
+          "decision": "reuse",
+          "reason": "Use the existing dashboard sign-in."
+        },
+        {
+          "ref": "#5485",
+          "decision": "reuse",
+          "reason": "Keep machine proof in place."
+        },
+        {
+          "ref": "#5590",
+          "decision": "extend",
+          "reason": "Retain key storage and retire the matching pending request."
+        },
+        {
+          "ref": "a9588c0129",
+          "decision": "reuse",
+          "reason": "Preserve the waiting item link for requests that remain."
+        }
+      ],
+      "matchCount": 4,
+      "limit": "Limited to commits affecting the selected paths on the local main reference."
+    }
+  }
+}
+```

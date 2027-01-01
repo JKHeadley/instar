@@ -39,6 +39,7 @@ const RULES = {
   'notifications.choose': always,
   // Work that goes on
   'chief.still-here': always,
+  'project.page': always,
   'project.app': (f) => (f.answer === 'detach' || f.answer === 'decline' ? null : 'gives-more'),
   'machine.care': always,
   // Permissions: a no, or less than before

@@ -204,8 +204,21 @@ export function openChunk(key: Buffer, c: ChunkFields): Buffer | null {
   return p && docHashes(key, c).piece(p) === c.sha ? p : null;
 }
 
+// A personal source and its previous pair commit together. An undo is a new data
+// revision selecting an existing source. It carries the reverse pair in the same record.
+export interface PageSwitch {
+  previousSource: string | null;
+  previousData: string | null;
+  select?: string;
+  /** Reject and return to the preceding pair in the same append. */
+  reject?: string;
+}
+
 export interface RevisionFields {
   appId: string; kind: BlobKind; keyGen: number; contentSha: string; chunks: string[]; bytes: number;
+  adoptedGen?: number;
+  switchPage?: PageSwitch;
+  personal?: true;
   base: string | null; by: RevisionBy; note?: Sealed; epoch: number; at: string;
 }
 
@@ -229,7 +242,7 @@ export function decodeDocument(b: Buffer): string { return b.toString('utf8'); }
 
 // ── schema ──────────────────────────────────────────────────────────────────
 
-const KNOWN_FIELDS = ['recordType', 'appId', 'kind', 'keyGen', 'sha', 'nonce', 'ct', 'contentSha', 'chunks', 'bytes', 'base', 'by', 'note', 'epoch', 'at'] as const;
+const KNOWN_FIELDS = ['recordType', 'appId', 'kind', 'keyGen', 'sha', 'nonce', 'ct', 'contentSha', 'chunks', 'bytes', 'base', 'by', 'note', 'epoch', 'at', 'adoptedGen', 'personal', 'switchPage'] as const;
 
 function vSealed(v: unknown, max: number): Sealed | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
@@ -256,6 +269,19 @@ export function validateRevision(raw: Readonly<Record<string, unknown>>): Revisi
   if (typeof raw.bytes !== 'number' || !Number.isInteger(raw.bytes) || raw.bytes < 0) return null;
   // The chunk list must be exactly what splitting `bytes` on 32 KiB boundaries gives.
   if (raw.chunks.length !== Math.ceil(raw.bytes / CHUNK_PLAINTEXT_MAX)) return null;
+  if (raw.adoptedGen !== undefined && (raw.personal !== true || !isGen(raw.adoptedGen))) return null;
+  let switchPage: PageSwitch | undefined;
+  if (raw.switchPage !== undefined) {
+    const p = raw.switchPage as PageSwitch;
+    const ref = (s: unknown) => typeof s === 'string' && REV_KEY_RE.test(s) && s.startsWith('rev:' + raw.appId + ':');
+    if (!p || typeof p !== 'object' || (p.previousSource !== null && !ref(p.previousSource))
+        || (p.previousData !== null && !ref(p.previousData))) return null;
+    if (raw.kind === 'source' ? raw.personal !== true || p.select !== undefined
+      : raw.by !== 'agent' || !ref(p.select) || !p.previousSource || p.previousData !== raw.base) return null;
+    if (p.reject !== undefined && (!p.select || typeof p.reject !== 'string' || !SHA_RE.test(p.reject))) return null;
+    switchPage = { ...(p.reject ? { reject: p.reject } : {}), previousSource: p.previousSource, previousData: p.previousData, ...(p.select ? { select: p.select } : {}) };
+  }
+  if (raw.personal !== undefined && (raw.personal !== true || raw.kind !== 'source' || raw.by !== 'agent')) return null;
   if (raw.base !== null && (typeof raw.base !== 'string' || !REV_KEY_RE.test(raw.base) || !raw.base.startsWith(`rev:${raw.appId}:`))) return null;
   if (!(REVISION_BY as ReadonlyArray<unknown>).includes(raw.by)) return null;
   if (typeof raw.epoch !== 'number' || !Number.isInteger(raw.epoch) || raw.epoch < 0) return null;
@@ -268,6 +294,9 @@ export function validateRevision(raw: Readonly<Record<string, unknown>>): Revisi
   if (raw.recordKey !== undefined && (typeof raw.recordKey !== 'string' || !REV_KEY_RE.test(raw.recordKey) || !raw.recordKey.startsWith(`rev:${raw.appId}:`))) return null;
   return {
     appId: raw.appId, kind: raw.kind, keyGen: raw.keyGen, contentSha: raw.contentSha, chunks: [...raw.chunks as string[]],
+    ...(typeof raw.adoptedGen === "number" ? { adoptedGen: raw.adoptedGen } : {}),
+    ...(switchPage ? { switchPage } : {}),
+    ...(raw.personal === true ? { personal: true as const } : {}),
     bytes: raw.bytes, base: raw.base as string | null, by: raw.by as RevisionBy, ...(note ? { note } : {}), epoch: raw.epoch, at: raw.at,
   };
 }

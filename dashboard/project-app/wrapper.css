@@ -12,7 +12,7 @@ body { display: flex; flex-direction: column; }
 #bar-made::before, #bar-warn::before { content: " · "; }
 #bar-status { color: var(--warn); font-weight: 600; }
 #bar-status:empty { display: none; }
-#bar-actions { display: flex; gap: 8px; }
+#bar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #bar-actions button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--page); color: var(--bar-fg); cursor: pointer; }
 #bar-actions button:disabled { opacity: .5; cursor: default; }
 #stage { flex: 1; position: relative; min-height: 0; }

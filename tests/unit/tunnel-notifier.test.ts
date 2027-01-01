@@ -76,7 +76,7 @@ describe('TunnelNotifier — channel separation (GPT critical finding)', () => {
     const n = new TunnelNotifier({
       sink,
       clock: fakeClock,
-      credentialProvider: () => ({ url: 'https://tunnel.example', pin: '123456' }),
+      credentialProvider: () => ({ url: 'https://tunnel.example', pinLine: 'PIN: 123456' }),
     });
     await n.onTransition(tx({ from: 'retrying', to: 'active', epoch: 1 }));
     await n.onTransition(tx({ from: 'awaiting-consent', to: 'relay-active', epoch: 2, episode: ep('ep_aaab') }));

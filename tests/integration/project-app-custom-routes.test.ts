@@ -13,6 +13,7 @@
  *     refused (turning it back on is stage 2, CMT-1882).
  */
 import { describe, it, expect, afterAll } from 'vitest';
+import { createPageGate } from '../../src/server/everydayPages.js';
 import express from 'express';
 import request from 'supertest';
 import { authMiddleware } from '../../src/server/middleware.js';
@@ -37,8 +38,9 @@ const TOKEN = 'pa-custom-token';
 const PIN = '135791';
 const HTML = '<!doctype html><title>Pipeline</title><p>ten made-up deals</p>';
 
-function boot(opts: { maxApps?: number; enabled?: boolean } = {}) {
+function boot(opts: { personal?: boolean; maxApps?: number; enabled?: boolean } = {}) {
   const h = makeHarness({ dirs, ...(opts.maxApps ? { limits: { maxApps: opts.maxApps } } : {}) });
+  if (opts.personal) h.source = h.rebuild({ sandboxScope: () => 'personal' });
   const sandbox = new ProjectAppSandbox({ source: h.source, hmacSecret: () => h.source.hmacSecret() });
   const requirePin = createMandatePinCheck({ dashboardPin: () => PIN });
   const settings = resolveWorkBoardSettings({});
@@ -82,7 +84,8 @@ function boot(opts: { maxApps?: number; enabled?: boolean } = {}) {
     appsFor: (key) => runtime.view(key),
   });
   mountProjectAppCustomRoutes(router, { source: () => h.source, enabled: () => opts.enabled !== false, bearerOk: (req) => req.headers.authorization === `Bearer ${TOKEN}` });
-  mountProjectAppSandboxRoutes(router, { sandbox: () => sandbox, enabled: () => opts.enabled !== false, origin: { knownHttpsHosts: () => [] } });
+  const pages = createPageGate({ verifyDashboardOperatorSession: token => token === 'invented-owner' });
+  mountProjectAppSandboxRoutes(router, { ownerSession: req => pages.signedIn(req, 'project.page'), sandbox: () => sandbox, enabled: () => opts.enabled !== false, origin: { knownHttpsHosts: () => [] } });
   app.use(router);
   return { app, h, sandbox, wbDeps, runtime, projectsRoute };
 }
@@ -303,4 +306,80 @@ describe('the Work row of a custom app says whether it runs', () => {
     h.source.invalidate();
     expect(await row()).toMatchObject({ state: 'off' });
   });
+});
+
+it('retires an open frame key and outstanding ticket when the personal page changes', async () => {
+  const { app, h, sandbox } = boot({ personal: true });
+  const id = await createApp(app);
+  const url = '/project-apps/' + id;
+  await agent(request(app).put(url + '/source')).send({ html: HTML });
+  expect((await agent(request(app).post(url + '/ticket')).send({})).status).toBe(403);
+  const owner = (r: request.Test) => agent(r).set('X-Instar-Operator-Session', 'invented-owner');
+  const t = await owner(request(app).post(url + '/ticket')).send({});
+  expect(t.status).toBe(200);
+  const k = await owner(request(app).post(url + '/key')).send({ contentSha: t.body.contentSha, activation: t.body.activation });
+  expect(k.status).toBe(200);
+  expect(sandbox.verify(id, k.body.key, 'data:write').ok).toBe(true);
+  expect(JSON.stringify(t.body)).not.toContain(TOKEN);
+  expect(sandbox.verify('pa_aaaaaaaaaaaaaaaa', k.body.key, 'data:write').ok).toBe(false);
+  const frame = await request(app).get(t.body.frameUrl).set('Sec-Fetch-Dest', 'iframe');
+  expect(frame.status).toBe(200);
+  expect(frame.headers['content-security-policy']).toContain("default-src 'none'");
+  expect(frame.text).not.toContain(TOKEN);
+  expect(frame.text).not.toContain('invented-owner');
+  const pending = await owner(request(app).post(url + '/ticket')).send({});
+  await agent(request(app).put(url + '/source')).send({ html: HTML + '<p>Revised</p>' });
+  expect(sandbox.verify(id, k.body.key, 'data:write').ok).toBe(false);
+  expect(h.source.servedVersion(id)).toMatchObject({ state: 'served', html: HTML + '<p>Revised</p>' });
+  expect((await owner(request(app).post(url + '/key')).send({ contentSha: t.body.contentSha, activation: t.body.activation })).status).toBe(409);
+  expect((await request(app).get(pending.body.frameUrl).set('Sec-Fetch-Dest', 'iframe')).status).toBe(403);
+});
+
+it('accepts a reason only for the reviewed project, source and findings', async () => {
+  const { app, h } = boot({ personal: true });
+  const id = await createApp(app);
+  const html = HTML + '<p>See https://example.org</p>';
+  const put = (source: string, review?: object) => agent(request(app).put('/project-apps/' + id + '/source')).send({ html: source, review });
+  const first = await put(html);
+  expect(first.status).toBe(409);
+  expect(first.body.findings).toHaveLength(1);
+  const review = { id: first.body.review.id, reason: 'The address is shown as plain text.' };
+  expect((await put(html, { ...review, reason: ' ' })).status).toBe(409);
+  expect((await put(html + '!', review)).status).toBe(409);
+  expect((await put(html, review)).status).toBe(200);
+  expect(h.source.servedVersion(id)).toMatchObject({ html });
+  expect(JSON.stringify(h.blobs)).not.toContain(review.reason);
+  const other = createdForReview();
+  function createdForReview() {
+    const peer = makeHarness({ dirs });
+    const s = peer.rebuild({ sandboxScope: () => 'personal' });
+    const r = s.createApp({ conversationKey: PROJECT, title: 'Orchard', specPath: CONVERGED_SPEC });
+    if (!r.ok) throw Error('No second app');
+    return s.writeSource(r.appId, html, '', review);
+  }
+  expect(other).toMatchObject({ error: 'review-version' });
+  expect((await put(HTML + '<script>new RTCPeerConnection()</script>', review)).body.card.state).toBe('opened');
+  expect(h.source.servedVersion(id)).toMatchObject({ html });
+});
+
+it('refuses the first A ticket, key and renewal after A to B to restored A', async () => {
+  const { app, sandbox } = boot({ personal: true });
+  const id = await createApp(app);
+  const url = '/project-apps/' + id;
+  const send = (action: string, body: object) => agent(request(app).post(url + '/' + action)).set('X-Instar-Operator-Session', 'invented-owner').send(body);
+  await agent(request(app).put(url + '/source')).send({ html: HTML });
+  const a = (await send('ticket', {})).body;
+  const k = await send('key', a);
+  expect(k.status).toBe(200);
+  await agent(request(app).put(url + '/source')).send({ html: HTML + '<p>Changed</p>' });
+  const b = (await send('ticket', {})).body;
+  expect((await agent(request(app).post(url + '/restore')).send(b.recovery)).status).toBe(403);
+  expect((await send('restore', b.recovery)).status).toBe(200);
+  expect((await send('key', a)).status).toBe(409);
+  expect(sandbox.verify(id, k.body.key, 'data:write').ok).toBe(false);
+  expect((await request(app).get(a.frameUrl).set('Sec-Fetch-Dest', 'iframe')).status).toBe(403);
+  const restored = (await send('ticket', {})).body;
+  expect(restored.contentSha).toBe(a.contentSha);
+  expect(restored.activation).not.toBe(a.activation);
+  expect((await send('key', restored)).status).toBe(200);
 });

@@ -64,6 +64,15 @@ export function isOwnerPresenceEnabled(config: InstarConfig): boolean {
 }
 
 /**
+ * The Dashboard PIN page alone: the same switch, but omitted ⇒ on wherever phone pairing is on. An owner whose phone can
+ * show the PIN gets it there and not by message (dashboardPinDelivery.ts); an explicit `false` still turns it off.
+ */
+export function isPinRevealEnabled(config: InstarConfig): boolean {
+  const mp = config.mobilePairing as { ownerPresence?: { enabled?: boolean } } | undefined;
+  return mp?.ownerPresence?.enabled !== false;
+}
+
+/**
  * The PIN exactly as this server's /dashboard/unlock compares it, or null. A placeholder or an
  * unresolved vault reference is never a PIN: it would be shown as one (the 2026-06-06 incident),
  * and a vault value this process doesn't compare against would not open the browser either.
@@ -163,7 +172,7 @@ export function mountOwnerPresenceRoutes(router: Router, deps: OwnerPresenceDeps
       return null;
     };
     const config = deps.config();
-    if (!svc || !svc.enabled() || !isOwnerPresenceEnabled(config)) return refuse({ status: 503, error: 'owner-presence-off', detail: 'Using Face ID here instead of the dashboard PIN is turned off on this agent.' });
+    if (!svc || !svc.enabled() || !(purpose === 'pin' ? isPinRevealEnabled(config) : isOwnerPresenceEnabled(config))) return refuse({ status: 503, error: 'owner-presence-off', detail: 'Using Face ID here instead of the dashboard PIN is turned off on this agent.' });
     if (!deviceId) return refuse({ status: 403, error: 'device-signature-required' });
     if (!arrivedOverLocalTls(req.secure, req.socket.remoteAddress, req.headers['x-forwarded-proto'])) return refuse({ status: 403, error: 'secure-transport-required' });
     if (!activeOwnerPhone(svc, deviceId)) return refuse({ status: 403, error: 'owner-phone-required' });
@@ -261,7 +270,7 @@ export function mountOwnerPresenceRoutes(router: Router, deps: OwnerPresenceDeps
     }
     // The send was awaited: re-check everything that could have changed meanwhile before the PIN leaves.
     const after = revealablePin(deps.config().dashboardPin);
-    if (!isOwnerPresenceEnabled(deps.config()) || !activeOwnerPhone(g.svc, g.deviceId) || after !== pin) {
+    if (!isPinRevealEnabled(deps.config()) || !activeOwnerPhone(g.svc, g.deviceId) || after !== pin) {
       record(g.svc, { event: 'refused', deviceId: g.deviceId, reason: 'pin:changed-while-notifying', ticketRef: ref });
       res.status(409).json({ error: 'changed-while-notifying', detail: 'Something changed while I was telling you. Try again.' });
       return;

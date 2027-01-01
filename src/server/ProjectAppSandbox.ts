@@ -45,6 +45,11 @@ export type SourceWriteResult =
  */
 export interface CustomAppSource {
   /** The app's display facts, or null when no such app exists (or it was deleted). */
+  recovery?(id: string): { change: string; data: string | null } | null;
+  restorePage?(id: string, change: unknown, data: unknown, save?: unknown): { ok: true } | { ok: false; status: number; detail?: string };
+  pageDecision?(id: string, activation: number, revision: unknown, answer: 'reject' | 'disable'): { ok: true } | { ok: false; status: number; detail?: string };
+  servedRevision?(id: string): string | undefined;
+  personalFrame?(appId: string): boolean;
   meta(appId: string): CustomAppMeta | null;
   /** The newest complete, approved, not-rejected source, or why there is none. */
   servedVersion(appId: string): ServedVersion;
@@ -146,13 +151,13 @@ export function verifyKey(
 
 // ── the frame ticket (machine-local, in memory; §5 physical-credential-locality) ──
 
-interface Ticket { appId: string; contentSha: string; exp: number }
+interface Ticket { activation?: number; appId: string; contentSha: string; exp: number }
 
 export class TicketStore {
   private readonly tickets = new Map<string, Ticket>();
   constructor(private readonly now: () => number = Date.now) {}
 
-  issue(appId: string, contentSha: string): { ticket: string; expiresAt: number } {
+  issue(appId: string, contentSha: string, activation?: number): { ticket: string; expiresAt: number } {
     this.sweep();
     if (this.tickets.size >= TICKET_CAP) {
       const oldest = this.tickets.keys().next().value;
@@ -160,19 +165,19 @@ export class TicketStore {
     }
     const ticket = randomBytes(24).toString('base64url');
     const exp = this.now() + TICKET_TTL_MS;
-    this.tickets.set(ticket, { appId, contentSha, exp });
+    this.tickets.set(ticket, { appId, contentSha, exp, activation });
     return { ticket, expiresAt: exp };
   }
 
   /** Single use: the ticket is gone after this call whatever the outcome. */
-  consume(ticket: unknown, appId: string, servedSha: string | null): { ok: true } | { ok: false; reason: 'missing' | 'unknown' | 'expired' | 'wrong-app' | 'version-changed' } {
+  consume(ticket: unknown, appId: string, servedSha: string | null, activation?: number): { ok: true } | { ok: false; reason: 'missing' | 'unknown' | 'expired' | 'wrong-app' | 'version-changed' } {
     if (typeof ticket !== 'string' || ticket.length === 0 || ticket.length > 128) return { ok: false, reason: 'missing' };
     const t = this.tickets.get(ticket);
     if (!t) return { ok: false, reason: 'unknown' };
     this.tickets.delete(ticket);
     if (this.now() >= t.exp) return { ok: false, reason: 'expired' };
     if (t.appId !== appId) return { ok: false, reason: 'wrong-app' };
-    if (!servedSha || t.contentSha !== servedSha) return { ok: false, reason: 'version-changed' };
+    if (!servedSha || t.contentSha !== servedSha || t.activation !== activation) return { ok: false, reason: 'version-changed' };
     return { ok: true };
   }
 

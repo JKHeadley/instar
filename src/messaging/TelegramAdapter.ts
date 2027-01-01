@@ -3794,7 +3794,7 @@ export class TelegramAdapter implements MessagingAdapter {
     ];
 
     // Every member of the group reads this pinned message, so the PIN is never in it.
-    const pinLine = `_The PIN is not shown here. Write "fix dashboard" in the Attention topic and I'll send it to the owner's private chat._`;
+    const pinLine = `_The PIN isn't shown here. Write "fix dashboard" in the Attention topic, and I'll message the owner privately._`;
 
     if (isNamed) {
       return [
