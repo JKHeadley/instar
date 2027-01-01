@@ -37,7 +37,7 @@ import { createListReads } from '../server/projectListMomentum.js';
 import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.js';
 import {
   foldBindingState, foldProjectCheckState, projectCheckFolds, deriveLeaseExpiry, foldIntentState, latestPerKey,
-  buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildGraduation, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildMeasureEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, isHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
+  buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildGraduation, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildMeasureEvent, UNPARK_REASON_MAX, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, isHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
   type BindingState, COS_RECORD_TYPES, buildOwnerWordEvent, lastOwnerDecisionTime, ownerDecidedAfter, newestNoteWith, ownerGoOnTime, ownerWordRecorded, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, lateDeliveries, noteTriedSince, lastOwnerActionAt, verdictSince, trailingUnknownChecks, noteRecordKey, buildBindingPut,
   UNREAD_EVIDENCE_HASH, isUnreadCheck, type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord, foldLinkedProgress, buildChainLinkEvent, chainLinkRecordKey, foldChainLinks, buildBackgroundLiveEvent, backgroundLiveRecordKey } from './ChiefOfStaffStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
@@ -670,7 +670,7 @@ type ProjectSummaryRow = Pick<ProjectOverviewRow,
   stateWords: string;
   activity: 'moving' | 'waiting' | null;
   progressWords: string | null;
-  timing: 'known' | 'not-known'; nextActionAllowedAt: string | null; waitKind?: WaitKind; waitEpisode?: string; waitDone?: true; /** Absent = the agent may start this project's work again. */ restartAllowed?: false };
+  timing: 'known' | 'not-known'; nextActionAllowedAt: string | null; waitKind?: WaitKind; waitEpisode?: string; waitDone?: true; };
 
 /**
  * When a project's read evidence last changed (pure): walk its checks oldest first, skip the ones that could not
@@ -1281,7 +1281,7 @@ export class ChiefOfStaffLoop {
   /**
    * The project's current wait from a FRESH read of the Chief of Staff records (§6): the record that started it and its
    * kind, by the same rules the wait-card writer and the Chief of Staff read use. Null when the project is not bound, is
-   * closed or paused, is parked or its breaker tripped, or its newest check does not wait on the owner. Throws when the
+   * closed or paused, or its newest check does not wait on the owner. Throws when the
    * records cannot be read (the caller refuses).
    */
   private currentWait(conversationKey: string): CurrentWait {
@@ -1297,7 +1297,7 @@ export class ChiefOfStaffLoop {
     if (!p || p.binding.pausedBy) return null;
     const cfg = this.d.config();
     const st = foldProjectCheckState(union, conversationKey, this.stateCfg(cfg, p, conversationKey), new Date(this.d.now()), p.binding);
-    if (st.lastVerdict !== 'waiting-on-user' || st.parked || st.breakerTripped) return null;
+    if (st.lastVerdict !== 'waiting-on-user') return null;
     const ref = currentWaitRef(union, conversationKey);
     return ref ? { ref, kind: waitKindOf(p.doneDefinition ?? [], st.lastDoneItems, this.waitMeasured(p)) } : null;
   }
@@ -1454,7 +1454,7 @@ export class ChiefOfStaffLoop {
       const stateWords = wait?.words ?? (complete ? 'Complete by measurement · Open'
         : state === 'moving' && st.lastUnreadAt ? PROJECT_STATE_WORDS.unknown : PROJECT_STATE_WORDS[state]);
       const activity = wait ? (wait.ours ? 'waiting' as const : null) : state === 'moving' && !complete && !st.lastUnreadAt ? 'moving' as const : null;
-      return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: checkTiming?.nextCheckAt ?? null, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, ...(mayRestart(p.binding, cfg.restartProjects) ? {} : { restartAllowed: false as const }), timing: timing ? 'known' as const : 'not-known' as const, nextActionAllowedAt: timing?.nextActionAllowedAt ?? null, pausedBy: p.binding.pausedBy ?? null, ...progress,
+      return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: checkTiming?.nextCheckAt ?? null, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, timing: timing ? 'known' as const : 'not-known' as const, nextActionAllowedAt: timing?.nextActionAllowedAt ?? null, pausedBy: p.binding.pausedBy ?? null, ...progress,
         stateWords, activity, progressWords,
         ...(waitKind ? { waitKind } : {}), ...(ref ? { waitEpisode: waitEpisodeId(ref) } : {}),
         ...(done ? { waitDone: true as const } : {}) };
@@ -1645,6 +1645,31 @@ export class ChiefOfStaffLoop {
     if (!item) return { ok: false, status: 404, error: 'no-item' };
     if (p.doneDefinition.filter((i) => i.id === itemId).length > 1) return { ok: false, status: 409, error: 'duplicate-item-id' };
     return { ok: true, p, item, checkRef: doneItemCheckRef(p.goal, item.id, item.text) };
+  }
+
+  /**
+   * Ends a park, which is this program's own hold: asked with a reason by the project's own session or the Chief's (the
+   * route has checked which), or by the server when the project's session kept an order or reported. Any machine may write
+   * it. The owner's pause is another record: it is refused here and nothing in this event could lift it.
+   */
+  async agentUnpark(input: { conversationKey: string; by: typeof PROJECT_SESSION_WRITER | typeof CHIEF_SESSION_WRITER; reason: unknown }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+    const reason = typeof input.reason === 'string' ? input.reason.replace(/\s+/g, ' ').trim() : '';
+    if (!reason || reason.length > UNPARK_REASON_MAX) return { ok: false, status: 400, error: `reason is required (1-${UNPARK_REASON_MAX} characters)` };
+    if (!this.safe(() => this.d.enabled(), false)) return { ok: false, status: 503, error: 'chief-of-staff-off' };
+    this.memo = null;
+    let union: UnionEntry[];
+    try { union = this.unionMemo(); } catch { return { ok: false, status: 503, error: 'could-not-check' }; } // @silent-fallback-ok — named refusal; nothing is written
+    const p = boundProjects(union).find((x) => x.conversationKey === input.conversationKey);
+    if (!p || !p.binding.bindingHlc) return { ok: false, status: 404, error: 'no-project' };
+    if (p.binding.closed) return { ok: false, status: 409, error: 'done' };
+    if (p.binding.pausedBy) return { ok: false, status: 409, error: 'paused' };
+    const now = this.d.now();
+    if (!foldProjectCheckState(union, p.conversationKey, this.stateCfg(this.d.config(), p, p.conversationKey), new Date(now), p.binding).parked) return { ok: false, status: 409, error: 'not-parked' };
+    const r = this.d.journal.emit(`lifecycle:${p.conversationKey}:${now}`, buildMeasureEvent(p.conversationKey, 'agent-unpark', p.binding.bindingHlc, { by: input.by, at: new Date(now).toISOString(), reason }));
+    if (!(await this.durable(r))) return { ok: false, status: 503, error: 'write-failed' };
+    this.memo = null;
+    this.dirty.add(p.conversationKey);
+    return { ok: true };
   }
 
   /** The item's newest owner restore key, or 'none' (§2.3). */
@@ -2352,7 +2377,7 @@ export class ChiefOfStaffLoop {
       if (prev?.stalledRetry && prev.nextActionAllowedAt && now < Date.parse(prev.nextActionAllowedAt)) return { restarted: false };
       if (verdict === 'stalled' && prev?.stalledRetry && (progress || !this.retrySupported(p, prev, union, now))) return { restarted: false };
       if (prev?.parked || prev?.breakerTripped) {
-        this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} is parked after ${prev.restartsWithoutProgress} restarts without progress${prev.breakerTripped ? ' (breaker)' : ''}. Unpark?`, action: { label: `Unpark: ${cutAtWord(this.label(p), 30)}`, id: `cos:unpark:${p.conversationKey}` }, ask: { project: p.conversationKey, until: 'verdict' } });
+        // The program's own hold: nothing is started and the owner is asked nothing. New work or an agent's reason ends it.
       } else if (!leaseLive) {
         this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} is ${verdict} but I'm paused; check in here and I'll restart it.`, ask: { project: p.conversationKey, until: 'check-in' } });
       } else if (restartsThisTick >= cfg.restartsPerTick) {
@@ -2518,8 +2543,8 @@ export class ChiefOfStaffLoop {
       // The owner paused it: the owner already decided, so it asks nothing of them (spec cos-owner-pause-record §3.3).
       if (p.binding?.pausedBy) continue;
       const st = states.get(p.conversationKey); if (!st) continue;
-      if ((st.parked || st.breakerTripped) && mayRestart(p.binding, cfg.restartProjects)) out.push({ kind: 'needs-you', text: `${this.label(p)} is parked after ${st.restartsWithoutProgress} restarts without progress${st.breakerTripped ? ' (breaker)' : ''}. Unpark?`, action: { label: `Unpark: ${cutAtWord(this.label(p), 30)}`, id: `cos:unpark:${p.conversationKey}` }, ask: { project: p.conversationKey, until: 'verdict' } });
-      else if (st.lastVerdict === 'waiting-on-user') {
+      // A park asks nothing: it is the program's own hold.
+      if (st.lastVerdict === 'waiting-on-user') {
         const det = p.doneDefinition.filter((i) => i.kind === 'deterministic');
         const allPass = det.length === 0 || (st.lastDoneItems !== null && det.every((i) => st.lastDoneItems![i.id] === 'pass'));
         // With a moved item, Confirm-done is offered only once every item is checked or measured as met (§2.5 rule 3).
@@ -2532,7 +2557,7 @@ export class ChiefOfStaffLoop {
           out.push({ kind: 'needs-you', text: `${own.length ? `${this.label(p)} needs your decision. ${decideAsk(own)}` : `${this.label(p)} is waiting on you.`}${url ? ` ${url}` : ''}`, ask: { project: p.conversationKey, until: own.length ? 'owner' : 'verdict' } });
         }
       }
-      else if (!leaseLive && (st.lastVerdict === 'stalled' || st.lastVerdict === 'drifting')) out.push({ kind: 'needs-you', text: `${this.label(p)} is ${st.lastVerdict} but I'm paused; check in here and I'll restart it.`, ask: { project: p.conversationKey, until: 'check-in' } });
+      else if (!leaseLive && !st.parked && (st.lastVerdict === 'stalled' || st.lastVerdict === 'drifting')) out.push({ kind: 'needs-you', text: `${this.label(p)} is ${st.lastVerdict} but I'm paused; check in here and I'll restart it.`, ask: { project: p.conversationKey, until: 'check-in' } });
       const unknowns = trailingUnknownChecks(union, p.conversationKey);
       if (unknowns >= cfg.unknownStreakForNote) out.push({ kind: 'cant-see', text: `${this.label(p)}: ${unknowns} checks in a row could not see enough evidence.` });
     }

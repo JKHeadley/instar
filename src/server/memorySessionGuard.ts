@@ -73,6 +73,8 @@ export const MEMORY_SESSION_ROUTES: readonly Rule[] = [
   { method: 'POST', pattern: /^\/chief-of-staff\/projects\/[^/]+\/question$/, limit: 'any', denyPlacePrefix: PEER_PLACE_PREFIX },
   // cos-measured-done-items §2.1: each route itself checks the session's binding (project / distinct reviewer / Chief root).
   { method: 'POST', pattern: /^\/chief-of-staff\/projects\/[^/]+\/items\/[^/]+\/(agent-report|review|classify|designate|move-notice|agent-wait)$/, limit: 'any', denyPlacePrefix: PEER_PLACE_PREFIX },
+  // The end of a park the program made: the route checks that the session is the project's own or the Chief of Staff's.
+  { method: 'POST', pattern: /^\/chief-of-staff\/projects\/[^/]+\/unpark$/, limit: 'any', denyPlacePrefix: PEER_PLACE_PREFIX },
   // agent-work-cards-default §3: a scoped session records a commitment; the conversation is derived from its binding.
   { method: 'POST', pattern: /^\/commitments$/, limit: 'any', denyPlacePrefix: PEER_PLACE_PREFIX },
   { method: 'POST', pattern: /^\/messaging\/preflight$/, limit: 'any' },

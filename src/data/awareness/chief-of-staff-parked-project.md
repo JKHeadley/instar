@@ -1,0 +1,4 @@
+---
+title: A project my own program parked
+---
+When restarts of a project bring no new work, the Chief of Staff program stops restarting it and `GET /chief-of-staff` shows it as `parked`. That is our own hold, never a question for the owner: I do not ask them to unpark anything. It ends by itself as soon as the project shows new work: a landed change, an order it delivered, or a report of its own session to the Chief of Staff's session (`POST /messages/send` with `"report": true`). When I am the project's own session or the Chief of Staff's, I can end it with `POST /chief-of-staff/projects/KEY/unpark` and `{ "reason": "..." }`, sending my own `X-Instar-Session-Id` and `X-Session-Name` headers. The reason is kept on record, so I name what has changed. A project the owner paused is different: it answers 409 `paused`, and only the owner resumes it.

@@ -14,7 +14,8 @@
  *                     last-writer by HLC; written ONLY by owner taps; identity = its record HLC
  *   binding-lifecycle closed|reopened|unpark; key = conversationKey:hlc; immutable;
  *                     closed valid iff bindingHlc === winning binding's HLC; reopened/unpark
- *                     valid iff by === 'owner-tap'
+ *                     valid iff by === 'owner-tap'; agent-unpark (a park is the program's own hold) iff a
+ *                     project's or the Chief's session wrote it with a reason
  *   check-event       verdict + evidence hash + progressSeen + highWater; key = conversationKey:hlc
  *   intent            action claim; key = conversationKey:leaseEpoch:sequence; immutable
  *   outcome           transition log; key = intentKey:outcome:<transition>; immutable
@@ -33,7 +34,7 @@ import crypto from 'node:crypto';
 import { compareHlc } from './TopicPinReplicatedStore.js';
 import { decodeOwnerNeedsAskIdentity, decodeOwnerNeedsWithdrawal, ownerNeedsAskKey, type OwnerNeedsAskIdentity, type OwnerNeedsWithdrawal } from './OwnerNeedsWithdrawal.js';
 import { canonicalHash } from './GraphWitnessTypes.js';
-import { MEASURE_RECORD_EVENTS, validateMeasureEvent, type MeasureRecordEvent } from './ChiefOfStaffMeasuredItems.js';
+import { CHIEF_SESSION_WRITER, MEASURE_RECORD_EVENTS, PROJECT_SESSION_WRITER, validateMeasureEvent, type MeasureRecordEvent } from './ChiefOfStaffMeasuredItems.js';
 import { AGENT_WAIT_EVENT, validateAgentWait, type AgentWait } from './ChiefOfStaffAgentWait.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
 
@@ -116,7 +117,11 @@ export const COS_LIFECYCLE_EVENTS = ['closed', 'reopened', 'unpark', 'owner-paus
   // reader), so on such a machine the owner is asked as before (it fails toward visible).
   'agent-item-report', 'item-classification', 'measure-review', 'item-measured', 'move-notice', 'item-owner-decision', 'measure-requested',
   // "Waiting on us until" (ChiefOfStaffAgentWait): an older build stores and ignores it, so there the owner is asked as before.
-  'agent-wait'] as const;
+  'agent-wait',
+  // The end of a park this program made, by the project's own session or the Chief's. An older build stores and ignores it.
+  'agent-unpark'] as const;
+/** The reason an agent gives for ending a park is one line. */
+export const UNPARK_REASON_MAX = 300;
 /** s10 §7.2: which rule admitted an attempt (the fold's `allowedBy`, persisted on the claim as `admittedBy`). */
 export const COS_ADMITTED_BY = ['none', 'chain', 'floor', 'backoff'] as const;
 export type CosAdmittedBy = typeof COS_ADMITTED_BY[number];
@@ -540,6 +545,11 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
           const v = validateAgentWait(raw);
           return v ? { ...base, ...v } : null;
         }
+        if (raw.event === 'agent-unpark') {
+          if (raw.by !== PROJECT_SESSION_WRITER && raw.by !== CHIEF_SESSION_WRITER) return null;
+          // A copy without its reason (stored by an older build) is kept and ends no park, never refused.
+          return { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at, ...(isShortText(raw.reason, UNPARK_REASON_MAX) ? { reason: raw.reason } : {}) };
+        }
         if (raw.by !== 'owner-tap' && raw.by !== 'chief-of-staff') return null;
         // `tapRef` ties a close to the owner's Yes on the project's card. An older build drops it, and an unfit one is
         // dropped here: the close still counts, only the card's "Reopen project" is then not offered.
@@ -828,7 +838,7 @@ export function buildOwnerItemCheckEvent(conversationKey: string, bindingHlc: Hl
 
 /** One measured-item lifecycle event (cos-measured-done-items §2.2). The route stamps `by` from the caller's place
  *  binding or the owner's tap; the fields are validated again by the store validator on every read. */
-export function buildMeasureEvent(conversationKey: string, event: MeasureRecordEvent | typeof AGENT_WAIT_EVENT, bindingHlc: HlcTimestamp, fields: Record<string, unknown>): Build {
+export function buildMeasureEvent(conversationKey: string, event: MeasureRecordEvent | typeof AGENT_WAIT_EVENT | 'agent-unpark', bindingHlc: HlcTimestamp, fields: Record<string, unknown>): Build {
   return (hlc, origin, observed) => {
     if (!isValidConversationKey(conversationKey)) return null;
     return envelope(`lifecycle:${conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'binding-lifecycle', conversationKey, event, bindingHlc, ...fields });
@@ -1338,8 +1348,10 @@ export interface BindingState {
   /** While closed: when the closing was said or recorded, whichever is later (ms). */
   closedAtMs?: number;
   closing?: { hlc: HlcTimestamp; by: 'owner-tap' | 'chief-of-staff'; since: HlcTimestamp };
-  /** A breaker/attempt park is cleared ONLY by an owner `unpark` (§2.7); this is the `at` of the newest valid unpark. */
+  /** The `at` of the owner's newest unpark. New work or an agent's end of a park ends it too (foldProjectCheckState). */
   lastUnparkAt: string | null;
+  /** The `at` of the newest end of a park by an agent's session. It counts like progress: the weekly count stays. */
+  agentUnparkAt?: string;
   /** The owner's pause (spec cos-owner-pause-record): the newest owner pause/resume tap wins; null when not paused. */
   pausedBy: OwnerPauseRecord | null;
   /** The owner's checks on judgment done items (work-door-project-rows §3.3): item id → when and who; only checks whose
@@ -1362,7 +1374,8 @@ export interface BindingState {
  * Open/closed per conversation (§1.2): newest lifecycle event wins, but a `closed` event is
  * valid only when its `bindingHlc` equals the winning binding's HLC (a closure verified
  * against an older checklist never overrides a concurrent owner edit), and `reopened` /
- * `unpark` are valid only when written by an owner tap (the CoS never reopens or unparks).
+ * `unpark` are valid only when written by an owner tap. `agent-unpark` ends only a park, which this program made itself;
+ * it is no owner decision and never touches `pausedBy`.
  */
 export function foldBindingState(entries: UnionEntry[]): Map<string, BindingState> {
   const latest = latestPerKey(entries);
@@ -1450,7 +1463,8 @@ export function foldBindingState(entries: UnionEntry[]): Map<string, BindingStat
       const closesBinding = ev.data.event === 'closed' || ev.data.event === 'owner-ask-completed';
       const valid =
         (closesBinding && isHlc(ev.data.bindingHlc) && compareHlc(ev.data.bindingHlc as HlcTimestamp, st.bindingHlc) === 0) ||
-        ((ev.data.event === 'reopened' || ev.data.event === 'unpark') && ev.data.by === 'owner-tap');
+        ((ev.data.event === 'reopened' || ev.data.event === 'unpark') && ev.data.by === 'owner-tap') ||
+        (ev.data.event === 'agent-unpark' && typeof ev.data.reason === 'string');
       if (!valid) continue;
       if (closesBinding) {
         st.closed = true;
@@ -1465,6 +1479,7 @@ export function foldBindingState(entries: UnionEntry[]): Map<string, BindingStat
         delete st.closing;
         if (compareHlc(ev.hlc, since) > 0) since = ev.hlc;
       }
+      else if (ev.data.event === 'agent-unpark') { if (isIso(ev.data.at) && (ev.data.at as string) > (st.agentUnparkAt ?? '')) st.agentUnparkAt = ev.data.at as string; }
       else if (ev.data.event === 'unpark' && isIso(ev.data.at) && (!st.lastUnparkAt || (ev.data.at as string) > st.lastUnparkAt)) st.lastUnparkAt = ev.data.at as string;
     }
   }
@@ -1708,9 +1723,8 @@ export function projectCheckFolds(entries: UnionEntry[]): { intents: Map<string,
  * counts delivered wakes and schedules checks at its retry deadlines. Elsewhere an "attempt" is an intent for a
  * restart or redirect whose derived state is `started` or `lost`. A progress check-event
  * resets `restartsWithoutProgress`; activity never does. A park (attempts without progress
- * ≥ max) is cleared by progress or an owner unpark; the breaker (attempts in a rolling 7 days
- * > breakerRestartsPerWeek, progress or not) is cleared ONLY by an owner unpark newer than the
- * attempts that tripped it. `nextActionAllowedAt` doubles with each attempt without progress
+ * ≥ max, or the breaker: attempts in a rolling 7 days > breakerRestartsPerWeek) ends with new work
+ * (progress or a linked change) after the newest attempt, or with an unpark newer than the attempts. `nextActionAllowedAt` doubles with each attempt without progress
  * and is independent of `nextCheckAt`, so a dirty event can bring a CHECK forward but never
  * an ACTION.
  *
@@ -1766,13 +1780,14 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
   const attemptMs = attempts.map((a) => Date.parse(a.at));
   let lastCredited = -1;
   for (let i = 0; i < attempts.length; i++) if (followed(i)) lastCredited = i;
-  const unparkAt = bindingState?.lastUnparkAt ?? null;
+  const ownerUnparkAt = bindingState?.lastUnparkAt ?? null;
+  const unparkAt = [ownerUnparkAt, bindingState?.agentUnparkAt].reduce<string | null>((a, b) => b && (!a || b > a) ? b : a, null);
   // A background task can excuse a failed attempt, but cannot undo a delivery.
   const afterProgress = attempts.filter((a, i) => i > lastCredited && (!lastProgressAt || a.at > lastProgressAt) && (!unparkAt || a.at > unparkAt));
   const sinceProgress = afterProgress.filter(a => !bgLive.has(a.intentKey));
   const nowMs = now.getTime();
   // A progress-followed attempt never counts toward the weekly breaker (s12 §7, amending parent §2.7).
-  const inWindow = attempts.filter((a, i) => nowMs - Date.parse(a.at) <= WEEK_MS && (!unparkAt || a.at > unparkAt) && !followed(i) && !bgLive.has(a.intentKey));
+  const inWindow = attempts.filter((a, i) => nowMs - Date.parse(a.at) <= WEEK_MS && (!ownerUnparkAt || a.at > ownerUnparkAt) && !followed(i) && !bgLive.has(a.intentKey));
   // Only an enrolled stalled project retries. A redirect belongs to a different action path.
   // A legacy receiver may acknowledge a dropped injection as started, with its reason after the exact intent key.
   const startedRecord = (a: IntentState) => claims.get(deriveOutcomeKey(a.intentKey, 'started'))?.data;
@@ -1799,8 +1814,10 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
   const retrying = eligible && (liveStall || hadStall || (!!observation && wakes.length > 0)) &&
     (wakes.length > 0 || !sinceProgress.some(a => a.action === 'redirect'));
   const restartsWithoutProgress = retrying ? wakes.length : sinceProgress.length;
-  const breakerTripped = !retrying && inWindow.length > cfg.breakerRestartsPerWeek;
-  const parked = breakerTripped || (!retrying && restartsWithoutProgress >= cfg.maxRestartsWithoutProgress);
+  // New work since the newest attempt ends the program's own park. The weekly count stays, so past that limit each sign allows one more attempt.
+  const newWork = Math.max(...[lastProgressAt, lastLinkedProgressAt, unparkAt].map(at => at ? Date.parse(at) : -Infinity)) > Math.max(-Infinity, ...attemptMs);
+  const breakerTripped = !retrying && !newWork && inWindow.length > cfg.breakerRestartsPerWeek;
+  const parked = breakerTripped || (!retrying && !newWork && restartsWithoutProgress >= cfg.maxRestartsWithoutProgress);
 
   const cadenceMs = cfg.checkCadenceHours * 3_600_000;
   const jitter = cfg.jitter === undefined ? 0 : (Math.min(1, Math.max(0, cfg.jitter)) - 0.5) * 0.2; // ±10%

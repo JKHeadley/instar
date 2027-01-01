@@ -132,7 +132,7 @@ describe('the list and the detail view of a project that is tried again', () => 
     const { list, detail, rows } = await views({ [A]: seen('stalled'), [B]: seen('stalled') }, [A]);
     expect(list).toEqual({ [A]: false, [B]: true });
     expect(detail).toEqual(list);
-    expect(rows.filter((k: string) => k.includes('parked'))).toEqual([`need:cos:parked:${B}`]);
+    expect(rows).toEqual([]); // a park is no question for the owner
     // Followed, but nothing was found for B.
     expect((await views({ [A]: seen('stalled') }, [A, B])).list).toEqual({ [A]: false, [B]: true });
   });
