@@ -54,7 +54,7 @@ describe('respawn collision custody notice', () => {
     expect(sent[0].text).toContain('Please resend');
   });
 
-  it.each([['ordinary death', ''], ['context exhaustion', 'conversation too long']])('tells the user exactly once through the origin producer when a second inbound collides with %s', async (_cause, output) => {
+  it.each([['ordinary death', ''], ['context exhaustion', 'conversation too long']])('tells the user exactly once through the origin producer when an app message collides with %s', async (_cause, output) => {
     // Call through the shipped wrapper: bypassing it must fail even if text arrives.
     const deterministicSend = vi.spyOn(deterministicOrigin, 'sendDeterministicTelegramNotice');
     const sent: string[] = [];
@@ -63,7 +63,7 @@ describe('respawn collision custody notice', () => {
     const spawnInteractiveSession = vi.fn(() => heldSpawn);
     const injectTelegramMessage = vi.fn();
     const rawAdapter = {
-      onTopicMessage: null as null | ((message: Message) => Promise<void>),
+      onTopicMessage: null as null | ((message: Message, tap?: 'app') => Promise<unknown>),
       isAuthorizedSender: () => true,
       handleCommand: async () => false,
       getTopicName: () => 'dev-task',
@@ -97,7 +97,8 @@ describe('respawn collision custody notice', () => {
     try {
       await rawAdapter.onTopicMessage!(message('tg-1', 'first message'));
       await vi.waitFor(() => expect(spawnInteractiveSession).toHaveBeenCalledTimes(1));
-      await rawAdapter.onTopicMessage!(message('tg-2', 'second message'));
+      // The app hears at once that it was not delivered; a Telegram message waits instead (tests/e2e/telegram-message-during-start).
+      expect(await rawAdapter.onTopicMessage!(message('tg-2', 'second message'), 'app')).toBe('failed');
 
       expect(sent.filter((text) => text === RESPAWN_COLLISION_NOTICE)).toEqual([RESPAWN_COLLISION_NOTICE]);
       expect(spawnInteractiveSession).toHaveBeenCalledTimes(1);
