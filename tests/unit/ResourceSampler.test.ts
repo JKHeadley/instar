@@ -1,10 +1,17 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { ResourceLedger } from '../../src/monitoring/ResourceLedger.js';
 import { ResourceSampler } from '../../src/monitoring/ResourceSampler.js';
 
 /** A real (in-memory) ledger so we exercise the actual write path, plus fully
  *  injected OS seams so the test is deterministic and never forks `ps`. */
 function harness(opts: {
+  totalMemoryFn?: () => number;
+  requestMemoryRestart?: () => Promise<true | string>;
   cpuSamples?: NodeJS.CpuUsage[];
   memSamples?: NodeJS.MemoryUsage[];
   nows?: number[];
@@ -21,6 +28,8 @@ function harness(opts: {
   const memDefaults = { rss: 50 * 1024 * 1024, heapUsed: 20 * 1024 * 1024, heapTotal: 0, external: 0, arrayBuffers: 0 } as NodeJS.MemoryUsage;
   const sampler = new ResourceSampler({
     ledger,
+    totalMemoryFn: opts.totalMemoryFn,
+    requestMemoryRestart: opts.requestMemoryRestart,
     getSessionPids: opts.sessionPids ?? (() => []),
     intervalMs: opts.intervalMs ?? 60_000,
     idleIntervalMs: opts.idleIntervalMs ?? 300_000,
@@ -36,6 +45,105 @@ describe('ResourceSampler — CPU/memory sampling (Phase B)', () => {
   let ledger: ResourceLedger | null = null;
   let sampler: ResourceSampler | null = null;
   afterEach(() => { sampler?.stop(); ledger?.close(); ledger = null; sampler = null; });
+
+  it('opens one quiet server finding after two readings and closes only on measured recovery', async () => {
+    const limit = 8 * 1024 ** 3;
+    const reporter = DegradationReporter.getInstance();
+    const events = () => reporter.getEvents().filter(e => e.feature === 'ResourceSampler.serverMemory');
+    const h = harness({
+      totalMemoryFn: () => 48 * 1024 ** 3,
+      memSamples: [limit, limit + 1, 0, limit + 1, limit + 2, limit + 3, 0, limit]
+        .map((rss, heapUsed) => ({ rss, heapUsed, heapTotal: 16, external: 0, arrayBuffers: 0 })),
+      nows: [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000],
+    });
+    ledger = h.ledger; sampler = h.sampler;
+    try {
+      for (let i = 0; i < 4; i++) await sampler.tick();
+      expect(events()).toHaveLength(0);
+      await sampler.tick();
+      expect(events()).toHaveLength(1);
+      expect(events()[0]).toMatchObject({ internalOnly: true, alerted: false, reported: true });
+      expect(events()[0].reason).toContain(new Date(4000).toISOString());
+      expect(events()[0].reason).toContain('heap grew');
+      await sampler.tick();
+      await sampler.tick();
+      expect(events()).toHaveLength(1);
+      expect(events()[0].resolvedAt).toBeUndefined();
+      await sampler.tick();
+      expect(events()[0].resolvedAt).toBeTruthy();
+    } finally { DegradationReporter.resetForTesting(); }
+  });
+
+  it('keeps feedback empty and closes the original disk finding on the first good reading after boot', async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sample-finding-'));
+    const config = { stateDir, agentName: 'Glider', instarVersion: '0.0.0' };
+    const boot = () => {
+      DegradationReporter.resetForTesting();
+      const reporter = DegradationReporter.getInstance();
+      reporter.configure(config);
+      return reporter;
+    };
+    const totalMemoryFn = () => 48 * 1024 ** 3;
+    const high = { rss: 9 * 1024 ** 3, heapUsed: 1, heapTotal: 16, external: 0, arrayBuffers: 0 };
+    let feedback = 0;
+    try {
+      const reporter = boot();
+      reporter.connectDownstream({ feedbackSubmitter: async () => { feedback++; } });
+      const first = harness({ totalMemoryFn, memSamples: [high] });
+      ledger = first.ledger; sampler = first.sampler;
+      await sampler.tick();
+      await sampler.tick();
+      expect(feedback).toBe(0);
+      const opened = reporter.getEvents().find(event => event.feature === 'ResourceSampler.serverMemory');
+      expect(opened).toBeDefined();
+      ledger.close();
+      ledger = null;
+      const next = boot();
+      const second = harness({ totalMemoryFn });
+      ledger = second.ledger; sampler = second.sampler;
+      await sampler.tick();
+      const rows = next.getEvents().filter(event => event.feature === 'ResourceSampler.serverMemory');
+      expect(rows).toHaveLength(1);
+      expect(rows[0].timestamp).toBe(opened!.timestamp);
+      expect(rows[0].resolvedAt).toBeTruthy();
+      expect(boot().openInternalEvent('ResourceSampler.serverMemory')).toBeUndefined();
+    } finally {
+      DegradationReporter.resetForTesting();
+      SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/unit/ResourceSampler.test.ts' });
+    }
+  });
+
+  it('resets nine high readings on equality or a missing sample and retries a held cap only while high', async () => {
+    const cap = 12 * 1024 ** 3;
+    const high = Array<number>(9).fill(cap + 1);
+    let requests = 0;
+    const h = harness({
+      totalMemoryFn: () => 48 * 1024 ** 3,
+      memSamples: [...high, cap, ...high, 0, ...high, cap + 1, cap, ...high, cap + 1, cap + 1]
+        .map(rss => ({ rss, heapUsed: 1, heapTotal: 16, external: 0, arrayBuffers: 0 })),
+      requestMemoryRestart: async () => ++requests === 3 ? true as const : 'verification',
+    });
+    ledger = h.ledger; sampler = h.sampler;
+    try {
+      for (let i = 0; i < 29; i++) await sampler.tick();
+      expect(requests).toBe(0);
+      await sampler.tick();
+      expect(requests).toBe(1);
+      const restarts = () => DegradationReporter.getInstance().getEvents()
+        .filter(event => event.feature === 'ResourceSampler.memoryRestart');
+      expect(restarts()).toHaveLength(1);
+      expect(restarts()[0].reason).toContain('restart held by verification');
+      for (let i = 0; i < 10; i++) await sampler.tick();
+      expect(requests).toBe(1);
+      await sampler.tick();
+      await sampler.tick();
+      expect(requests).toBe(3);
+      expect(restarts()).toHaveLength(2);
+      expect(restarts()[0].resolvedAt).toBeTruthy();
+      expect(restarts()[1].reason).toContain('restart asked for');
+      expect(restarts()[1]).toMatchObject({ reported: true, internalOnly: true });
+    } finally { DegradationReporter.resetForTesting(); }
+  });
 
   it('computes own-process CPU% from the cpuUsage delta over wall time', async () => {
     // start() primes baseline at now=1000 with cpu=0. The first tick is at

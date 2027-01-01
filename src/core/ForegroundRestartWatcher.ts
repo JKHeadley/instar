@@ -77,6 +77,14 @@ export class ForegroundRestartWatcher extends EventEmitter {
   private reportTimeout(raw: string): void {
     if (this.reportedTimeout === raw) return;
     this.reportedTimeout = raw;
+    // The memory finding remains open. Retire a timed-out request as usual
+    // without turning it into a separate user-facing update failure.
+    try {
+      const request = JSON.parse(raw) as RestartRequest;
+      if (request?.requestedBy === 'server-memory' && !request.targetVersion) return;
+    } catch {
+      // @silent-fallback-ok: an unreadable request still gets the normal timeout report below.
+    }
     DegradationReporter.getInstance().report({
       feature: 'planned-restart-lease-admission',
       primary: 'Restart with a peer-confirmed lease window',
@@ -209,6 +217,9 @@ export class ForegroundRestartWatcher extends EventEmitter {
         }
       }
       this.deferredLeaseRequest = null;
+      // Only the live supervisor can carry this restart. If it went away,
+      // keep serving instead of exiting or announcing a settings change.
+      if (data.requestedBy === 'server-memory' && !data.targetVersion) return;
       if (!removeActiveRestartRequestFile(this.flagPath, raw)) return;
       recordRestartRequest(path.dirname(path.dirname(this.flagPath)), data, 'foreground-watcher');
       console.log(data.targetVersion
