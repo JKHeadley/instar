@@ -19,7 +19,7 @@ describe('memorySessionAllows', () => {
   it.each([
     ['GET', '/api/files/read'], ['GET', '/sessions/owner-session/output'], ['GET', '/sessions/owner-session/transcript'],
     ['POST', '/sessions/owner-session/input'], ['POST', '/sessions/spawn'], ['GET', '/semantic/search'],
-    ['GET', '/memory/search'], ['GET', '/episodes/recent'], ['GET', '/relationships'], ['GET', '/preferences'],
+    ['GET', '/memory/search'], ['GET', '/episodes/recent'], ['GET', '/relationships'], ['GET', '/preferences'], ['DELETE', '/preferences/shell'],
     ['GET', '/context/working-memory'], ['POST', '/backups/1/restore'], ['GET', '/shared-state/render'],
     ['GET', '/memory-picker/session-context'], ['GET', '/slack/search'], ['POST', '/state/quick-facts'],
     ['GET', '/identity/soul'], ['GET', '/a-route-added-next-year'],
