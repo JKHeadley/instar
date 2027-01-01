@@ -333,6 +333,11 @@ export function createMobileMediaRouter(deps: MobileMediaRouteDeps): Router {
 
   // ── Purge (§4.7): works with the feature off, so switching off never strands a copy ──
   router.post('/mobile/media/purge', (req: Request, res: Response) => {
+    // The board handles named requests first. Never widen one when that handler is unavailable.
+    if (['attachmentIds', 'expiresAt', 'backupScopes', 'machines', 'laptop', 'laterDriveCopies']
+      .some(field => Object.hasOwn(req.body ?? {}, field))) {
+      res.status(403).json({ error: 'owner-decision-required' }); return;
+    }
     const deviceId = gate(req, res, { evenWhenOff: true }); if (!deviceId) return;
     const s = svc!;
     const requests = s.deps.requests;

@@ -1,0 +1,199 @@
+{
+  "ts": "2027-01-01T02:40:56.442Z",
+  "slug": "group-owner-choice-for-selected-pictures",
+  "headCommit": "7f816cf3aaebcdd05ab3df7faa213771f32c4d28",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 12,
+  "loc": 340,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/work.js",
+      "src/core/AppConversationStore.ts",
+      "src/core/AppMediaReplicator.ts",
+      "src/core/AppMediaStore.ts",
+      "src/core/MobileChatRequests.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/workBoardViews.ts",
+      "src/server/mobileMediaRoutes.ts",
+      "src/server/mobilePermissionsRoutes.ts",
+      "src/server/namedPicturePurge.ts",
+      "src/server/routes.ts",
+      "src/server/workBoardRoutes.ts"
+    ],
+    "addedLines": 326,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7935dde2be5977b8edf4e7feacc663419a0f1f7b13b28fedbd93a1c526533b8d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The existing phone signature and work card provide the decision and its durable record.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T02-40-34-484Z-group-owner-choice-for-selected-pictures-cf329ada.json",
+      "hash": "4d84f59ccf958329021da867afa19a0c17328dbc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-owner-choice-for-selected-pictures.md",
+      "hash": "33ef756bd22053883d6d32cdd3cdbbc0ada3f73b",
+      "stagedHash": "33ef756bd22053883d6d32cdd3cdbbc0ada3f73b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 205
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 189
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 109
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 160
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 276
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 146
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 276
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 955
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 522
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1793
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2157
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/work.js",
+        "added": 27,
+        "deleted": 0,
+        "baseBlob": "ff63157845bfaf08bb4194e3c2ac930332248da3",
+        "stagedBlob": "80cc41a827d18ec95a8e6f4fa491091082d5410a"
+      },
+      {
+        "path": "src/core/AppConversationStore.ts",
+        "added": 35,
+        "deleted": 0,
+        "baseBlob": "9f222f49f5a2a2b0a887456c5c6c10955bfb302c",
+        "stagedBlob": "95ae1da4bb472a9cab350d853897cef6f3a9a151"
+      },
+      {
+        "path": "src/core/AppMediaReplicator.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "73fa2cba3a86a108e85465d67d02f09e63280ac9",
+        "stagedBlob": "910122811197b1df368a455ebf58f8f1af6c85f7"
+      },
+      {
+        "path": "src/core/AppMediaStore.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "76e071091dcea65af119523a9201a4665e7e16dc",
+        "stagedBlob": "251aad02cb758da03b9a26e358d6887c879d0265"
+      },
+      {
+        "path": "src/core/MobileChatRequests.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "09ec9ee59af6e68b04c48d21cdf45f3274817647",
+        "stagedBlob": "21bd19973037eec573a7b190d1a3e5b47b7f306a"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 10,
+        "deleted": 5,
+        "baseBlob": "cc3051e051db485f15d9c10ca8184cc5510702eb",
+        "stagedBlob": "e5129f06d9ba517a0511876bbde74254c9e42224"
+      },
+      {
+        "path": "src/core/workBoardViews.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "e0e3780f1536ba7d03e869064f2b61debc6e6bd2",
+        "stagedBlob": "e1e39ec08d610cde0bf49bb04c8fc4cb1ec6755d"
+      },
+      {
+        "path": "src/server/mobileMediaRoutes.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "039e623b9db1ae1c1b5491bf6ed471c15120e882",
+        "stagedBlob": "39d37655c091e9bf748c2d06c5b383acb67a6f60"
+      },
+      {
+        "path": "src/server/mobilePermissionsRoutes.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "89ffac438ebe4df25227ee58dae86956153aea5b",
+        "stagedBlob": "a1e797b37edf9e36753d6f95962ae0bd2ee914f9"
+      },
+      {
+        "path": "src/server/namedPicturePurge.ts",
+        "added": 184,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ceadfffd66a3ae495f2413010c0858d61304b932"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "bbf859427abcc486b9944595735a8d3aab7fd4fe",
+        "stagedBlob": "e6cc2a698e72c7d9125e4890097a6acdbe3b196c"
+      },
+      {
+        "path": "src/server/workBoardRoutes.ts",
+        "added": 26,
+        "deleted": 3,
+        "baseBlob": "8cedb866622b9cdc8f3a66f98df2b18c1104e602",
+        "stagedBlob": "fa531fea83f0d1f082eca048ee645a3acdc2b295"
+      }
+    ]
+  }
+}

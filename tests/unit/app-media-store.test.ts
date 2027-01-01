@@ -14,6 +14,10 @@ import { assembleChunks } from '../../src/core/appMediaWorker.js';
 import { attachmentIdFor, CHUNK_BYTES, type AppAttachment } from '../../src/core/appMediaTypes.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
+import { JournalSyncApplier, type ApplyBatchStream } from '../../src/core/JournalSyncApplier.js';
+import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
+import { APP_CONVERSATION_RECORD_KIND, APP_CONVERSATIONS_KIND_REGISTRATION, appEventFromReplicatedData, buildAppConversationRecordData } from '../../src/core/AppConversationsReplicatedStore.js';
+
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/unit/app-media-store.test.ts' }); });
 
@@ -355,6 +359,202 @@ describe('purge', () => {
     expect(e.store.mediaRef(attachmentIdFor('m-a', 0))).toMatchObject({ purged: true });
     expect(e.store.mediaLiveBytes()).toBe(0);
     expect(e.store.mediaReferencedHashes()).toEqual([]);
+  });
+
+  function reopen(e: Env) {
+    e.media.close();
+    e.store.close();
+    const now = () => e.clock.t;
+    e.store = new AppConversationStore({ stateDir: e.dir, machineId: () => 'm1', now });
+    e.media = new AppMediaStore({ stateDir: e.dir, store: e.store, now, maxStoreBytes: () => 1024 ** 3 });
+  }
+
+  function startJoined(e: Env, keep: boolean) {
+    const now = () => e.clock.t;
+    e.store = new AppConversationStore({ stateDir: e.dir, machineId: () => 'm1', now });
+    e.media = new AppMediaStore({ stateDir: e.dir, store: e.store, now, diskSpace: () => ({ free: 1e12, total: 2e12 }), keepStoredFiles: () => keep, maxStoreBytes: () => 1024 ** 3 });
+  }
+
+  function stopJoined(e: Env) {
+    e.media.close();
+    e.store.close();
+  }
+
+  function expectStored(e: Env, bytes: Buffer, keep: boolean) {
+    const file = e.media.locateBlob(sha(bytes));
+    if (keep) expect(fs.readFileSync(file!)).toEqual(bytes);
+    else expect(file).toBeNull();
+  }
+
+  async function lateCopy() {
+    const e = setup(), bytes = png();
+    const marker = { eventId: 'first', kind: 'purge', conversationKey: KEY,
+      attachmentIds: [attachmentIdFor('late', 0)], at: new Date(e.clock.t).toISOString(), machineId: 'peer' };
+    expect(e.store.ingestReplicated(marker)?.appended).toBe(true);
+    await storeBlob(e, bytes, 'late');
+    e.clock.t += UPLOAD_TTL_MS + 1;
+    expect(e.store.mediaBlobRefs(sha(bytes))).toBeNull();
+    stopJoined(e);
+    return { e, bytes };
+  }
+
+  it('honors the storage setting on the first sweep that restores a missing count', async () => {
+    for (const keep of [true, false]) {
+      const { e, bytes } = await lateCopy();
+      startJoined(e, keep);
+      await e.media.sweep(id => e.store.hasMessage(id));
+      expect(e.store.mediaBlobRefs(sha(bytes))).toMatchObject({ liveRefs: 0, allRefs: 0 });
+      expectStored(e, bytes, keep);
+      stopJoined(e);
+    }
+  });
+
+  it('honors the storage setting after restarting with a restored zero count', async () => {
+    for (const keep of [true, false]) {
+      const { e, bytes } = await lateCopy();
+      startJoined(e, true);
+      await e.media.sweep(() => false);
+      expectStored(e, bytes, true);
+      stopJoined(e);
+      startJoined(e, keep);
+      await e.media.sweep(() => false);
+      expectStored(e, bytes, keep);
+      stopJoined(e);
+    }
+  });
+
+  it('honors the storage setting when direct reference application restores a missing count', async () => {
+    for (const keep of [true, false]) {
+      const { e, bytes } = await lateCopy();
+      startJoined(e, keep);
+      e.media.applyReferences();
+      expect(e.store.mediaBlobRefs(sha(bytes))?.allRefs).toBe(0);
+      expectStored(e, bytes, keep);
+      stopJoined(e);
+    }
+  });
+
+  it('honors the storage setting for an aged orphan alongside a restored count', async () => {
+    for (const keep of [true, false]) {
+      const { e, bytes } = await lateCopy();
+      startJoined(e, true);
+      const unused = png(), u = await completed(e, unused);
+      expect(e.media.claimUploads([u.uploadId], 'unsent')).toBe(true);
+      await e.media.publishClaimed([u.uploadId]);
+      e.media.releaseClaim([u.uploadId], 'unsent');
+      e.clock.t += UPLOAD_TTL_MS + 1;
+      await e.media.sweep(() => false);
+      expectStored(e, unused, true);
+      stopJoined(e);
+      e.clock.t += 8 * 24 * 60 * 60_000;
+      startJoined(e, keep);
+      await e.media.sweep(() => false);
+      expectStored(e, unused, keep);
+      expectStored(e, bytes, keep);
+      stopJoined(e);
+    }
+  });
+
+  it('honors the storage setting when a shortened conversation leaves zero references at restart', async () => {
+    for (const keep of [true, false]) {
+      const e = setup(), bytes = png();
+      await storeBlob(e, bytes, 'shortened');
+      expect(e.store.mediaBlobRefs(sha(bytes))?.allRefs).toBe(1);
+      stopJoined(e);
+      const directory = path.join(e.dir, 'app-conversations');
+      const journals = fs.readdirSync(directory).filter(n => /^[0-9a-f]{64}\.jsonl$/.test(n));
+      expect(journals).toHaveLength(1);
+      fs.writeFileSync(path.join(directory, journals[0]), '');
+      e.clock.t += UPLOAD_TTL_MS + 1;
+      startJoined(e, keep);
+      expect(e.store.mediaBlobRefs(sha(bytes))?.allRefs).toBe(0);
+      await e.media.sweep(() => false);
+      expectStored(e, bytes, keep);
+      stopJoined(e);
+    }
+  });
+
+  it('an upgrade clears late copies missing counts and preserves shared bytes across a second start', async () => {
+    const e = setup();
+    const a = png(), shared = png(), orphan = png();
+    const ids = ['late', 'also-late'].map(id => attachmentIdFor(id, 0));
+    const marker = { eventId: 'first', kind: 'purge', conversationKey: KEY, attachmentIds: ids,
+      at: new Date(e.clock.t).toISOString(), machineId: 'peer' };
+    expect(e.store.ingestReplicated(marker)?.appended).toBe(true);
+    await storeBlob(e, a, 'late');
+    await storeBlob(e, shared, 'also-late');
+    mediaEvent(e, 'living', shared);
+    const u = await completed(e, orphan);
+    expect(e.media.claimUploads([u.uploadId], 'unsent')).toBe(true);
+    await e.media.publishClaimed([u.uploadId]);
+    e.media.releaseClaim([u.uploadId], 'unsent');
+    e.clock.t += UPLOAD_TTL_MS + 1;
+    // The old index has a purged reference but no count for the late blob.
+    expect(e.store.mediaBlobRefs(sha(a))).toBeNull();
+    expect(fs.readFileSync(e.media.locateBlob(sha(a))!)).toEqual(a);
+    for (let boot = 0; boot < 2; boot++) {
+      reopen(e);
+      expect(e.store.ingestReplicated(marker)?.appended).toBe(false);
+      await e.media.sweep(id => e.store.hasMessage(id));
+      expect(e.media.locateBlob(sha(a))).toBeNull();
+      expect(e.store.mediaBlobRefs(sha(a))).toMatchObject({ liveRefs: 0, allRefs: 0 });
+      expect(e.store.mediaBlobRefs(sha(shared))).toMatchObject({ liveRefs: 1, allRefs: 1 });
+      expect(fs.readFileSync(e.media.locateBlob(sha(shared))!)).toEqual(shared);
+      expect(fs.readFileSync(e.media.locateBlob(sha(orphan))!)).toEqual(orphan);
+      e.clock.t += 3 * 24 * 60 * 60_000;
+    }
+    await e.media.sweep(() => false);
+    expect(e.media.locateBlob(sha(orphan))).toBeTruthy();
+    e.clock.t += 24 * 60 * 60_000 + 1;
+    await e.media.sweep(() => false);
+    expect(e.media.locateBlob(sha(orphan))).toBeNull();
+  });
+
+  it('a forged sender cannot land a purge and a marker in a different conversation cannot create a count', async () => {
+    const e = setup();
+    const bytes = png(), peer = 'm_peer123';
+    const kind = APP_CONVERSATION_RECORD_KIND;
+    const registry = new ReplicatedKindRegistry();
+    registry.register(APP_CONVERSATIONS_KIND_REGISTRATION);
+    const applier = new JournalSyncApplier({ stateDir: e.dir, replicatedRegistry: registry });
+    const marker = { eventId: 'wrong', kind: 'purge' as const, conversationKey: KEY,
+      attachmentIds: [attachmentIdFor('target', 0)], at: new Date(e.clock.t).toISOString(), machineId: peer };
+    const data = buildAppConversationRecordData(marker)({ physical: e.clock.t, logical: 0, node: peer }, peer)!;
+    const entry = { seq: 1, ts: marker.at, kind, machine: peer, data } as const;
+    const batch: ApplyBatchStream[] = [{ kind, incarnation: 'inc-1', entries: [entry] }];
+    expect(applier.apply('m_other123', batch)).toMatchObject({ forgedEntries: 1, applied: 0 });
+    expect(applier.apply(peer, batch).applied).toBe(1);
+    const line = fs.readFileSync(path.join(e.dir, 'state', 'coherence-journal', 'peers', `${peer}.${kind}.jsonl`), 'utf8');
+    expect(e.store.ingestReplicated(appEventFromReplicatedData(JSON.parse(line).data))?.appended).toBe(true);
+    await storeBlob(e, bytes, 'target', '22222222-2222-4222-8222-222222222222');
+    reopen(e);
+    e.media.applyReferences();
+    expect(e.store.mediaBlobRefs(sha(bytes))).toBeNull();
+    expect(fs.readFileSync(e.media.locateBlob(sha(bytes))!)).toEqual(bytes);
+  });
+
+  it('a fourth machine sweeps restored pictures after a purge arrives first and preserves shared bytes', async () => {
+    const machines = Array.from({ length: 4 }, () => setup());
+    const photos = Array.from({ length: 5 }, () => png());
+    const names = ['fern', 'elm', 'oak', 'ash', 'ivy'];
+    const ids = names.map(name => attachmentIdFor(name, 0));
+    const removal = { eventId: 'forest-purge', kind: 'purge', conversationKey: KEY, attachmentIds: ids.slice(0, 3),
+      at: new Date().toISOString(), machineId: 'orchard' };
+    for (const [index, e] of machines.entries()) {
+      if (index === 3) expect(e.store.ingestReplicated(removal)?.appended).toBe(true);
+      for (const [i, bytes] of photos.entries()) await storeBlob(e, bytes, names[i]);
+      const copy = await e.media.sessionCopy(names[0], attachment(names[0], photos[0]));
+      if (index !== 3) expect(e.store.ingestReplicated(removal)?.appended).toBe(true);
+      e.media.applyReferences();
+      if (copy) expect(fs.existsSync(copy)).toBe(false);
+      expect(e.store.mediaAttachmentIds(KEY)).toEqual(ids.slice(3).sort());
+      expect(photos.map(bytes => !!e.media.locateBlob(sha(bytes)))).toEqual([false, false, false, true, true]);
+      const shared = 'duplicate';
+      purge(e, [attachmentIdFor(shared, 0)], 'shared-removal');
+      mediaEvent(e, shared, photos[4]);
+      e.media.applyReferences();
+      expect(e.media.locateBlob(sha(photos[4]))).toBeTruthy();
+    }
   });
 
   it('a purge before the tombstone still counts right', async () => {

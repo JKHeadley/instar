@@ -68,7 +68,7 @@ describe('Work Board wiring — 1. SOURCE assertions', () => {
     const src = read('src/server/routes.ts');
     expect(src).toContain('registerWorkBoardRoutes(router, workBoardRouteDeps);');
     expect(src).toContain('ctx.workBoardLate.ownerPersonKey = workBoardOwnerKey;');
-    expect(src).toContain('workCardTap: async (cardId, tap, proof) => {');
+    expect(src).toContain('workCardTap: async (cardId, tap, proof, evidence) => {');
     // Work cards from the owner phone (docs/specs/phone-work-cards.md): the create's checks and write are the real ones.
     expect(src).toContain('precheck: (requestId, draft, req) => phoneCardPrecheck(workBoardRouteDeps, requestId, draft, () => {');
     expect(src).toContain('create: (requestId, draft, draftHash) => answerPhoneCardCreate(workBoardRouteDeps, requestId, draft, draftHash),');

@@ -11,7 +11,14 @@
  *   - visibility by the shared conversation check: an unshared card is a 404, a shared one omits
  *     `source` and `projectKey`.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { canonicalJson } from '../../src/core/WorkCardStore.js';
+import { platformMediaMessageId } from '../../src/core/AppConversationStore.js';
+import { attachmentIdFor } from '../../src/core/appMediaTypes.js';
+import { AppConversationService } from '../../src/core/AppConversationService.js';
+import { ConversationRegistry } from '../../src/core/ConversationRegistry.js';
+import { MobileChatRequestStore } from '../../src/core/MobileChatRequests.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -105,7 +112,9 @@ function setup(opts: { memberCanRead?: WorkBoardRouteDeps['memberCanRead']; conv
   mountMobilePermissionsRoutes(router, {
     pairing: () => pairing, config: () => config, stateDir: dir,
     bearerOk: (req: express.Request) => req.headers.authorization === `Bearer ${TOKEN}`,
-    workCardTap: async (cardId: string, tap: Record<string, unknown>) => performOwnerTap(routeDeps, svc, cardId, tap, { kind: 'person', personKey: 'justin', proof: 'presence', isOwner: true }),
+    workCardTap: async (cardId: string, tap: Record<string, unknown>, proof: 'presence' | 'device',
+      evidence?: { deviceId: string; message: string; signature: string }) =>
+      performOwnerTap(routeDeps, svc, cardId, tap, { kind: 'person', personKey: svc.ownerKey()!, proof, isOwner: true }, evidence),
   } as unknown as MobilePermissionsDeps);
   app.use(router);
   const pair = (person?: { userId: string; role: 'msp' | 'team' }) => {
@@ -116,7 +125,7 @@ function setup(opts: { memberCanRead?: WorkBoardRouteDeps['memberCanRead']; conv
     markApproverForTest(pairing, created.device.id, presence.publicKey);
     return { dev, presence, id: created.device.id };
   };
-  return { app, svc, pair, lines, removed, sessions, shared, dir };
+  return { app, svc, routeDeps, pair, lines, removed, sessions, shared, dir };
 }
 
 type Phone = { dev: ReturnType<typeof makeDevice>; presence: ReturnType<typeof makeDevice>; id: string };
@@ -307,6 +316,241 @@ describe('phone taps (Face ID over the exact action line)', () => {
     const presenceSig = phone.presence.sign(permissionPresenceMessage(phone.id, HOST, ch.body.challenge, line));
     return send(c.app, phone, 'POST', `/mobile/work-board/cards/${cardId}/tap`, { ...fields, challenge: ch.body.challenge, presenceSig });
   }
+
+  function forest(now = Date.now, testCaller?: (req: express.Request) => ResolvedCaller | null) {
+    const c = setup(testCaller ? { testCaller } : {});
+    const registry = new ConversationRegistry({ stateDir: c.dir, machineId: () => 'grove' });
+    const requests = new MobileChatRequestStore(c.dir);
+    const media = new AppConversationService({
+      registry, requests, now, stateDir: c.dir, machineId: () => 'grove', ownerName: () => 'Owner',
+      dispatch: () => null, holdsLease: () => true,
+    });
+    media.replicator.attachTransport({ peers: () => [], send: async () => ({ ok: false }) });
+    Object.assign(c.routeDeps, { pictureStore: () => media,
+      pictureRequester: (req: express.Request) => req.headers.authorization === bearer().Authorization });
+    const key = randomUUID();
+    const add = (messageId: string) => {
+      const bytes = Buffer.from('invented image ' + messageId);
+      const sha256 = sha256Hex(bytes.toString());
+      const dir = path.join(c.dir, 'app-media', 'blobs', sha256.slice(0, 2));
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, sha256), bytes);
+      const attachmentId = attachmentIdFor(messageId, 0);
+      media.store.append({ kind: 'media-message', conversationKey: key, eventId: 'leaf-' + messageId, messageId,
+        role: 'operator', machineId: 'grove', at: new Date().toISOString(), text: 'Leaf ' + messageId,
+        attachments: [{ attachmentId, index: 0, sha256, size: bytes.length, declaredKind: 'photo', kind: 'photo',
+          declaredType: 'image/png', mediaType: 'image/png', filename: 'leaf.png' }] });
+      return attachmentId;
+    };
+    const ids = ['oak', 'elm', 'ivy', 'ash', 'fir'].map(add);
+    const proposal = { machines: ['grove'], conversationKeys: [key], attachmentIds: ids.slice(0, 3),
+      expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    const ask = (extra: Record<string, unknown> = {}) => request(c.app).post('/mobile/media/purge').set(bearer()).send({ ...proposal, ...extra });
+    const owner = c.pair();
+    const open = async (extra: Record<string, unknown> = {}) => {
+      const r = await ask(extra);
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      const id = r.body.cardId;
+      const page = await send(c.app, owner, 'GET', `/mobile/work-board/cards/${id}`);
+      expect(page.status).toBe(200);
+      const { titleHash, question } = page.body.card;
+      expect(question.options).toEqual(['Delete them', 'Keep them']);
+      const fields = { titleHash, action: 'answer', questionId: question.id, answer: 'Delete them' };
+      return { id, question, fields, choose: (answer = fields.answer) => tapFlow(c, owner, id, { ...fields, answer }) };
+    };
+    const remaining = () => media.store.mediaAttachmentIds(key);
+    const close = async () => { media.stop(); media.media.close(); media.store.close(); await registry.close(); };
+    return { c, media, key, ids, owner, open, ask, add, remaining, close, requests };
+  }
+
+  it('only fresh owner presence removes the three named photos and preserves text and later arrivals', async () => {
+    const f = forest(Date.now, req => req.path.startsWith('/work-board/cards/')
+      ? { kind: 'device', personKey: 'visitor', isOwner: false, mayRead: () => true } : null);
+    try {
+      const { c, ids, key, media } = f;
+      const a = await f.open();
+      expect(a.question.text).toContain('Backups stay.');
+      expect(c.svc.edit({ kind: 'agent' }, a.id, { title: 'A different question' }).ok).toBe(false);
+      expect(a.question.text).not.toContain('online backup');
+      const member = c.pair({ userId: 'visitor', role: 'team' });
+      // The phone route is owner-only before card lookup. Exercise visibility separately with a shared reader.
+      expect((await send(c.app, member, 'GET', `/mobile/work-board/cards/${a.id}`)).status).toBe(403);
+      const readShared = (id: string) => request(c.app).get(`/work-board/cards/${id}`).set(bearer());
+      await readShared(agentCard(c.svc).id).expect(200);
+      await readShared(a.id).expect(404, { error: 'not-found' });
+      expect((await tapFlow(c, member, a.id, a.fields)).status).toBe(403);
+      expect((await request(c.app).post(`/mobile/work-board/cards/${a.id}/tap`).set(bearer()).send(a.fields)).status).toBe(403);
+      expect((await tapFlow(c, { ...f.owner, presence: makeDevice() }, a.id, a.fields)).status).toBe(401);
+      expect((await tapFlow(c, f.owner, a.id, a.fields, { ...a.fields, answer: 'Keep them' })).status).toBe(401);
+      expect(f.remaining()).toHaveLength(5);
+      const later = f.add('pine');
+      const messages = () => media.store.syncEvents(key, null).events.flatMap(e => e.kind === 'media-message' ? [e.text] : []);
+      const before = messages();
+      expect(before).toHaveLength(6);
+      expect((await a.choose()).status).toBe(200);
+      expect(f.remaining()).toEqual([...ids.slice(3), later].sort());
+      expect(messages()).toEqual(before);
+      const removals = media.store.syncEvents(key, null).events.filter(e => e.kind === 'purge');
+      expect(removals).toHaveLength(1);
+      expect(removals[0]).toMatchObject({ attachmentIds: ids.slice(0, 3).sort() });
+      expect((await a.choose()).status).toBe(409);
+      expect((await f.ask()).status).toBe(409);
+      expect(f.remaining()).toHaveLength(3);
+    } finally { await f.close(); }
+  });
+
+  it('a changed selection, undisclosed machine, expired request or unknown picture refuses the whole choice', async () => {
+    const f = forest();
+    try {
+      expect((await f.ask({ attachmentIds: [f.ids[0], sha256Hex('missing')] })).status).toBe(409);
+      expect((await f.ask({ machines: [] })).status).toBe(409);
+      expect((await f.ask({ attachmentIds: [f.ids[0], f.ids[0]] })).status).toBe(409);
+      expect((await f.ask({ conversationKeys: [randomUUID()] })).status).toBe(409);
+      expect((await f.ask({ conversationKeys: [f.key, randomUUID()] })).status).toBe(400);
+      expect((await f.ask({ expiresAt: new Date(0).toISOString() })).status).toBe(400);
+      const a = await f.open();
+      const q = f.c.svc.view(a.id)!.card.openQuestion!;
+      q.decision!.action.params.attachmentIds = f.ids.slice(1, 4);
+      expect((await a.choose()).status).toBe(409);
+      expect(f.remaining()).toHaveLength(5);
+    } finally { await f.close(); }
+  });
+
+  it('separate confirmed backup scopes bind the signed choice and Keep prevents any later removal', async () => {
+    const f = forest();
+    try {
+      const inventory = [{ archive: sha256Hex('box'), state: 'confirmed', versions: [sha256Hex('leaf version')] }];
+      const drive = { kind: 'external-drive', custodian: 'Archive desk', inventory, digest: sha256Hex(canonicalJson(inventory)) };
+      const online = { ...drive, kind: 'online', custodian: 'Vault desk' };
+      const pending = [{ ...inventory[0], state: 'pending' }];
+      expect((await f.ask({ backupScopes: [{ ...online, inventory: pending, digest: sha256Hex(canonicalJson(pending)) }] })).status).toBe(409);
+      for (const bad of [{ ...drive, digest: sha256Hex('other') }, { ...online, inventory: [{ ...inventory[0], state: 'pending' }] }]) {
+        expect((await f.ask({ backupScopes: [bad] })).status).toBe(409);
+      }
+      const a = await f.open({ backupScopes: [drive] });
+      const b = await f.open({ backupScopes: [drive, online], laterDriveCopies: true });
+      expect(a.question.text).not.toContain('Vault desk');
+      expect(b.question.text).toContain('Vault desk');
+      expect(b.question.text).toContain('hidden versions');
+      expect(b.question.text).toContain('before you approve');
+      expect((await tapFlow(f.c, f.owner, b.id, b.fields, a.fields)).status).toBe(401);
+      const changed = await f.open({ backupScopes: [online] });
+      const params = f.c.svc.view(changed.id)!.card.openQuestion!.decision!.action.params;
+      params.archives = [];
+      expect((await changed.choose()).status).toBe(409);
+      expect((await b.choose('Keep them')).status).toBe(200);
+      expect((await b.choose()).status).toBe(409);
+      const q = f.c.svc.view(b.id)!.card.questions[0];
+      const rec = f.requests.get('decision-' + b.id, String(q.decision!.action.params.requestId));
+      const receipt = JSON.parse(rec!.extra!.pictureReceipt);
+      expect(receipt.decision.action.params.archives.map((a: { kind: string }) => a.kind)).toEqual(['external-drive', 'online']);
+      expect(receipt.tap.answer).toBe('Keep them');
+      expect(f.remaining()).toHaveLength(5);
+    } finally { await f.close(); }
+  });
+
+  it('Keep settles with an aged peer inventory and blocks Delete after refresh', async () => {
+    let time = Date.now();
+    const f = forest(() => time);
+    try {
+      const replicator = f.media.replicator;
+      replicator.attachTransport({
+        peers: () => [{ machineId: 'pine', online: true }],
+        send: async () => ({ ok: true, result: { ok: true, version: 'spring', full: true, hashes: [], next: null } }),
+      });
+      await replicator.inventoryRound();
+      const scope = { machines: ['grove', 'pine'] };
+      const a = await f.open(scope);
+      time += 2 * 60 * 60 * 1000 + 1; // Age only the media inventory. The signed question is still current.
+      expect((await a.choose()).status).toBe(409);
+      const reserve = vi.spyOn(f.requests, 'reserve');
+      try {
+        expect((await a.choose('Keep them')).status).toBe(200);
+        expect(reserve).toHaveBeenCalledWith('decision-' + a.id, expect.any(String), expect.any(String), 0,
+          expect.objectContaining({ op: 'purge', sets: '{}' }));
+      } finally { reserve.mockRestore(); }
+      const q = f.c.svc.view(a.id)!.card.questions[0];
+      const rec = f.requests.get('decision-' + a.id, String(q.decision!.action.params.requestId));
+      expect(JSON.parse(rec!.extra!.pictureReceipt).tap.answer).toBe('Keep them');
+      await replicator.inventoryRound();
+      expect((await f.ask(scope)).status).toBe(201);
+      expect((await a.choose()).status).toBe(409);
+      expect(f.remaining()).toEqual([...f.ids].sort());
+    } finally { await f.close(); }
+  });
+
+  it('an offline laptop is conditional and a newly registered computer invalidates the displayed machine list', async () => {
+    const f = forest();
+    try {
+      const peers = [{ machineId: 'notebook', online: false }];
+      f.media.replicator.attachTransport({ peers: () => peers, send: async () => ({ ok: false }) });
+      expect((await f.ask()).status).toBe(409);
+      const a = await f.open({ machines: ['grove', 'notebook'], laptop: { machine: 'notebook', agent: 'Helper', checkFrom: '2030-03-04' } });
+      expect(a.question.text).toContain('When your laptop syncs');
+      expect(a.question.text).toContain('temporary session copies');
+      expect(a.question.text).toContain('From March 4');
+      peers.push({ machineId: 'pine', online: false });
+      expect((await a.choose()).status).toBe(409);
+      expect(f.remaining()).toHaveLength(5);
+    } finally { await f.close(); }
+  });
+
+  it('a phone that opens the card before the deadline cannot sign it after expiry', async () => {
+    const f = forest();
+    try {
+      const a = await f.open();
+      const time = Date.now() + 120_000;
+      const now = vi.spyOn(Date, 'now').mockReturnValue(time);
+      try { expect((await a.choose()).status).toBe(409); } finally { now.mockRestore(); }
+      expect(f.remaining()).toHaveLength(5);
+    } finally { await f.close(); }
+  });
+
+  it('a crash after the reservation recovers only the approved IDs and blocks the opposite answer', async () => {
+    const f = forest();
+    try {
+      const a = await f.open();
+      const interrupted = vi.spyOn(f.media, 'applyPurge').mockImplementationOnce(() => { throw new Error('interrupted after reservation'); });
+      try { expect((await a.choose()).status).toBe(500); } finally { interrupted.mockRestore(); }
+      expect(f.remaining()).toHaveLength(5);
+      expect((await a.choose('Keep them')).status).toBe(409);
+      const later = f.add('pine');
+      const requests = new MobileChatRequestStore(f.c.dir, () => Date.now() + 360_000);
+      const recovered = new AppConversationService({ ...f.media.deps, store: f.media.store, requests });
+      try {
+        recovered.recoverStranded();
+        expect(f.remaining()).toEqual([...f.ids.slice(3), later].sort());
+      } finally { recovered.stop(); recovered.media.close(); }
+    } finally { await f.close(); }
+  });
+
+  it('platform pictures display the source message and cannot remove a shared copy in another conversation', async () => {
+    const f = forest();
+    try {
+      const conversationKey = 'slack:FOREST:LEAVES';
+      const messageId = platformMediaMessageId(conversationKey, 'sprout');
+      const attachmentId = attachmentIdFor(messageId, 0);
+      const original = f.media.store.getMediaAttachments(f.key, 'oak')![0];
+      f.media.store.append({ kind: 'platform-media', conversationKey, eventId: messageId, messageId,
+        platformMessageId: 'sprout', machineId: 'grove', at: new Date().toISOString(), attachments: [{ ...original, attachmentId }] });
+      const a = await f.open({ conversationKeys: [conversationKey], attachmentIds: [attachmentId] });
+      expect(a.question.text).toContain('Message sprout');
+      expect((await a.choose()).status).toBe(200);
+      expect(f.media.store.mediaAttachmentIds(conversationKey)).toEqual([]);
+      expect(f.remaining()).toHaveLength(5);
+      expect(f.media.media.locateBlob(original.sha256)).toBeTruthy();
+    } finally { await f.close(); }
+  });
+
+  it('concurrent signed choices settle once even when different phones answer', async () => {
+    const f = forest();
+    try {
+      const a = await f.open();
+      const [keep, remove] = await Promise.all([a.choose('Keep them'), tapFlow(f.c, f.c.pair(), a.id, a.fields)]);
+      expect([keep.status, remove.status].sort()).toEqual([200, 409]);
+      expect(f.remaining()).toHaveLength(keep.status === 200 ? 5 : 2);
+    } finally { await f.close(); }
+  });
 
   it('a kind of question sent from a phone is refused by name, and neither the wish nor an approval is recorded', async () => {
     const c = setup(); const owner = c.pair(); const card = agentCard(c.svc, { act: 'restart', askKind: 'restarting our own machines' });

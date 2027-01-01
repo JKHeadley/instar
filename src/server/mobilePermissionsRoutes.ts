@@ -803,7 +803,7 @@ export interface MobilePermissionsDeps {
    */
   addAccount?: (input: { kind: NewAccountKind; nickname: string | null; email: string }) => Promise<ActionResult>;
   /** Apply the owner's tap to a work card (work-board-asks §4); absent ⇒ the work board is off here. */
-  workCardTap?: (cardId: string, tap: WorkCardTapFields, proof: 'presence' | 'device') => Promise<ActionResult>;
+  workCardTap?: (cardId: string, tap: WorkCardTapFields, proof: 'presence' | 'device', evidence?: { deviceId: string; message: string; signature: string }) => Promise<ActionResult>;
   /** What decides whether an everyday act may do without Face ID (everydayPhoneTap.ts); absent ⇒ Face ID for every act. */
   everyday?: EverydayPhoneDeps;
   /** Approve a code-owner PR on GitHub (docs/specs/github-approval-from-the-app.md); absent ⇒ 503 here. */
@@ -1111,7 +1111,11 @@ export function mountMobilePermissionsRoutes(router: Router, deps: MobilePermiss
     if (!proof) return;
     const a = built.action as Extract<PermissionAction, { kind: 'work-card-tap' }>;
     let r: ActionResult;
-    try { r = await deps.workCardTap(a.target, a.tap, proof.by); } catch (err) { // @silent-fallback-ok: not silent — reported just below, and the phone is told the tap failed
+    const evidence = proof.by === 'presence' ? {
+      deviceId: g.deviceId, message: permissionPresenceMessage(g.deviceId, g.host, b.challenge as string, actionLine(a)),
+      signature: b.presenceSig as string,
+    } : undefined;
+    try { r = await deps.workCardTap(a.target, a.tap, proof.by, evidence); } catch (err) { // @silent-fallback-ok: not silent — reported just below, and the phone is told the tap failed
       report('MobilePermissions.workCardTap', 'the tap is applied to the card', 'the phone is told to try again', err);
       r = { status: 500, body: { error: 'tap-failed' } };
     }

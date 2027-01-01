@@ -651,6 +651,33 @@ function openCard(card, refresh) {
       el('p', { class: 'card-line', text: `Removed by ${byWords(card.removed.by)}, ${when(card.removed.at)}.` }));
     return;
   }
+  if (card.pictureDecision && card.question) {
+    // Only the paired phone can sign. Neither this view nor the notice carries a decision.
+    const lines = card.question.text.split('\n');
+    const details = el('div', { class: 'sheet-block' }, lines.slice(1).map(text => el('p', { text, style: 'margin: 0' })));
+    details.style.overflowWrap = 'anywhere';
+    const buttons = el('div', { class: 'confirm-row' });
+    Object.assign(buttons.style, { position: 'sticky', bottom: '0', background: 'var(--surface-solid)', padding: '12px 0' });
+    const button = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Choose on your phone' });
+    button.addEventListener('click', async () => {
+      const tap = { questionId: card.question.id };
+      const handler = window.webkit?.messageHandlers?.instarWorkCard;
+      const current = await readFn(`/work-board/cards/${encodeURIComponent(card.id)}`);
+      const body = nativeCardRequest(card, current?.data?.card, 'answer', tap);
+      if (!body) { status.textContent = 'This question changed. Open it again.'; return; }
+      if (typeof handler?.postMessage === 'function') {
+        try { await handler.postMessage(body); refresh(); }
+        catch { status.textContent = 'Open this card in the phone app to confirm.'; }
+      } else {
+        const r = await bringToPhone(card, 'answer', tap);
+        status.textContent = r.status === 200 ? 'Open the notice on your paired phone to choose with Face ID.' : refusalWords(r.status, r.data);
+      }
+    });
+    buttons.append(button);
+    status.textContent = 'You’ll confirm your choice with Face ID.';
+    sheet({ title: lines[0] }, details, status, buttons);
+    return;
+  }
   const brief = cardBrief(card);
   const fallback = needsProjectChat(card);
   const detailSlot = fallback ? el('div', { hidden: true }) : null;
