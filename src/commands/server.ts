@@ -6368,9 +6368,10 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     // Multi-machine coordinator — determines role (awake/standby) before other components start.
     // If standby, StateManager becomes read-only and processing is gated.
+    const coordinatorMachineConfig = config.multiMachine;
     const coordinator = new MultiMachineCoordinator(state, {
       stateDir: config.stateDir,
-      multiMachine: config.multiMachine,
+      multiMachine: coordinatorMachineConfig,
       developmentAgent: (config as { developmentAgent?: boolean }).developmentAgent,
       // U4.4 — the hand-back reconciler's observation rides the existing lease
       // pull tick (late-bound: the reconciler is constructed after boot wiring).
@@ -29877,6 +29878,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           // May this machine lead, and could it answer? Every machine says it about itself (takeoverReadiness).
           const selfTakeover = (): TakeoverAdvert => ownTakeover({
             mayLead: () => !coordinator.isLeaseObserveOnly,
+            multiMachine: coordinatorMachineConfig,
             telegram: () => !telegramConfig || !!telegramBotToken,
             owner: () => !telegramConfig || ['open', 'owner'].includes(sessionManager.memoryAudienceKind({ telegramTopicId: 1 })),
             model: () => modelUsable(selfQuotaState(), readSignedIn()),
@@ -37284,7 +37286,7 @@ export async function startServer(options: StartOptions): Promise<void> {
 
           // ── Failover-gap detector (pure SIGNAL) ──
           // The leading machine asks: is there a second machine that may lead AND can answer? If not for
-          // fifteen minutes, one line to the owner. Rides THIS 30s peerPresenceTick; never changes who leads.
+          // fifteen minutes, warn the configured reader or the owner. Rides THIS 30s peerPresenceTick; never changes who leads.
           // Dev-gated dark on the fleet (`enabled` OMITTED → resolveDevAgentGate), dry-run first; built only
           // when the gate resolves enabled (else the route answers 503). A wiring failure is logged, non-fatal.
           try {
@@ -37300,7 +37302,17 @@ export async function startServer(options: StartOptions): Promise<void> {
             if (smfgCfg.enabled) {
               const smfgDetector = smfgMod.makeSingleMachineFailoverGapDetector({
                 enabled: () => smfgCfg.enabled,
-                dryRun: () => smfgCfg.dryRun,
+                dryRun: () => liveConfig.get<unknown>('monitoring.singleMachineFailoverGap.dryRun', true) !== false,
+                reader: () => liveConfig.get<unknown>('monitoring.singleMachineFailoverGap.reader', null),
+                stateDir: config.stateDir,
+                sendLetter: async (to, subject, body) => {
+                  const router = _workBoardLate.letters;
+                  if (!router) return { phase: 'failed' };
+                  return router.send(
+                    { agent: config.projectName, session: 'server', machine: meshSelfId ?? 'local' },
+                    { agent: config.projectName, ...to }, 'handoff', 'high', subject, body,
+                  );
+                },
                 leads: () => (coordinator.enabled ? coordinator.holdsLease() : true),
                 getCapacities: () => machinePoolRegistry?.getCapacities() ?? [],
                 selfMachineId: () => meshSelfId ?? null,

@@ -337,6 +337,20 @@ export function resolveRelayNoticePath(stateDir: string): string {
   return path.join(stateDir, 'state', 'machine-local', 'relay-notice-letter.json');
 }
 
+/** A queued letter belongs to the router. Retrying it would deliver a duplicate. */
+export async function sendNoticeLetter(
+  send: () => Promise<{ phase: string }>,
+  warn: (line: string) => void,
+): Promise<boolean> {
+  try {
+    const { phase } = await send();
+    return phase !== 'failed' && phase !== 'expired' && phase !== 'dead-lettered';
+  } catch (err) {
+    warn(`[relay-notice] the letter was not sent, the next pass tries again: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+}
+
 export function createRelayNoticeLetter(d: {
   /** Read live. */
   session: () => string | null;
@@ -347,16 +361,9 @@ export function createRelayNoticeLetter(d: {
   noteFile: string;
   warn: (line: string) => void;
 }): RelayNoticeLetter {
-  const tell = async (session: string, subject: string, body: string): Promise<boolean> => {
+  const tell = async (session: string, subject: string, body: string) => {
     if (!d.isRunning(session)) return false;
-    try {
-      const { phase } = await d.send(session, subject, body);
-      // `queued` to a running session is kept and typed by the message router; a copy would arrive twice.
-      return phase !== 'failed' && phase !== 'expired' && phase !== 'dead-lettered';
-    } catch (err) {
-      d.warn(`[relay-notice] the letter was not sent, the next pass tries again: ${err instanceof Error ? err.message : String(err)}`);
-      return false;
-    }
+    return sendNoticeLetter(() => d.send(session, subject, body), d.warn);
   };
   let known: RelayNoticeNote | null | undefined;
   const told = (): RelayNoticeNote | null => {

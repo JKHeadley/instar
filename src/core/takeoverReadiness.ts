@@ -10,7 +10,11 @@
 export type TakeoverPart = 'telegram' | 'owner' | 'model';
 const PARTS: readonly TakeoverPart[] = ['telegram', 'owner', 'model'];
 
+type LeadRestriction = 'polling-default' | 'explicit-role';
+
 export interface TakeoverAdvert {
+  /** Optional for peers that only report the decision. */
+  leadRestriction?: LeadRestriction;
   mayLead: boolean;
   /** Known to be missing. */
   lacks: TakeoverPart[];
@@ -25,7 +29,10 @@ export function modelUsable(quota: { blocked: boolean } | undefined, signedIn: b
 }
 
 /** One look at this machine. A probe answers true (there), false (missing), undefined (cannot tell). */
-export function ownTakeover(probes: { mayLead: () => boolean } & Record<TakeoverPart, () => boolean | undefined>): TakeoverAdvert {
+export function ownTakeover(probes: {
+  mayLead: () => boolean;
+  multiMachine?: Pick<import('./types.js').MultiMachineConfig, 'telegramPolling' | 'leaseSelfHeal'>;
+} & Record<TakeoverPart, () => boolean | undefined>): TakeoverAdvert {
   const lacks: TakeoverPart[] = [];
   const unsure: TakeoverPart[] = [];
   for (const part of PARTS) {
@@ -34,7 +41,13 @@ export function ownTakeover(probes: { mayLead: () => boolean } & Record<Takeover
     if (there === false) lacks.push(part);
     else if (there === undefined) unsure.push(part);
   }
-  return { mayLead: probes.mayLead(), lacks, unsure };
+  const report: TakeoverAdvert = { mayLead: probes.mayLead(), lacks, unsure };
+  // Only explain the coordinator's decision. An explicit role takes precedence over polling.
+  if (!report.mayLead) {
+    if (probes.multiMachine?.leaseSelfHeal?.leaseRole === 'observe-only') report.leadRestriction = 'explicit-role';
+    else if (probes.multiMachine?.telegramPolling === false) report.leadRestriction = 'polling-default';
+  }
+  return report;
 }
 
 export type TakeoverReason = 'offline' | 'may-not-lead' | TakeoverPart | 'no-report' | 'old-report';
@@ -43,6 +56,7 @@ export interface TakeoverReading {
   name: string;
   ready: 'yes' | 'no' | 'unknown';
   reasons: TakeoverReason[];
+  leadRestriction?: LeadRestriction;
 }
 
 export interface TakeoverPeer {
@@ -74,7 +88,13 @@ export function readPeer(peer: TakeoverPeer, nowMs: number, selfLacks: readonly 
   if (!raw || typeof raw.mayLead !== 'boolean' || !lacks || !unsure) return say('unknown', 'no-report');
   const age = nowMs - Date.parse(peer.seamlessnessFlagsReceivedAt ?? '');
   if (!(age <= TAKEOVER_REPORT_MAX_AGE_MS)) return say('unknown', 'old-report');
-  if (!raw.mayLead) return say('no', 'may-not-lead');
+  if (!raw.mayLead) {
+    const reading = say('no', 'may-not-lead');
+    if (raw.leadRestriction === 'polling-default' || raw.leadRestriction === 'explicit-role') {
+      reading.leadRestriction = raw.leadRestriction;
+    }
+    return reading;
+  }
   const real = lacks.filter((p) => !(p === 'owner' && selfLacks.includes('owner')));
   if (real.length) return say('no', ...real);
   return unsure.length ? say('unknown', ...unsure) : say('yes');
