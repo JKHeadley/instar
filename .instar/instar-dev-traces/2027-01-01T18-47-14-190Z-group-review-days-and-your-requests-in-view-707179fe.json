@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-review-days-and-your-requests-in-view",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T18:47:14.190Z",
+  "artifactPath": "upgrades/side-effects/group-review-days-and-your-requests-in-view.md",
+  "artifactSha256": "843790e9e3f5269b994c0f07258edd34d5f0e59fafe2d1dff930619772567cfe",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/maturation-board-model.js",
+    "dashboard/console/project-requests.js",
+    "dashboard/console/projects.js",
+    "docs/design/screens.json",
+    "src/core/types.ts",
+    "src/monitoring/LadderEvidenceReader.ts",
+    "src/monitoring/MaturationLadder.ts",
+    "src/monitoring/MaturationLadderService.ts",
+    "src/server/dashboardEntry.ts",
+    "tests/e2e/dashboard-console-default-lifecycle.test.ts",
+    "tests/e2e/maturation-ladder-alive.test.ts",
+    "tests/integration/console-project-list-first-screen.test.ts",
+    "tests/integration/maturation-ladder-route.test.ts",
+    "tests/unit/MaturationLadderService.test.ts",
+    "tests/unit/console-maturation-board.test.ts",
+    "tests/unit/console-project-requests.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two new views of records that exist. The first adds a dated row to a list for a decision that is due. The second shows the owner of a project the requests linked to it. Neither decides anything, neither reads a sign-in nor opens a secret store, no right is given, and no message to a person is added.",
+  "eli16Path": "upgrades/side-effects/review-days-and-your-requests-in-view.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-review-days-and-your-requests-in-view.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "374e0f0d52ed4353af3e4c1025b00b9a4ee1f74f3d716c828c6df720fb12a6a8",
+    "excludedPaths": [],
+    "withheldPathCount": 21,
+    "checkedAt": "2027-01-01T18:47:15.467Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both act only when a list or a page is read."
+  }
+}

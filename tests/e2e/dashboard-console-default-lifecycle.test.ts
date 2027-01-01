@@ -77,6 +77,7 @@ describe('Dashboard front door + pairing code page E2E (feature is alive)', () =
     expect(worker.headers['content-type']).toContain('javascript');
     expect(worker.headers['cache-control']).toBe('no-store');
     expect(worker.text).toContain('/dashboard/console/saved-chats.js');
+    expect(worker.text).toContain('/dashboard/console/project-requests.js');
     expect(worker.text).toContain('sha256-');
   });
 

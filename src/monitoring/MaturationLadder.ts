@@ -501,7 +501,7 @@ export function projectionRef(m: LadderMetric): string {
 
 export type LadderState =
   | 'retire-pending' | 'composed' | 'held' | 'harmed' | 'at-final' | 'not-started'
-  | 'no-opportunity' | 'no-data' | 'hold' | 'collecting' | 'soaking' | 'condition-open' | 'ready-to-advance';
+  | 'review-due' | 'no-opportunity' | 'no-data' | 'hold' | 'collecting' | 'soaking' | 'condition-open' | 'ready-to-advance';
 
 export interface MetricReading {
   metric: LadderMetric;

@@ -102,3 +102,16 @@ describe('maturation ladder — production wiring', () => {
     expect((await request(server.getApp()).get('/maturation/ladder')).status).toBe(503);
   });
 });
+
+it('reads repeated governor observations from the running server audit once', async () => {
+  const { server, dir } = await boot(true);
+  const row = JSON.stringify({ ts: '2020-02-01T10:00:00Z', type: 'observe-limbo', controllerId: 'age-kill-backoff' });
+  fs.writeFileSync(path.join(dir, '.instar/logs/self-action-governor-audit.jsonl'), (row + '\n').repeat(2));
+  const ladder = server.getMaturationLadder()!;
+  await ladder.refresh();
+  await ladder.refresh();
+  const res = await request(server.getApp()).get('/maturation/ladder?id=intelligence.selfActionGovernor.age-kill-backoff');
+  expect(res.status).toBe(200);
+  expect(res.body.features).toHaveLength(1);
+  expect(res.body.features[0]).toMatchObject({ reviewDueOn: '2020-02-01', state: 'review-due', move: null });
+});

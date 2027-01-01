@@ -22,7 +22,7 @@ const entry = {
   ] } },
 };
 
-async function app(enabled = true) {
+async function app(enabled = true, governorReviewDates = {}) {
   const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ladder-route-'));
   roots.push(projectDir);
   fs.mkdirSync(path.join(projectDir, 'logs'));
@@ -30,7 +30,7 @@ async function app(enabled = true) {
   const svc = new MaturationLadderService({
     projectDir, machine: 'm1',
     readRegistry: () => JSON.stringify({ schema: 'feature-ladders/1', entries: [entry] }),
-    readLiveConfig: () => ({ developmentAgent: true }),
+    readLiveConfig: () => ({ developmentAgent: true, maturation: { ladder: { governorReviewDates } } }),
     shippedDefaults: () => ({}),
     d7: null, featureMetrics: null, guardEffective: null, commitments: null,
     holdsLease: () => true, reviewTopic: () => null, isCoherenceCritical: () => false,
@@ -108,4 +108,14 @@ describe('maturation ladder routes', () => {
     const out = sanitizePeerOwners([{ source: 'ladder', ownerId: 'monitoring-x', aliases: ['monitoring.x'], facts: { rung: 'dark', state: 'not-started', total: 2 } }], 'peer');
     expect(out?.[0]).toMatchObject({ source: 'ladder', machine: 'peer', facts: { rung: 'dark' } });
   });
+});
+
+it('returns one dated advisory for a class with a due decision', async () => {
+  const { a } = await app(true, { 'age-kill-backoff': '2020-02-01' });
+  const id = 'intelligence.selfActionGovernor.age-kill-backoff';
+  const res = await request(a).get('/maturation/ladder').query({ id });
+  expect(res.status).toBe(200);
+  expect(res.body.features).toHaveLength(1);
+  expect(res.body.features[0].tracking.plan).toContain('maturation.ladder.governorReviewDates.age-kill-backoff');
+  expect(res.body.features[0]).toMatchObject({ id, reviewDueOn: '2020-02-01', move: null });
 });

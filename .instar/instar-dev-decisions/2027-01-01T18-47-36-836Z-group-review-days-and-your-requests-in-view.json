@@ -1,0 +1,149 @@
+{
+  "ts": "2027-01-01T18:47:36.836Z",
+  "slug": "group-review-days-and-your-requests-in-view",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 429,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/maturation-board-model.js",
+      "dashboard/console/project-requests.js",
+      "dashboard/console/projects.js",
+      "src/core/types.ts",
+      "src/monitoring/LadderEvidenceReader.ts",
+      "src/monitoring/MaturationLadder.ts",
+      "src/monitoring/MaturationLadderService.ts",
+      "src/server/dashboardEntry.ts"
+    ],
+    "addedLines": 424,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "374e0f0d52ed4353af3e4c1025b00b9a4ee1f74f3d716c828c6df720fb12a6a8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both act only when a list or a page is read."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two new views of records that exist. The first adds a dated row to a list for a decision that is due. The second shows the owner of a project the requests linked to it. Neither decides anything, neither reads a sign-in nor opens a secret store, no right is given, and no message to a person is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T18-47-14-190Z-group-review-days-and-your-requests-in-view-707179fe.json",
+      "hash": "ffee5b1c02b8be359c3b47aa5b813c44d2e0ebb8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-review-days-and-your-requests-in-view.md",
+      "hash": "d23de66b98add9158881529cec7dcec281f320a2",
+      "stagedHash": "d23de66b98add9158881529cec7dcec281f320a2"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 138
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1974
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2077
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 39,
+        "deleted": 0,
+        "baseBlob": "b3d0ded0d59bcca1083306a8ec86b70000ae168d",
+        "stagedBlob": "9ae9b5e56c88f9486d2d76895fd2696acc6655fc"
+      },
+      {
+        "path": "dashboard/console/maturation-board-model.js",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "938fead3b0b0a14b50b23e8068f57dc9c801c17a",
+        "stagedBlob": "41f223533ddd5d6e0a1e8694b2250fc17939e307"
+      },
+      {
+        "path": "dashboard/console/project-requests.js",
+        "added": 310,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c9518283f0218c35bf08c01acf8233f3429fde86"
+      },
+      {
+        "path": "dashboard/console/projects.js",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "f8dbd8a6ee038b616accff2300537ce1f33ed1a2",
+        "stagedBlob": "8bce6dbf62f90fd88b869b22edd5fef3edd61421"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "86972b8710ad86540e08c127b3822695a784fc55",
+        "stagedBlob": "1b56b1e817ba0f5c5850a33ea4de37d4bcf3192e"
+      },
+      {
+        "path": "src/monitoring/LadderEvidenceReader.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "e8c23193cf04915f173039f1571e9fba916d5223",
+        "stagedBlob": "0c6b8911812f544a02fc425c40f95d5fd5d8fd67"
+      },
+      {
+        "path": "src/monitoring/MaturationLadder.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ea8da91a3814848ac24a4ab6d875ae73cf0ce453",
+        "stagedBlob": "ef10b263b52796639154faf8efe199a45a209f8e"
+      },
+      {
+        "path": "src/monitoring/MaturationLadderService.ts",
+        "added": 63,
+        "deleted": 3,
+        "baseBlob": "cf797523768dd31b2e7f418e7af562d2761ea139",
+        "stagedBlob": "ee69d9f552068418c9abf1bd7a45ce0f25a355cf"
+      },
+      {
+        "path": "src/server/dashboardEntry.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "66193bd07ce6b33473a30a38e23778886968ca75",
+        "stagedBlob": "9dcfbae463796500e2892c0a6266779c71c479ce"
+      }
+    ]
+  }
+}

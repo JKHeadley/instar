@@ -26,6 +26,8 @@ export interface JsonlQuery {
   direction: 'at-least' | 'at-most';
   /** A `ran` metric whose newest match is stale reads as nothing at all. */
   freshWithinMs?: number;
+  /** Fold matching rows during the existing scan. Discard the fold if the read fails. */
+  onMatch?: (row: Readonly<Record<string, unknown>>, when: number) => void;
 }
 
 export interface JsonlReading {
@@ -124,6 +126,7 @@ async function readOneFile(p: string, tallies: Tally[]): Promise<void> {
         if (t.oldest === null || when < t.oldest) t.oldest = when;
         if (when < t.q.sinceMs) continue;
         const isWhere = matches(row, t.q.ref.where);
+        if (isWhere) t.q.onMatch?.(row, when);
         const isOf = matches(row, t.q.ref.of);
         if (t.seen && t.q.ref.dedupe) {
           // Only a row inside this metric's scope may take the id's last-row slot:
