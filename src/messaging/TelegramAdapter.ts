@@ -288,6 +288,7 @@ export interface SendResult {
   messageId: number;
   /** Topic the message was sent to */
   topicId?: number;
+  quietIgnored?: string;
   /** The answers that really stand as buttons under it, also when another machine sent it. */
   answers?: string[];
   /** The chat Telegram says the message is in. Absent when another machine sent it: message ids count per chat. */
@@ -2816,7 +2817,8 @@ export class TelegramAdapter implements MessagingAdapter {
     }
 
     const sentChat = (result as { chat?: { id?: string | number } }).chat?.id;
-    return { messageId: result.message_id, topicId, ...(answers?.length ? { answers } : {}), ...(sentChat === undefined ? {} : { chatId: String(sentChat) }) };
+    return { messageId: result.message_id, topicId, ...(answers?.length ? { answers } : {}),
+      ...(relayed?.quietIgnored ? { quietIgnored: relayed.quietIgnored } : {}), ...(sentChat === undefined ? {} : { chatId: String(sentChat) }) };
   }
 
   /**

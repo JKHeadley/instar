@@ -28,6 +28,8 @@
 #   --stdin-base64    Decode stdin/argument text from base64 before sending.
 #                     Use this for content that may contain shell syntax or
 #                     heredoc delimiters such as a literal EOF line.
+#   --quiet           Send a progress note without a Telegram sound. Put this before the topic id.
+#                     Replies to waiting people, questions and alarms still sound.
 #   --answer <TEXT>   One possible answer to the question this message asks; give it 1 to 4
 #                     times. Each becomes a button under the message, and a tap arrives here
 #                     as that typed answer. For a step at a device: --answer Done --answer "Not now".
@@ -107,6 +109,7 @@ TONE_ACK=""
 TONE_ACK_REASON=""
 TONE_COMPLIED=""
 TONE_DECISION_REF=""
+QUIET=0
 ANSWERS=()
 OUTCOME_ID=""
 
@@ -123,6 +126,10 @@ while [ $# -gt 0 ]; do
       ;;
     --stdin-base64|--base64-stdin)
       STDIN_BASE64=1
+      shift
+      ;;
+    --quiet)
+      QUIET=1
       shift
       ;;
     --answer)
@@ -183,7 +190,7 @@ TOPIC_ID="$1"
 shift
 
 if [ -z "$TOPIC_ID" ]; then
-  echo "Usage: telegram-reply.sh [--format MODE] TOPIC_ID [message]" >&2
+  echo "Usage: telegram-reply.sh [--quiet] [--format MODE] TOPIC_ID [message]" >&2
   exit 1
 fi
 
@@ -649,7 +656,7 @@ fi
 # component is enum-validated or charset-clamped above, so this fragment is
 # safe to interpolate into JSON and (parameterized) SQL contexts.
 METADATA_JSON=""
-if [ -n "$MESSAGE_KIND" ] || [ -n "$SENDER_CLASS" ] || [ -n "$JOB_SLUG" ] \
+if [ "$QUIET" = "1" ] || [ -n "$MESSAGE_KIND" ] || [ -n "$SENDER_CLASS" ] || [ -n "$JOB_SLUG" ] \
   || [ -n "$TONE_ACK" ] || [ -n "$TONE_COMPLIED" ] || [ "${#ANSWERS[@]}" -gt 0 ] \
   || { [ "$ACK_ADVISORY" = "1" ] && [ "$SENDER_CLASS" != "script" ]; }; then
   META_PARTS=""
@@ -715,6 +722,10 @@ if len(ref) <= 128 and pat.fullmatch(ref):
       [ -n "$META_PARTS" ] && META_PARTS="${META_PARTS},"
       META_PARTS="${META_PARTS}\"answers\":${ANSWERS_JSON}"
     fi
+  fi
+  if [ "$QUIET" = "1" ]; then
+    [ -n "$META_PARTS" ] && META_PARTS="${META_PARTS},"
+    META_PARTS="${META_PARTS}\"quiet\":true"
   fi
   METADATA_JSON="{${META_PARTS}}"
 fi
@@ -959,6 +970,8 @@ except Exception:
 mid=d.get("messageId"); link=d.get("messageLink"); out=""
 if isinstance(mid,(int,str)) and str(mid).isdigit(): out+=" (message %s)" % mid
 if isinstance(link,str) and re.match(r"^https://[!-~]+$", link): out+=" link: "+link
+reason=d.get("quietIgnored")
+if reason in ("question","reply","alarm","unknown"): out+="\nTelegram sound stayed on because "+{"question":"this message asks for an answer.","reply":"someone is waiting for a reply.","alarm":"this is an alert.","unknown":"the server could not rule out a waiting person."}[reason]
 ans=d.get("answers"); why=d.get("answersNote")
 if ans==[] and isinstance(why,str): ans=None; out+="\nNo answer buttons: "+why+". The message was sent as text; do not send it again."
 if isinstance(ans,list): out+="\nAnswer buttons: "+" | ".join(str(a) for a in ans) if ans else "\nNo answer buttons: this message asks something, but its section names no clear answers. It was sent; do not send it again. That is right when the owner needs own words. Otherwise, next time ask one question per message and end it with: Reply \"yes\" or \"no\". Or name the answers: --answer \"Yes\" --answer \"No\"."
