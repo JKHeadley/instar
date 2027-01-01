@@ -53,18 +53,17 @@ describe('needs read: the console models run on the server', () => {
 });
 
 describe('needs read: the owner', () => {
-  it('asks to unpark a stopped project only where the agent may start it again, the same for the served list and the web page', async () => {
+  it('never asks to unpark a stopped project, but keeps its real question, the same for the served list and the web page', async () => {
     const { chiefOfStaffNeedRows } = await import(path.join(CONSOLE, 'needs-model.js'));
     const stopped = { title: 'Plant flowers', parked: true, restartsWithoutProgress: 3, lastVerdict: 'unknown' };
     const body = { lease: { live: true, expiresAt: iso(60 * 24 * 5) }, projects: [
       { ...stopped, conversationKey: 'telegram:701' },
-      { ...stopped, conversationKey: 'telegram:702', restartAllowed: false },
-      { ...stopped, conversationKey: 'telegram:703', restartAllowed: false, breakerTripped: true },
-      { ...stopped, title: 'Paint the fence', conversationKey: 'telegram:704', restartAllowed: null },
+      { ...stopped, conversationKey: 'telegram:702', breakerTripped: true },
+      { ...stopped, title: 'Paint the fence', conversationKey: 'telegram:703', lastVerdict: 'waiting-on-user' },
     ] };
     const served = (await composer({ '/chief-of-staff': { status: 200, body } }).owner()).items
       .filter(item => item.source === 'chief-of-staff').map(item => item.id);
-    expect(served).toEqual(['need:cos:parked:telegram:701', 'need:cos:parked:telegram:704']);
+    expect(served).toEqual(['need:cos:waiting:telegram:703']);
     expect(chiefOfStaffNeedRows({ ok: true, data: body }, NOW).map((row: { key: string }) => row.key)).toEqual(served);
   });
 
