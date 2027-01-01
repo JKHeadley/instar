@@ -150,6 +150,12 @@ describe('never-silent conversations — production wiring', () => {
     expect(src).toContain("neverSilent.observeLogged('telegram'");
     expect(src).toContain("neverSilent.observeLogged('slack'");
     expect(src).toContain('neverSilent.start()');
+    // One five-minute line: Telegram's own stands back, and its check compares two screens.
+    expect(src).toContain("nsTelegram.onWaitingLineElsewhere = (topicId) => nsCfg().enabled && neverSilent.store.openFor('telegram', String(topicId)).length > 0;");
+    // And the look for a used-up account goes first; the line without a reason leaves the message on its list.
+    expect(src).toContain('reasonLookOpenFor: (topicId) => nsTelegram?.stallLookOpen(topicId) ?? false,');
+    expect(src).toContain("sendId, undefined, kind === 'waiting')");
+    expect(src).toContain('screenChanges(() => sessionManager.captureOutput(sessionName, 20))');
   });
 
   it('stays silent when a later text is stopped long after a question was answered', async () => {
