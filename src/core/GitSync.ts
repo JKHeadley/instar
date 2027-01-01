@@ -12,9 +12,12 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createPublicKey } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { MachineIdentityManager } from './MachineIdentity.js';
+import { isRegistryEntryActive, type MachineIdentityManager } from './MachineIdentity.js';
 import type { SecurityLog } from './SecurityLog.js';
 import type { IntelligenceProvider } from './types.js';
 import { LLMConflictResolver } from './LLMConflictResolver.js';
@@ -52,6 +55,16 @@ export interface GitSyncConfig {
   intelligence?: IntelligenceProvider;
 }
 
+interface SigningSnapshot {
+  lines: string[];
+  complete: boolean;
+}
+
+interface CommitCheck {
+  commit: string;
+  status: 'verified' | 'unsigned' | 'failed' | 'unchecked';
+}
+
 export interface SyncResult {
   /** Whether changes were pulled. */
   pulled: boolean;
@@ -61,7 +74,9 @@ export interface SyncResult {
   commitsPulled: number;
   /** Number of commits pushed. */
   commitsPushed: number;
-  /** Rejected commits (unsigned or from revoked machines). */
+  /** Applied commits are reported separately from any rejection. */
+  commitChecks?: CommitCheck[] | 'unchecked';
+  /** Signature checks are advisory and never populate this list. */
   rejectedCommits: string[];
   /** Merge conflicts that need manual review. */
   conflicts: string[];
@@ -177,10 +192,12 @@ export class GitSyncManager {
     // fail, which stops cross-machine sync entirely.
     const pubPath = `${keyPath}.pub`;
     const probePath = path.join(machineDir, '.sign-probe');
+    let program = 'ssh-keygen';
     let problem: string | null = 'The commit signing check failed; sync commits will be unsigned.';
     try {
       if (!fs.existsSync(pubPath)) {
         const publicKey = withSyncOp(() => execFileSync('ssh-keygen', ['-y', '-f', keyPath], {
+          timeout: 20_000, env: { ...process.env, LC_ALL: 'C' },
           encoding: 'utf-8',
           stdio: ['pipe', 'pipe', 'pipe'],
         }));
@@ -189,6 +206,7 @@ export class GitSyncManager {
 
       fs.writeFileSync(probePath, 'instar-sign-probe');
       withSyncOp(() => execFileSync('ssh-keygen', ['-Y', 'sign', '-n', 'git', '-f', keyPath, probePath], {
+        timeout: 20_000, env: { ...process.env, LC_ALL: 'C' },
         stdio: ['pipe', 'pipe', 'pipe'],
       }));
       problem = null;
@@ -196,8 +214,24 @@ export class GitSyncManager {
       // @silent-fallback-ok — the explicit unsigned configuration below keeps
       // commits working and reports the degraded signing state.
       // Only ssh-keygen's own answer names the format; a missing tool or a refused write does not.
-      if (/invalid format/i.test(String((error as { stderr?: unknown })?.stderr ?? ''))) {
+      const diagnostic = String((error as { stderr?: unknown })?.stderr ?? '');
+      if (/invalid format/i.test(diagnostic)) {
         problem = 'The installed ssh-keygen does not accept the format of the machine key; sync commits will be unsigned.';
+      }
+      if (/invalid format|error in libcrypto|couldn.t load public key/i.test(diagnostic)) {
+        // The same relative location works from src/core and dist/core.
+        const helper = fileURLToPath(new URL('../../scripts/git-machine-sign.mjs', import.meta.url));
+        try {
+          fs.writeFileSync(probePath, 'instar-sign-probe');
+          withSyncOp(() => execFileSync(helper, ['-Y', 'sign', '-n', 'git', '-f', keyPath, probePath], {
+            timeout: 20_000, stdio: 'pipe',
+          }));
+          withSyncOp(() => execFileSync('ssh-keygen', ['-Y', 'check-novalidate', '-n', 'git', '-s', probePath + '.sig'], {
+            input: 'instar-sign-probe', timeout: 5_000, stdio: 'pipe',
+          }));
+          program = helper;
+          problem = null;
+        } catch { /* @silent-fallback-ok — retain the original probe failure and commit unsigned */ }
       }
     } finally {
       SafeFsExecutor.safeRmSync(probePath, {
@@ -212,6 +246,10 @@ export class GitSyncManager {
 
     if (!problem) {
       this.gitConfig('user.signingkey', keyPath);
+      const previous = this.gitExec(['config', '--default', 'ssh-keygen', '--get', 'gpg.ssh.program']);
+      if (program !== previous && (program !== 'ssh-keygen' || path.basename(previous) === 'git-machine-sign.mjs')) {
+        this.gitConfig('gpg.ssh.program', program);
+      }
       this.gitConfig('gpg.format', 'ssh');
       this.gitConfig('commit.gpgsign', 'true');
       DegradationReporter.getInstance().resolveFeature('GitSync.commitSigning');
@@ -240,7 +278,7 @@ export class GitSyncManager {
     const event = {
       feature: 'GitSync.commitSigning',
       primary: 'Sign mesh commits with the machine SSH key',
-      fallback: 'Commit unsigned while signature verification remains disabled',
+      fallback: 'Commit unsigned while incoming signatures are checked separately',
       reason: `Why: ${problem}`,
       impact: 'Mesh commits are unsigned until signing is repaired; cross-machine sync remains operational',
     };
@@ -266,7 +304,11 @@ export class GitSyncManager {
     try {
       const format = this.gitConfigGet('gpg.format');
       const signing = this.gitConfigGet('commit.gpgsign');
-      return format === 'ssh' && signing === 'true';
+      if (format !== 'ssh' || signing !== 'true') return false;
+      // A package update can move the helper. Let startup probe the new path.
+      const program = this.gitExec(['config', '--default', 'ssh-keygen', '--get', 'gpg.ssh.program']);
+      return path.basename(program) !== 'git-machine-sign.mjs' ||
+        (program === fileURLToPath(new URL('../../scripts/git-machine-sign.mjs', import.meta.url)) && fs.existsSync(program));
     } catch {
       // @silent-fallback-ok — git config read, signing detection
       return false;
@@ -299,6 +341,11 @@ export class GitSyncManager {
     try {
       registryBefore = this.identityManager.loadRegistry();
     } catch { /* @silent-fallback-ok — reconcile skipped if snapshot unreadable */ }
+
+    let keysBefore: SigningSnapshot | null = null;
+    try {
+      if (registryBefore) keysBefore = this.signingKeys(registryBefore);
+    } catch { /* @silent-fallback-ok — incoming signatures remain unchecked without a snapshot */ }
 
     // 0. Pre-flight: detect and fix stuck rebase / detached HEAD before attempting pull
     let rebaseJustAborted = false;
@@ -368,9 +415,10 @@ export class GitSyncManager {
       console.warn(`[GitSync] Pre-flight check warning: ${preflightErr}`);
     }
 
+    let beforeHead = 'unknown';
     // 1. Pull (use merge instead of rebase if we just aborted a stuck rebase, to avoid recreating the same conflict)
     try {
-      const beforeHead = this.gitHead();
+      beforeHead = this.gitHead();
       if (rebaseJustAborted) {
         console.log('[GitSync] Using merge pull (not rebase) after stuck rebase recovery');
         this.gitExec(['pull', '--no-rebase', '--autostash']);
@@ -380,11 +428,6 @@ export class GitSyncManager {
       const afterHead = this.gitHead();
       result.pulled = beforeHead !== afterHead;
 
-      if (result.pulled) {
-        // Count commits pulled
-        const log = this.gitExec(['log', '--oneline', `${beforeHead}..${afterHead}`]);
-        result.commitsPulled = log.trim().split('\n').filter(l => l.trim()).length;
-      }
       await this.resolvePostPullAutostashConflicts(result);
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -427,14 +470,10 @@ export class GitSyncManager {
             }
 
             // Retry the pull
-            const beforeHead = this.gitHead();
+            beforeHead = this.gitHead();
             this.gitExec(['pull', '--rebase', '--autostash']);
             const afterHead = this.gitHead();
             result.pulled = beforeHead !== afterHead;
-            if (result.pulled) {
-              const log = this.gitExec(['log', '--oneline', `${beforeHead}..${afterHead}`]);
-              result.commitsPulled = log.trim().split('\n').filter(l => l.trim()).length;
-            }
             await this.resolvePostPullAutostashConflicts(result);
             console.log(`[GitSync] Auto-resolved untracked file conflict — ${conflictingFiles.length} file(s) backed up, pull succeeded`);
           } else {
@@ -476,15 +515,11 @@ export class GitSyncManager {
             if (fs.existsSync(rebaseMerge)) SafeFsExecutor.safeRmSync(rebaseMerge, { recursive: true, force: true, operation: 'src/core/GitSync.ts:346' });
             if (fs.existsSync(rebaseApply)) SafeFsExecutor.safeRmSync(rebaseApply, { recursive: true, force: true, operation: 'src/core/GitSync.ts:348' });
           }
-          const beforeHead = this.gitHead();
+          beforeHead = this.gitHead();
           // Use merge (not rebase) to avoid recreating the same stuck rebase
           this.gitExec(['pull', '--no-rebase', '--autostash']);
           const afterHead = this.gitHead();
           result.pulled = beforeHead !== afterHead;
-          if (result.pulled) {
-            const log = this.gitExec(['log', '--oneline', `${beforeHead}..${afterHead}`]);
-            result.commitsPulled = log.trim().split('\n').filter(l => l.trim()).length;
-          }
           await this.resolvePostPullAutostashConflicts(result);
           console.log('[GitSync] Auto-resolved stuck rebase — pull succeeded (merge mode)');
         } catch (retryErr) {
@@ -504,14 +539,10 @@ export class GitSyncManager {
         console.log('[GitSync] Ambiguous tracking detected — falling back to explicit origin/main merge pull');
         try {
           const branch = this.gitExec(['symbolic-ref', '--short', 'HEAD']).trim() || 'main';
-          const beforeHead = this.gitHead();
+          beforeHead = this.gitHead();
           this.gitExec(['pull', '--no-rebase', '--autostash', 'origin', branch]);
           const afterHead = this.gitHead();
           result.pulled = beforeHead !== afterHead;
-          if (result.pulled) {
-            const log = this.gitExec(['log', '--oneline', `${beforeHead}..${afterHead}`]);
-            result.commitsPulled = log.trim().split('\n').filter(l => l.trim()).length;
-          }
           await this.resolvePostPullAutostashConflicts(result);
           console.log(`[GitSync] Explicit origin/${branch} merge pull succeeded`);
         } catch (retryErr) {
@@ -538,7 +569,14 @@ export class GitSyncManager {
 
     // 2. Verify pulled commits
     if (result.pulled) {
-      result.rejectedCommits = this.verifyPulledCommits();
+      try {
+        const checks = this.verifyPulledCommits(beforeHead, keysBefore);
+        result.commitChecks = checks;
+        result.commitsPulled = checks.length;
+      } catch {
+        // @silent-fallback-ok — a failed range read must not interrupt sync or imply success.
+        result.commitChecks = 'unchecked';
+      }
       // §8 G2 — apply the replay/freshness + unknown-key guard to the pulled
       // registry, scrubbing any stale or unauthorized entries before we trust it.
       if (registryBefore) {
@@ -569,6 +607,7 @@ export class GitSyncManager {
       pulled: result.pulled,
       pushed: result.pushed,
       commitsPulled: result.commitsPulled,
+      commitChecks: result.commitChecks,
       rejectedCommits: result.rejectedCommits.length,
     });
 
@@ -578,8 +617,7 @@ export class GitSyncManager {
   /**
    * §8 G2 — reconcile a freshly-pulled registry against the pre-pull snapshot,
    * scrubbing any entry that fails the replay/freshness or unknown-key guard.
-   * Signed-commit verification (verifyPulledCommits) already rejected unsigned
-   * or revoked COMMITS; this rejects stale/unauthorized registry ENTRIES that a
+   * Commit checks are advisory. This rejects stale/unauthorized registry entries that a
    * valid signature alone would let through (e.g. a re-keyed machine whose
    * per-author sequence reset, or an unknown key asserting an awake role). The
    * lease object itself is reconciled by the FencedLease layer (epoch CAS), not
@@ -857,15 +895,88 @@ export class GitSyncManager {
 
   // ── Commit Verification ─────────────────────────────────────────
 
-  /**
-   * Verify pulled commits: check signatures against the machine registry.
-   * Returns commit hashes that should be rejected.
-   */
-  verifyPulledCommits(): string[] {
-    // For now, return empty — full verification requires SSH allowed-signers file
-    // which will be set up during pairing. The infrastructure is here for when
-    // commit signing is enabled.
-    return [];
+  /** Freeze public keys as well as membership. A pull can change both. */
+  private signingKeys(registry: MachineRegistry): SigningSnapshot {
+    const lines: string[] = [];
+    let active = 0;
+    for (const [id, entry] of Object.entries(registry.machines)) {
+      if (!isRegistryEntryActive(entry)) continue;
+      active++;
+      if (!/^[\w.-]+$/.test(id) || id === '.' || id === '..') continue;
+      try {
+        const identity = id === this.machineId
+          ? this.identityManager.loadIdentity() : this.identityManager.loadRemoteIdentity(id);
+        if (!identity || identity.machineId !== id) continue;
+        const key = createPublicKey({
+          key: Buffer.from(identity.signingPublicKey, 'base64'), type: 'spki', format: 'der',
+        });
+        if (key.asymmetricKeyType !== 'ed25519') continue;
+        const raw = Buffer.from(key.export({ format: 'jwk' }).x!, 'base64url');
+        // SSH string "ssh-ed25519" followed by the 32-byte public key.
+        const blob = Buffer.concat([Buffer.from('0000000b7373682d6564323535313900000020', 'hex'), raw]);
+        lines.push(`${id} namespaces="git" ssh-ed25519 ${blob.toString('base64')}`);
+      } catch {
+        // @silent-fallback-ok — keep other keys, but this missing line makes a nonmatch inconclusive.
+      }
+    }
+    // An absent registry loads as an empty machine map.
+    return { lines, complete: active > 0 && lines.length === active };
+  }
+
+  private verifyPulledCommits(before: string, keys: SigningSnapshot | null): CommitCheck[] {
+    // FETCH_HEAD excludes our merge commit and any local commits replayed by rebase.
+    const tip = this.gitExec(['rev-parse', '--verify', 'FETCH_HEAD']);
+    this.gitExec(['merge-base', '--is-ancestor', tip, 'HEAD']);
+    const commits = this.gitExec(['rev-list', '--reverse', `${before}..${tip}`]).split('\n').filter(Boolean);
+    const checks: CommitCheck[] = commits.map(commit => ({ commit, status: 'unchecked' }));
+    if (!checks.length) return checks;
+    let dir: string | undefined;
+    try {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-check-'));
+      const allowed = path.join(dir, 'allowed');
+      const sig = path.join(dir, 'commit.sig');
+      // The question is membership, independent of the author email.
+      fs.writeFileSync(allowed, (keys?.lines ?? []).map(line => 'machine' + line.slice(line.indexOf(' '))).join('\n') + '\n');
+      // Keep a large backlog from blocking the server for one verification per commit.
+      const deadline = Date.now() + 5_000;
+      for (const check of checks) {
+        if (Date.now() >= deadline) break;
+        try {
+          const raw = this.gitExecRaw(['cat-file', 'commit', check.commit]);
+          const end = raw.indexOf('\n\n');
+          if (end < 0 || raw.includes('\uFFFD')) continue;
+          const headers = raw.slice(0, end + 1);
+          const signatures = headers.match(/^gpgsig(?:-sha256)? [^\n]*\n(?: [^\n]*\n)*/gm);
+          if (!signatures) {
+            check.status = 'unsigned';
+            continue;
+          }
+          if (!keys?.lines.length || signatures.length !== 1 || !signatures[0].startsWith('gpgsig -----BEGIN SSH SIGNATURE-----')) continue;
+          const header = signatures[0];
+          fs.writeFileSync(sig, header.slice('gpgsig '.length).replace(/^ /gm, ''));
+          const input = raw.replace(header, '');
+          const answer = withSyncOp(() => spawnSync('ssh-keygen',
+            ['-Y', 'verify', '-n', 'git', '-I', 'machine', '-f', allowed, '-s', sig],
+            { input, timeout: 2_000 }));
+          if (!answer.error && answer.status === 0) check.status = 'verified';
+          else if (keys.complete && !answer.error && answer.status !== null) {
+            // ssh-keygen gives every refusal, its own trouble included, the same exit code. Only a named mismatch
+            // or an intact signature whose own key is absent from the frozen list is a finding.
+            const blob = Buffer.from(header.replace(/^gpgsig |-----[A-Z ]+-----|\s/gm, ''), 'base64');
+            // SSHSIG: 6 bytes of magic, 4 of version, then the length and bytes of the signer's public key.
+            const signer = blob.subarray(14, 14 + blob.readUInt32BE(10)).toString('base64');
+            const foreign = signer !== '' && !keys.lines.some(line => line.endsWith(' ' + signer));
+            const intact = withSyncOp(() => spawnSync('ssh-keygen',
+              ['-Y', 'check-novalidate', '-n', 'git', '-s', sig], { input, timeout: 2_000 }));
+            if ((foreign && intact.status === 0) || /incorrect signature/i.test(String(answer.stderr))) check.status = 'failed';
+          }
+        } catch { /* @silent-fallback-ok — this commit remains explicitly unchecked */ }
+      }
+    } catch { /* @silent-fallback-ok — no scratch space, keep the unchecked results */ }
+    finally {
+      if (dir) SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'GitSync.verifyPulledCommits' });
+    }
+    return checks;
   }
 
   /**
@@ -888,17 +999,7 @@ export class GitSyncManager {
   updateAllowedSigners(): void {
     const registry = this.identityManager.loadRegistry();
     const allowedSignersPath = path.join(this.stateDir, 'machine', 'allowed-signers');
-    const lines: string[] = [];
-
-    for (const [machineId, entry] of Object.entries(registry.machines)) {
-      if (entry.status !== 'active') continue;
-      const identity = this.identityManager.loadRemoteIdentity(machineId);
-      if (!identity) continue;
-
-      // Format: email namespaces="git" key-type key-data
-      // We use machineId as the email for identification
-      lines.push(`${machineId} namespaces="git" ssh-ed25519 ${identity.signingPublicKey}`);
-    }
+    const { lines } = this.signingKeys(registry);
 
     const dir = path.dirname(allowedSignersPath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
