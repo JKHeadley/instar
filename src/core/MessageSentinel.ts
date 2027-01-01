@@ -1,3 +1,4 @@
+import type { StopHistory } from './emergencyStopJudge.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 /**
  * Message Sentinel — Intelligent interrupt interpreter for agent sessions.
@@ -111,7 +112,7 @@ export type SentinelAction =
 export interface MessageSentinelConfig {
   /** Intelligence provider for LLM classification */
   intelligence?: IntelligenceProvider;
-  judgeEmergencyStop?: (message: string, topicId?: number, messageId?: string) => Promise<boolean | null | 'not-attempted'>;
+  judgeEmergencyStop?: (message: string, topicId?: number, messageId?: string, history?: StopHistory) => Promise<boolean | null | 'not-attempted'>;
   /** Additional fast-path stop patterns (merged with defaults) */
   customStopPatterns?: string[];
   /** Additional fast-path pause patterns (merged with defaults) */
@@ -586,7 +587,7 @@ export class MessageSentinel {
    *      consume into a delivery, never the reverse. Resets by window expiry.
    */
   async decideInboundDisposition(message: string, topicId?: number, messageKey?: string,
-    useTelegramStopJudge = false): Promise<InboundDecision> {
+    useTelegramStopJudge = false, source?: string | StopHistory): Promise<InboundDecision> {
     // ONE VERDICT PER MESSAGE (idempotency, not judgment). The relay retries a
     // forward it gave up on, and the model's answer to the same text varies from
     // call to call. Re-asking on every delivery meant the most disruptive answer
@@ -596,8 +597,8 @@ export class MessageSentinel {
     // the same message (same key AND same text) gets that decision, including
     // while the first classification is still running.
     if (!messageKey) return this.decideInboundDispositionOnce(message, topicId, useTelegramStopJudge);
-    // A Telegram message key ends with the message's own number.
-    const messageId = messageKey.split(':').pop();
+    // Only Telegram keys end in a Telegram number. App aliases must never read a Telegram tail.
+    const messageId = source === undefined ? messageKey.split(':').pop() : typeof source === 'string' ? source : undefined;
     const key = `${messageKey}\u0000${useTelegramStopJudge ? 'telegram-stop' : 'standard'}\u0000${buildStructuredSha256Identity(message)}`;
     const now = Date.now();
     this.pruneDecisions(now);
@@ -607,7 +608,8 @@ export class MessageSentinel {
       const d = await prior.decision;
       return { ...d, reused: true };
     }
-    const decision = this.decideInboundDispositionOnce(message, topicId, useTelegramStopJudge, messageId);
+    const decision = this.decideInboundDispositionOnce(message, topicId, useTelegramStopJudge, messageId,
+      typeof source === 'function' ? source : undefined);
     this.decisionsByMessage.set(key, { at: now, decision });
     // A failed decision, or one that rests on a fallback rather than a judgment
     // (model failed, shed for capacity, unparseable), is never remembered: the next
@@ -631,8 +633,8 @@ export class MessageSentinel {
   }
 
   private async decideInboundDispositionOnce(message: string, topicId: number | undefined,
-    useTelegramStopJudge: boolean, messageId?: string): Promise<InboundDecision> {
-    const c = await this.classify(message, useTelegramStopJudge, topicId, messageId);
+    useTelegramStopJudge: boolean, messageId?: string, history?: StopHistory): Promise<InboundDecision> {
+    const c = await this.classify(message, useTelegramStopJudge, topicId, messageId, history);
     const d = this.dispositionFor(c, topicId);
     return c.degraded ? { ...d, degraded: true } : d;
   }
@@ -689,7 +691,7 @@ export class MessageSentinel {
    * Returns the classification with recommended action.
    * The caller (TelegramAdapter/server) decides whether to execute the action.
    */
-  async classify(message: string, useTelegramStopJudge = false, topicId?: number, messageId?: string): Promise<SentinelClassification> {
+  async classify(message: string, useTelegramStopJudge = false, topicId?: number, messageId?: string, history?: StopHistory): Promise<SentinelClassification> {
     if (this.config.enabled === false) {
       return {
         category: 'normal',
@@ -727,7 +729,8 @@ export class MessageSentinel {
       let deadline: ReturnType<typeof setTimeout> | undefined;
       try {
         answer = await Promise.race([
-          topicId === undefined ? this.config.judgeEmergencyStop(message) : this.config.judgeEmergencyStop(message, topicId, messageId),
+          history ? this.config.judgeEmergencyStop(message, topicId, messageId, history)
+            : topicId === undefined ? this.config.judgeEmergencyStop(message) : this.config.judgeEmergencyStop(message, topicId, messageId),
           new Promise<null>((resolve) => {
             deadline = setTimeout(() => {
               resolve(null);

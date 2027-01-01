@@ -36426,6 +36426,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
 
+    // Words that somebody else wrote never count as the sender's own: a forward, an inline bot,
+    // another bot, a channel. One decision for every reader below; delivery is unchanged.
+    const notOwnWords = req.body.forwarded === true
+      || (!trust && (req.body.viaBot === true || senderIsBot === true || senderChatId != null || senderBotId != null));
+
     // Trust-journey decision 5 (the account path): a message in the person's own private chat with
     // the bot is offered to the approval service as a platform receipt, but only when the lifeline
     // itself proved it (its secret, not the server's own re-forward, not a bypass or an unarmed
@@ -36443,7 +36448,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         adapter: 'telegram', senderId: String(fromUserId), chatId: String(req.body.sourceChatId), chatType: 'private',
         messageId: String(messageId),
         ...(typeof req.body.replyToMessageId === 'number' ? { replyToMessageId: String(req.body.replyToMessageId) } : {}),
-        text, senderIsBot: senderIsBot === true, forwarded: req.body.forwarded === true,
+        text, senderIsBot: senderIsBot === true, forwarded: notOwnWords,
         uniqueKey: `tg-update:${updateId}`,
         receivedAt: new Date().toISOString(), receivedBy: 'self',
       });
@@ -36470,7 +36475,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // An app message is recorded with forwarded UNKNOWN, so no durable-evidence
         // reader (standing authorization, verified-operator approvals) counts it.
         ...(!trust && telegramAlbum(req.body.albumId)),
-        forwarded: trust ? undefined : req.body.forwarded === true, ...answeredMessage(req.body.replyToMessageId, forwardedTopicName !== null, topicId),
+        forwarded: trust ? undefined : notOwnWords, ...answeredMessage(req.body.replyToMessageId, forwardedTopicName !== null, topicId),
         ...(trust ? { via: 'mobile-device' as const, deviceId: trust.deviceId, eventId: trust.eventId } : {}),
         ...(trust?.sender ? { senderRole: trust.sender.role, ...(trust.sender.person ? { senderPerson: trust.sender.person } : {}) } : {}),
       });
@@ -36489,12 +36494,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const telegramOwnerId = ctx.telegram?.getVerifiedOwner?.();
     const sourceChatId = Number(req.body.sourceChatId);
     const stopDestinationMatches = ctx.telegram?.matchesStopSource?.(sourceChatId, Number(topicId)) === true;
-    const stopSender = !trust && typeof text === 'string' && req.body.forwarded !== true && senderIsBot !== true
-      && req.body.viaBot !== true && senderChatId == null && senderBotId == null;
+    const stopSender = !trust && typeof text === 'string' && !notOwnWords;
     const resolvedStop = stopSender && stopDestinationMatches && (telegramOwnerId === undefined || Number(req.body.fromUserId) === telegramOwnerId)
       ? await resolveTelegramStopCommand(text, async () => ctx.telegram?.botIdentity?.() ?? null, ctx.telegram?.getCachedBotUsername?.())
       : { kind: 'message' as const, text };
-    const stopText = resolvedStop.kind === 'message' ? resolvedStop.text : null;
+    // A file without words from the person is never judged. With words the whole text is, so an exact word under a photo stays a caption.
+    const stopText = resolvedStop.kind === 'message' && fwdMedia.caption.trim() ? resolvedStop.text : null;
     const botIdentityUnavailable = resolvedStop.kind === 'bot-identity-unavailable';
     const exactStop = typeof stopText === 'string' && isExactStopMessage(stopText);
     const acknowledge = (reply: string) => withNotificationEnvelope(stampForwardResponse(),
@@ -36615,7 +36620,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           ? await ctx.chiefOfStaffLoop?.ownerOrder({ conversationKey: `telegram:${Number(topicId)}`, text: stopText, messageId: String(messageId ?? '') }) : null;
         const judged = await ownerOrderBeforeStop(order, async () => existing ? null : verifiedTelegramStopOwner && (exactStop || botIdentityUnavailable)
           ? { disposition: 'kill', method: 'fast-path', reason: 'Exact emergency command' }
-          : store && stopText !== null ? await ctx.sentinel?.decideInboundDisposition(stopText, Number(topicId), key, verifiedTelegramStopOwner) : null);
+          // The signed event identifies retries. Its synthetic message number locates the row logged above.
+          : store && stopText !== null ? await ctx.sentinel?.decideInboundDisposition(stopText, Number(topicId), key,
+            verifiedTelegramStopOwner || !!trust, trust ? String(messageId) : undefined) : null);
         const decision = judged.decision;
         possibleStop = judged.possibleStop;
         if (verifiedTelegramStopOwner && ctx.sentinel && (existing?.judge === 'maybe-stop'
@@ -36904,7 +36911,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         replyToMessageId: fwdReplyTo,
         // When it was written, not when it got here: one that waited is not newer than it is.
         at: Math.min(Date.now(), Date.parse(String(req.body.timestamp)) || Date.now()),
-        forwarded: req.body.forwarded === true,
+        forwarded: notOwnWords,
         fromOwnerApp: trust?.sender?.role === 'owner',
       });
       observeMatrixAcceptanceInbound({
@@ -37158,7 +37165,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           // prove a genuine lifeline-forwarded row is non-forwarded. An older
           // lifeline that omits the field reads as `false` here (it cannot send
           // a real forward through the legacy wire), which is the safe direction.
-          forwarded: req.body.forwarded === true,
+          forwarded: notOwnWords,
           // SEC-106 decision 6: the ledger copy, in process; ingress reconciles it and removes it.
           ...(ledgerLabel ? { ledgerSignedByAgent: ledgerLabel } : {}),
         },

@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-a-stop-in-the-app-is-judged-as-in-telegram",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T18:52:02.871Z",
+  "artifactPath": "upgrades/side-effects/group-a-stop-in-the-app-is-judged-as-in-telegram.md",
+  "artifactSha256": "60caa6f8066adb6dbc5148470be036896b7453d0939bfb7bdd7d4785e7567a99",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/AppConversationStore.ts",
+    "src/core/MessageSentinel.ts",
+    "src/core/appConversationPool.ts",
+    "src/core/emergencyStopJudge.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/server/forwardedInboundMedia.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/mobileSlackRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/lifeline-queue-notice-lifecycle.test.ts",
+    "tests/integration/app-conversations-pool.test.ts",
+    "tests/integration/mobile-native-conversations.test.ts",
+    "tests/integration/mobile-slack-from-app.test.ts",
+    "tests/integration/scope-accretion-routes.test.ts",
+    "tests/integration/telegram-forward-sentinel-intercept.test.ts",
+    "tests/integration/trust-account-path-routes.test.ts",
+    "tests/unit/emergency-stop-judge-routing.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It decides how the message of a person is understood, so two other sessions read the code, one of them the builder of the check for Telegram, and it is installed alone.",
+  "eli16Path": "upgrades/side-effects/a-stop-in-the-app-is-judged-as-in-telegram.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-stop-in-the-app-is-judged-as-in-telegram.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "678907cf54fd06e94759262e6473bc4299c782c582a7764959ebdec340495766",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T18:52:03.703Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

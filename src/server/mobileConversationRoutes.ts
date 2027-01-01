@@ -479,7 +479,7 @@ export interface MobileConversationRouteDeps {
    */
   slackConversations?: () => Array<{ id: number; title: string | null; lastActivity: string | null; lastPreview: string | null }> | null;
   /** The inbound classifier (pause / stop decisions after persist). */
-  sentinel?: { decideInboundDisposition(message: string, topicId?: number, messageKey?: string): Promise<{ disposition: string }> } | null;
+  sentinel?: { decideInboundDisposition(message: string, topicId?: number, messageKey?: string, useTelegramStopJudge?: boolean, history?: import('../core/emergencyStopJudge.js').StopHistory): Promise<{ disposition: string }> } | null;
   /** The pool fan-out (`?scope=pool`, §4.8). Absent ⇒ a pool read is this machine alone. */
   pool?: PoolReadCtx | null;
   /** The agent's current origin display bits (message-origin-all-platforms §5). Absent ⇒ all on. */
@@ -1714,7 +1714,8 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     }
     if (deps.sentinel && classifiedText) {
       try {
-        const d = await deps.sentinel.decideInboundDisposition(classifiedText, alias, `app:${key}:${messageId}`);
+        const d = await deps.sentinel.decideInboundDisposition(classifiedText, alias, `app:${key}:${messageId}`, true,
+          () => s.store.messagesBefore(msg, row => deps.pairing.mayReadStored(sender, key, row)));
         if (d.disposition === 'interrupt') s.pause(key); // the running step only; the message is delivered below
         if (d.disposition === 'kill' || d.disposition === 'pause') {
           if (!(await urgentRoute(d.disposition === 'kill' ? 'stop' : 'pause', d.disposition === 'kill' ? 'sentinel-kill' : 'sentinel-pause'))) return;

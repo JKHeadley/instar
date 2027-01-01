@@ -83,13 +83,14 @@ afterEach(() => {
 
 const secret = () => ensureLifelineIngressSecret(stateDir);
 let updateId = 1;
-function forward(text: string, o: { secret?: boolean; serverSelf?: boolean; chatType?: string; chatId?: number; replyTo?: number; updateId?: number } = {}) {
+function forward(text: string, o: { secret?: boolean; serverSelf?: boolean; chatType?: string; chatId?: number; replyTo?: number; updateId?: number; viaBot?: boolean } = {}) {
   let r = request(app).post('/internal/telegram-forward').set('Authorization', `Bearer ${AUTH}`);
   if (o.secret !== false) r = r.set(LIFELINE_SECRET_HEADER, secret());
   if (o.serverSelf) r = r.set(LIFELINE_INGRESS_CALLER_HEADER, LIFELINE_INGRESS_CALLER_SERVER_SELF);
   return r.send({
     topicId: 1, text, fromUserId: OWNER, fromFirstName: 'Owner', messageId: 9000 + updateId, updateId: o.updateId ?? updateId++,
     sourceChatType: o.chatType ?? 'private', sourceChatId: o.chatId ?? OWNER, senderIsBot: false,
+    ...(o.viaBot ? { viaBot: true } : {}),
     ...(o.replyTo !== undefined ? { replyToMessageId: o.replyTo } : {}), lifelineVersion: VERSION,
   });
 }
@@ -128,6 +129,17 @@ describe('trust account path over HTTP', () => {
     expect(refused.body.message).toContain('conversation that raised');
     const approved = await forward(`approve ${code}`, { replyTo: card.messageId });
     expect(approved.body.trustAccountPath).toBe('approved');
+  });
+
+  it('checks message origin for account acceptance and approval', async () => {
+    const r = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).send({ change });
+    expect(r.status).toBe(202);
+    expect((await forward(statement, { viaBot: true })).body.trustAccountPath).toBeUndefined();
+    expect((await forward(statement)).body.trustAccountPath).toBe('acceptance-recorded');
+    const card = sent.find((m) => m.text.includes('reply to this message with: approve'))!;
+    const code = /approve ([0-9A-Z]{6})/.exec(card.text)![1];
+    expect((await forward(`approve ${code}`, { replyTo: card.messageId, viaBot: true })).body.trustAccountPath).toBeUndefined();
+    expect((await forward(`approve ${code}`, { replyTo: card.messageId })).body.trustAccountPath).toBe('approved');
   });
 
   it('allows a restarted session in the same topic and refuses calls without a conversation', async () => {
