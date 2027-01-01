@@ -13,6 +13,8 @@ import {
   JobResultTriage, evaluateFloor, triageEvidenceFor, isBareRun, reasonSetOf, buildScriptTriageConfigGetter,
   buildTriageProviders, readTriageAudit, TRIAGE_TOOLS, type ScriptTriageConfig, type TriageSchedulerPort, type ProjectedSessionEnd,
 } from '../../src/scheduler/JobResultTriage.js';
+import { createJobTriagePoolFetcher, poolHasRecentTriageSession } from '../../src/server/jobTriageRoutes.js';
+import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
 import { JobTriageStateStore } from '../../src/scheduler/JobTriageStateStore.js';
 import { JobTriageBackupCheck } from '../../src/scheduler/JobTriageBackupCheck.js';
 import type { ScriptRunContext } from '../../src/scheduler/scriptRunObservers.js';
@@ -78,7 +80,7 @@ interface Harness {
   clock: { t: number };
 }
 
-function makeHarness(dir: string, o: { cfg?: ScriptTriageConfig; key?: string | null; apiKey?: boolean; admission?: () => string | null; pool?: () => Promise<boolean | null>; singleMachine?: boolean; episode?: (c: ScriptRunContext) => string | undefined; random?: () => number } = {}): Harness {
+function makeHarness(dir: string, o: { cfg?: ScriptTriageConfig; key?: string | null; apiKey?: boolean; admission?: () => string | null; pool?: (key: string, since: number) => Promise<boolean | null>; singleMachine?: boolean; episode?: (c: ScriptRunContext) => string | undefined; random?: () => number } = {}): Harness {
   const spawns: Harness['spawns'] = [];
   const jevBodies: Harness['jevBodies'] = [];
   const attention: Harness['attention'] = [];
@@ -507,10 +509,30 @@ describe('JobResultTriage', () => {
   });
 
   it('the pool cooldown suppresses; a failing pool read falls back to the local check', async () => {
-    const h = makeHarness(dir, { pool: async () => true });
+    const calls: string[] = [];
+    const signed = vi.fn(async () => ({ ok: false, status: 403 }));
+    installPoolRouteGet(signed);
+    const fetchPool = createJobTriagePoolFetcher({
+      resolvePeerUrls: () => [{ machineId: 'near', url: 'http://127.0.0.1' }, { machineId: 'far', url: 'http://far.invalid' }],
+      fetchPeer: async (peer, target) => {
+        calls.push(peer.machineId + target);
+        return Response.json({ cooldowns: { [condition]: new Date(since).toISOString() }, sessions: [] });
+      },
+    });
+    let condition = '';
+    let since = 0;
+    const h = makeHarness(dir, { pool: (key, at) => {
+      condition = key;
+      since = at;
+      return poolHasRecentTriageSession(fetchPool, key, at);
+    } });
     h.setJev(() => new Response(JSON.stringify(jevReply(0.95)), { status: 200 }));
-    await feed(h, ctx({ p: { summary: 'x', anomalies: [recov] } }));
-    expect(h.spawns).toHaveLength(0);
+    try {
+      await feed(h, ctx({ p: { summary: 'x', anomalies: [recov] } }));
+      expect(calls).toEqual(['near/jobs/triage']);
+      expect(signed).not.toHaveBeenCalled();
+      expect(h.spawns).toHaveLength(0);
+    } finally { installPoolRouteGet(null); }
     const f = makeHarness(fs.mkdtempSync(path.join(dir, 'pf-')), { pool: async () => { throw new Error('peer down'); } });
     f.setJev(() => new Response(JSON.stringify(jevReply(0.95)), { status: 200 }));
     await feed(f, ctx({ p: { summary: 'x', anomalies: [recov] } }));

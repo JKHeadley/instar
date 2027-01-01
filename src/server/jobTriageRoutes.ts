@@ -15,7 +15,7 @@ import type { JobSupervisionStore, SupervisionAttempt } from '../scheduler/JobSu
 import { isSideRun, type JobRunHistory } from '../scheduler/JobRunHistory.js';
 import { jobSupervisionRolloutState, type JobSupervisionRolloutState } from '../scheduler/JobSupervisionRollout.js';
 import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from './peerUrlGuard.js';
-import { poolPeerFetch, type PoolPeerTarget, type RopeResultRecorder } from './poolPeerFetch.js';
+import { readPoolDisplay, poolPeerFetch, type PoolPeerTarget, type RopeResultRecorder } from './poolPeerFetch.js';
 
 export interface PoolFanOutResult {
   results: Array<{ machineId: string; machineNickname?: string; body: unknown }>;
@@ -146,15 +146,17 @@ export function createJobTriagePoolFetcher(deps: {
     const dial = deps.fetchPeer ?? ((peer, route, init) => poolPeerFetch(deps.recordRopeResult, peer, route, init));
     for (let i = 0; i < peers.length; i += 4) {
       await Promise.all(peers.slice(i, i + 4).map(async peer => {
-        if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: (peer.kind ?? 'last-known-url') as PeerEndpointKind }).ok) {
+        const cooldown = pathWithQuery === '/jobs/triage';
+        if (cooldown && !isPeerUrlAllowedForCredentials({ url: peer.url, kind: (peer.kind ?? 'last-known-url') as PeerEndpointKind }).ok) {
           failed.push({ machineId: peer.machineId, reason: 'url-rejected' }); return;
         }
         try {
-          const response = await dial(peer, pathWithQuery, {
-            headers: { Authorization: `Bearer ${deps.authToken ?? ''}` },
-            signal: AbortSignal.timeout(2_000),
-            redirect: 'manual',
+          const signal = AbortSignal.timeout(2_000);
+          const direct = () => dial(peer, pathWithQuery, {
+            headers: { Authorization: `Bearer ${deps.authToken ?? ''}` }, signal, redirect: 'manual',
           });
+          const response = cooldown ? await direct() : await readPoolDisplay(peer, pathWithQuery, signal, direct);
+          if (!response) { failed.push({ machineId: peer.machineId, reason: 'url-rejected' }); return; }
           if (!response.ok) { failed.push({ machineId: peer.machineId, reason: `http-${response.status}` }); return; }
           const bodyText = await response.text();
           if (Buffer.byteLength(bodyText) > 2 * 1024 * 1024) { failed.push({ machineId: peer.machineId, reason: 'truncated' }); return; }

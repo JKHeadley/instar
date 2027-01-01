@@ -14,8 +14,7 @@
 import { operatorError } from '../core/storageMachineName.js';
 import type { Router, Request, Response as ExpressResponse } from 'express';
 import { JobCostReport, JobCostBaselineFrozenError, type JobCostReportOutput, type TokenCounts } from '../scheduler/JobCostReport.js';
-import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from './peerUrlGuard.js';
-import { poolPeerFetch, type PoolPeerTarget, type RopeResultRecorder } from './poolPeerFetch.js';
+import { readPoolDisplay, poolPeerFetch, type PoolPeerTarget, type RopeResultRecorder } from './poolPeerFetch.js';
 
 export interface JobCostRoutesDeps {
   /** Null → both routes answer 503 (the report could not be constructed here). */
@@ -130,15 +129,13 @@ export function mountJobCostRoutes(router: Router, deps: JobCostRoutesDeps): voi
     for (let i = 0; i < peers.length; i += 4) {
       await Promise.all(peers.slice(i, i + 4).map(async (p) => {
         if (Date.now() - started > POOL_DEADLINE_MS) { failed.push({ machineId: p.machineId, reason: 'deadline' }); return; }
-        if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: (p.kind ?? 'last-known-url') as PeerEndpointKind }, deps.peerUrlAllowlist).ok) {
-          failed.push({ machineId: p.machineId, reason: 'url-rejected' }); return;
-        }
         try {
-          const response = await dial(p, `/jobs/cost?sinceDays=${sinceDays}&scope=local`, {
-            headers: { Authorization: `Bearer ${deps.authToken ?? ''}` },
-            signal: AbortSignal.timeout(PEER_TIMEOUT_MS),
-            redirect: 'manual',
-          });
+          const target = `/jobs/cost?sinceDays=${sinceDays}&scope=local`;
+          const signal = AbortSignal.timeout(PEER_TIMEOUT_MS);
+          const response = await readPoolDisplay(p, target, signal, () => dial(p, target, {
+            headers: { Authorization: `Bearer ${deps.authToken ?? ''}` }, signal, redirect: 'manual',
+          }), deps.peerUrlAllowlist);
+          if (!response) { failed.push({ machineId: p.machineId, reason: 'url-rejected' }); return; }
           if (response.status === 404) { failed.push({ machineId: p.machineId, reason: 'unsupported' }); return; }
           if (!response.ok) { failed.push({ machineId: p.machineId, reason: `http-${response.status}` }); return; }
           const text = await response.text();
