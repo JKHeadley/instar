@@ -41,7 +41,10 @@
  * which had none, failed its first case the same way at 32.7s (run 49192203639, node
  * 20 shard 3/4) and its five later cases passed in 1-2s. Doing it here covers every
  * file that joins the lane, including ones written later. The warm-up fits inside the
- * hook's existing budget and is skipped when too little is left; a warm-up browser that
+ * hook's existing budget and is skipped when too little is left. A process that a closed
+ * warm-up browser leaves behind on its private profile is ended: a starting Chrome can hang
+ * with a copy of itself that never becomes a program of its own, and closing ends only the
+ * browser (2026-12-31, one whole run red without a failed case). A warm-up browser that still
  * cannot be confirmed gone (no process left using its profile) stops the file and keeps the lane
  * until its process exits.
  */
@@ -193,6 +196,8 @@ export const CHROME_WARMUP_MS = 90_000;
 export const CHROME_WARMUP_CLEANUP_MS = 20_000;
 /** A warm-up left with less than this for the start itself is skipped, not attempted. */
 export const CHROME_WARMUP_MIN_WORK_MS = 10_000;
+/** How long processes of a closed warm-up browser may take to leave its profile before they are ended. */
+export const CHROME_WARMUP_LEFTOVER_MS = 2_000;
 /** Left unused at the end of the lane hook's budget. */
 export const CHROME_WARMUP_HOOK_MARGIN_MS = 5_000;
 
@@ -229,6 +234,8 @@ export interface WarmChromeOptions {
    * ChromeCdpReloginBrowser.close() does not report whether its child exited.
    */
   processesUsing?: (dir: string, timeoutMs: number) => number[] | null;
+  /** Ends processes for good. Only given processes that use the warm-up's own private profile. */
+  endProcesses?: (pids: number[]) => void;
   /** The whole warm-up, cleanup included, from the call. Defaults to CHROME_WARMUP_MS. */
   timeoutMs?: number;
   cleanupMs?: number;
@@ -284,6 +291,12 @@ function psProcessesUsing(dir: string, timeoutMs: number): number[] | null {
     if (at >= 0 && (at + flag.length === cmd.length || cmd[at + flag.length] === ' ')) pids.push(Number(m[1]));
   }
   return pids;
+}
+
+function endForGood(pids: number[]): void {
+  for (const pid of pids) {
+    try { process.kill(pid, 'SIGKILL'); } catch { /* @silent-fallback-ok — already gone; the next look at the profile decides */ }
+  }
 }
 
 /**
@@ -349,11 +362,14 @@ export async function warmChrome(o: WarmChromeOptions = {}): Promise<WarmChromeR
     if (closed.state !== 'ok') confirmed = false;
   }
   if (confirmed && dir) {
-    // The exit proof: no process may still be using the warm-up's private profile.
+    // The exit proof: no process may still be using the warm-up's private profile. The browser is
+    // closed, so whatever stays on that profile is a leftover of it and is ended.
+    const endAt = Date.now() + CHROME_WARMUP_LEFTOVER_MS;
     for (;;) {
       const left = processesUsing(dir, Math.min(5_000, deadline - Date.now()));
       if (left !== null && left.length === 0) break;
       if (left === null || Date.now() + 100 >= deadline) { confirmed = false; break; }
+      if (Date.now() >= endAt) (o.endProcesses ?? endForGood)(left);
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }

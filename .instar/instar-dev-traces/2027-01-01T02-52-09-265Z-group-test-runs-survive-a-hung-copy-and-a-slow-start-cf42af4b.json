@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-test-runs-survive-a-hung-copy-and-a-slow-start",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T02:52:09.265Z",
+  "artifactPath": "upgrades/side-effects/group-test-runs-survive-a-hung-copy-and-a-slow-start.md",
+  "artifactSha256": "8784d92f1c590bc1c83dc94a969e57a1e1ce70aff7501a5ff699501fe55d5a39",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "tests/e2e/windows-desktop-local-transport-smoke.mjs",
+    "tests/setup/browserLane.ts",
+    "tests/unit/browser-lane.test.ts",
+    "tests/unit/crossModelReviewer-piece3.test.ts",
+    "tests/unit/feedback-readiness-authority-proposal.test.ts",
+    "tests/unit/windows-desktop-smoke-probe.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections of our own tests. One ends programs of the same user that still use the private folder a test browser has just made, found by the exact folder and never by the name of the program. The other gives three program starts in tests more time. No secret store is touched, nothing of a user is deleted, and nobody gets a new authority.",
+  "eli16Path": "upgrades/side-effects/test-runs-survive-a-hung-copy-and-a-slow-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-test-runs-survive-a-hung-copy-and-a-slow-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1234e12cea40b2804fbd2a67a7fe321d0ac265affe9e619de997087d9822d624",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T02:52:09.641Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One look more at the end of a test browser and a longer limit in three tests."
+  }
+}

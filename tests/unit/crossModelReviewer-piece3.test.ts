@@ -25,11 +25,12 @@
  * never re-probes the host).
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import {
   detectGeminiReviewer,
   detectAllCrossModelReviewers,
@@ -481,9 +482,8 @@ describe('geminiReviewer registry entry', () => {
     'on %s the astra feedback read runs and is recorded on %s (gpt-6.3-astra needs 0.177.1)', async (versionLine, expected) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astra63-codex-review-'));
     const bin = path.join(dir, 'codex');
-    fs.writeFileSync(bin, `#!/bin/sh\necho "${versionLine}"\n`, { mode: 0o755 });
+    writeStandInScript(bin, `#!/bin/sh\necho "${versionLine}"\n`);
     const codexEntry = SUPPORTED_REVIEWER_FRAMEWORKS.find((f) => f.id === 'codex-cli')!;
-    vi.stubEnv('INSTAR_CODEX_VERSION_PROBE_SCALE', '5');
     try {
       let invokedModel: unknown;
       const r = await codexEntry.review({
@@ -495,7 +495,6 @@ describe('geminiReviewer registry entry', () => {
       expect(invokedModel).toBe(expected);
       expect(r).toMatchObject({ status: 'ok', model: expected });
     } finally {
-      vi.unstubAllEnvs();
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/crossModelReviewer-piece3.test.ts:astra63-cleanup' });
     }
   });
@@ -504,9 +503,8 @@ describe('geminiReviewer registry entry', () => {
     'on a Codex CLI below 0.166.0 the %s feedback read runs and is recorded on %s', async (override, older) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'old-codex-review-'));
     const bin = path.join(dir, 'codex');
-    fs.writeFileSync(bin, '#!/bin/sh\necho "codex-cli 0.165.0"\n', { mode: 0o755 });
+    writeStandInScript(bin, '#!/bin/sh\necho "codex-cli 0.165.0"\n');
     const codexEntry = SUPPORTED_REVIEWER_FRAMEWORKS.find((f) => f.id === 'codex-cli')!;
-    vi.stubEnv('INSTAR_CODEX_VERSION_PROBE_SCALE', '5');
     try {
       let invokedModel: unknown;
       const r = await codexEntry.review({
@@ -518,7 +516,6 @@ describe('geminiReviewer registry entry', () => {
       expect(invokedModel).toBe(older);
       expect(r).toMatchObject({ status: 'ok', model: older });
     } finally {
-      vi.unstubAllEnvs();
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/crossModelReviewer-piece3.test.ts:old-cli-cleanup' });
     }
   });
