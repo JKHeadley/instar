@@ -38,7 +38,7 @@ import { topicNameMap } from './topic-names.js';
 import { renderInside } from './inside.js';
 import { renderFiles } from './files.js';
 import { renderContext } from './context.js';
-import { renderSessions } from './sessions.js';
+import { forgetSessionInputs, renderSessions } from './sessions.js';
 import { renderMaturation, maturationTile } from './maturation-board.js';
 import { renderProjectMetrics } from './project-metrics.js';
 import { renderIdeas, ideasTile } from './ideas.js';
@@ -213,7 +213,7 @@ function signedOutElsewhere(message = 'You were signed out in another tab. Unloc
   token = '';
   controller?.dispose();
   lifecycle.dispose();
-  forgetCardProof(); forgetDrafts();
+  forgetCardProof(); forgetDrafts(); forgetSessionInputs();
   net.clear();
   if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
   refreshCurrent = null;
