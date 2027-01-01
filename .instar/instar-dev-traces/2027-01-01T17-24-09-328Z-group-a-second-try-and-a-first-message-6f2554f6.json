@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-a-second-try-and-a-first-message",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T17:24:09.328Z",
+  "artifactPath": "upgrades/side-effects/group-a-second-try-and-a-first-message.md",
+  "artifactSha256": "b151efaae08a452462a4efc07138ab1d7cb00f4bcb17e64b585235dd6c778951",
+  "coveredFiles": [
+    "scripts/install-windows-desktop-companion.mjs",
+    "src/core/SessionManager.ts",
+    "src/core/preparedDeliveryOrder.ts",
+    "tests/unit/codex-person-before-letters.test.ts",
+    "tests/unit/windows-desktop-installer-retry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections at a start. The first lets the installer of the Windows desktop helper try again, three times at most, under the lock it already holds. It cannot grant a look at the screen. The second ties the first message of a Codex conversation to its transcript in time. Neither reads a sign-in nor opens a secret store, no right is given, and nothing is typed over a text that stands in the input line.",
+  "eli16Path": "upgrades/side-effects/a-second-try-and-a-first-message.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-second-try-and-a-first-message.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "78537867589c07334765290a7abcb6c8199fb0c685379e48cc45006d088d416d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T17:24:09.669Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The installer pauses two and then six seconds between its tries and ends after the third."
+  }
+}
