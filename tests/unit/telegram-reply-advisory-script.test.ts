@@ -363,12 +363,13 @@ describe('send failure outcome contract', () => {
     expect(row.trim()).toBe("[('queued', 0, 0)]");
   });
 
-  it('curl failure after the request began → exits 0 with AMBIGUOUS and does not enqueue', async () => {
-    const { stdout, stderr } = await runScript({
+  it('curl failure after the request began → exits 2 with AMBIGUOUS and does not enqueue', async () => {
+    const { code, stdout, stderr } = await runScript({
       env: AUTOMATED_ENV,
       text: 'Your weekly check finished — all clear.',
       curl: { preflightBody: '{"advisories":[]}', sendExit: 52 },
-    });
+    }).catch((error: { code: number; stdout: string; stderr: string }) => error) as { code?: number; stdout: string; stderr: string };
+    expect(code).toBe(2);
     expect(stdout).toContain('AMBIGUOUS: no HTTP outcome — hold pending authoritative receipt/outbox resolution');
     expect(stderr).toContain('AMBIGUOUS: Telegram relay transport ended without an HTTP outcome (curl 52).');
     const dbPath = path.join(dir, '.instar', 'state', 'pending-relay.echo.sqlite');

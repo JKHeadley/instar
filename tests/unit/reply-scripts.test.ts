@@ -140,7 +140,7 @@ describe('reply scripts — HTTP 408 handling (ambiguous-outcome)', () => {
         const target = script.startsWith('whatsapp') ? '12345@s.whatsapp.net' : '42';
         const result = await runScript(script, [target], mock.port, 'hello from test\n');
 
-        expect(result.status).toBe(script === 'slack-reply.sh' ? 1 : 0);
+        expect(result.status).toBe({ 'telegram-reply.sh': 2, 'slack-reply.sh': 1 }[script] ?? 0);
         // stderr must loudly warn — the agent reads this to decide whether to retry.
         expect(result.stderr.toLowerCase()).toMatch(/ambiguous|timeout|do not retry|verify/);
       });

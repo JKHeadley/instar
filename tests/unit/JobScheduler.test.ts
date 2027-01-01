@@ -1027,6 +1027,21 @@ describe('JobScheduler', () => {
       expect(project.state.getJobState('script-job')).toMatchObject({ lastResult: 'failure', pendingRetry: { attempt: 1, reason: 'error' } });
     });
 
+    it.each([
+      ['AMBIGUOUS (HTTP 408): outcome unknown', undefined],
+      ['HELD — not delivered yet. The server will deliver it itself.', undefined],
+      ['Failed (HTTP 500)', { attempt: 1, reason: 'error' }],
+    ])('runs a failed script again unless its message may have arrived: %s', async (line, pendingRetry) => {
+      jobsFile = scriptJobsFile(`echo "${line}"; exit 2`);
+      createScheduler();
+      scheduler.start();
+      await scheduler.triggerJob('script-job', 'test');
+      await waitFor(() => project.state.getJobState('script-job')?.lastResult === 'failure');
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (pendingRetry) expect(project.state.getJobState('script-job')?.pendingRetry).toMatchObject(pendingRetry);
+      else expect(project.state.getJobState('script-job')?.pendingRetry).toBeUndefined();
+    });
+
     it('records failure when a script only prints operation timed out and exits 1', async () => {
       jobsFile = scriptJobsFile('echo "operation timed out" >&2; exit 1');
       createScheduler();
