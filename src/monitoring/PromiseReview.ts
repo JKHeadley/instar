@@ -187,7 +187,7 @@ export interface PromiseReviewDeps {
 const SLIM_FIELDS = [
   'id', 'type', 'createdAt', 'topicId', 'source', 'owner', 'blockedOn', 'externalKey',
   'hardDeadlineAt', 'nextUpdateDueAt', 'checkInAt', 'priority', 'priorityReason', 'everHigh',
-  'lastReviewedAt', 'reviewCount', 'supersededBy', 'duplicateCandidateOf', 'prioritySetAt', 'prioritySetBy', 'sourceMessageId', 'askedMessageId', 'reviewDateAt', 'reviewDateCount', 'personWasTold', 'reopenedAt', 'reopenReason', 'reopenCount',
+  'lastReviewedAt', 'reviewCount', 'supersededBy', 'duplicateCandidateOf', 'prioritySetAt', 'prioritySetBy', 'sourceMessageId', 'askedMessageId', 'answersMessages', 'reviewDateAt', 'reviewDateCount', 'personWasTold', 'reopenedAt', 'reopenReason', 'reopenCount',
 ] as const;
 const SLIM_TEXT = ['userRequest', 'agentResponse', 'behavioralRule', 'priorityReason', 'reopenReason', 'reviewDateReason'] as const;
 
@@ -282,11 +282,11 @@ export class PromiseReview {
    * The server checks that a named message exists in THIS conversation and who wrote it; what it means is the review's word.
    */
   private giveUpRefusal(row: Commitment, d: ReviewDecision): { refusal: string; told?: true; askedMessageId?: string } | null {
-    if (typeof row.topicId !== 'number' || row.order || row.relatedAgent) return null;
+    if (!row.answersMessages?.length && (typeof row.topicId !== 'number' || row.order || row.relatedAgent)) return null;
     const find = (ref: string | undefined) => this.findIn(row, ref);
     if (this.ownerEndedIt(row, d.evidenceRef)) return null;
     const needsWord = 'request-needs-proof-or-word';
-    if (row.sourceMessageId || row.askedMessageId) return { refusal: needsWord };
+    if (row.sourceMessageId || row.askedMessageId || row.answersMessages?.length) return { refusal: needsWord };
     // The mark stays, so it is set only on a message of ours that stands in this conversation.
     if (d.origin === 'told' || row.personWasTold) return { refusal: 'told-is-not-given-up', ...(d.origin === 'told' && find(d.originMessage)?.fromAgent ? { told: true as const } : {}) };
     if (d.origin === 'asked') return find(d.originMessage)?.fromOwner ? { refusal: needsWord, askedMessageId: d.originMessage } : { refusal: 'origin-message-not-found' };
@@ -537,7 +537,7 @@ export class PromiseReview {
         if (!(day > atMs && day <= atMs + REDATE_MAX_DAYS * DAY_MS)) { refuse('redate-needs-day-ahead', row); continue; }
         if (reason.length < MIN_REASON) { refuse('redate-needs-reason', row); continue; }
         const [missing, who] = [d.missing, d.who].map((x) => (typeof x === 'string' ? x.trim() : ''));
-        if ((row.sourceMessageId || row.askedMessageId) && (row.reviewDateCount ?? 0) >= 1 && (missing.length < MIN_REASON || who.length < 3)) { refuse('second-date-needs-missing-and-who', row); continue; }
+        if ((row.sourceMessageId || row.askedMessageId || row.answersMessages?.length) && (row.reviewDateCount ?? 0) >= 1 && (missing.length < MIN_REASON || who.length < 3)) { refuse('second-date-needs-missing-and-who', row); continue; }
         planned.push({ plan: { d: { ...d, reason: [reason, missing && `missing: ${missing}`, who && `who: ${who}`].filter(Boolean).join('; '), date: new Date(day).toISOString(), evidence, evidenceRef: ref }, row }, result: { id, action, outcome: 'applied' }, before: row });
         continue;
       }
