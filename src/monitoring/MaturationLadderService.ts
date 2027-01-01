@@ -116,6 +116,8 @@ export interface LadderFeatureView {
   /** What a config move would write, and what is there now. */
   move: null | { kind: string; set?: Record<string, unknown>; from?: Record<string, unknown>; restartNeeded?: boolean };
   lastMove: { moveId: string; at: string; action: string } | null;
+  /** First day the class decision was due, in UTC. */
+  reviewDueOn?: string;
   stuckDays: number | null;
   stuck: 'stuck-ready' | 'stuck-blind' | 'stuck-rare' | null;
 }
@@ -171,6 +173,43 @@ function readPath(obj: unknown, dotted: string): unknown {
   return dotted.split('.').reduce<unknown>((acc, k) => (acc && typeof acc === 'object' ? (acc as Record<string, unknown>)[k] : undefined), obj);
 }
 
+function governorId(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 100) return null;
+  const id = value.trim().replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/_/g, '-').toLowerCase();
+  return /^[a-z0-9]+(-[a-z0-9]+)*$/.test(id) ? id : null;
+}
+
+function addGovernorReviews(out: LadderFeatureView[], waits: Map<string, number>, live: Record<string, unknown>, now: number): void {
+  const today = Math.floor(now / DAY_MS);
+  const due = new Map(waits);
+  const dates = readPath(live, 'maturation.ladder.governorReviewDates');
+  // A scheduled decision survives rotation of the original audit record.
+  if (dates && typeof dates === 'object' && !Array.isArray(dates)) {
+    for (const [name, value] of Object.entries(dates)) {
+      const id = governorId(name);
+      if (!id || name !== id && Object.hasOwn(dates, id)) continue;
+      const time = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(value) : NaN;
+      const valid = Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
+      due.set(id, valid ? time : waits.get(id) ?? now);
+    }
+  }
+  const existing = new Set(out.flatMap(f => [f.id, ...f.aliases]));
+  for (const [id, time] of due) {
+    const key = 'intelligence.selfActionGovernor.' + id;
+    const days = today - Math.floor(time / DAY_MS);
+    if (days < 0 || existing.has(key) || readPath(live, 'intelligence.selfActionGovernor.classes.' + id + '.mode') === 'enforce') continue;
+    const reviewDueOn = new Date(time).toISOString().slice(0, 10);
+    out.push({
+      id: key, subject: 'governor-review-' + id, aliases: [], title: 'Review ' + id,
+      reviewDueOn, because: 'A decision is due for the review dated ' + reviewDueOn + ' (UTC).',
+      state: 'review-due', rung: 'dry-run', next: null, final: 'default-on', risk: 'sensitive',
+      flagPath: null, flagMissing: false, rare: false, move: null, lastMove: null,
+      tracking: { state: 'measured', plan: 'Review enforcement with the authorized decision maker. To continue observing, set maturation.ladder.governorReviewDates.' + id + ' to the next UTC review date (YYYY-MM-DD).' },
+      soak: { days: 0, needed: 0 }, metrics: [], passing: 0, total: 0, stuck: null, stuckDays: days,
+    });
+  }
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a ?? ABSENT) === JSON.stringify(b ?? ABSENT);
 }
@@ -195,6 +234,7 @@ export class MaturationLadderService {
   private configReadable = true;
   private readonly now: () => number;
   private readonly auditPath: string;
+  private governorWaits = new Map<string, number>();
 
   constructor(private readonly deps: MaturationLadderDeps) {
     this.now = deps.now ?? (() => Date.now());
@@ -349,7 +389,23 @@ export class MaturationLadderService {
     }
     const readings = new Map<string, Omit<MetricReading, 'metric'>>();
     const afterReadings = new Map<string, Omit<MetricReading, 'metric'>>();
-    await this.readInto(current, readings, now);
+    // The governor writes transitions, not one row per day. Keep the first
+    // observation of each class since its last mode change, even across restarts.
+    const waits = new Map<string, number>();
+    const audit: JsonlQuery = {
+      key: 'governor-reviews', sinceMs: 0, direction: 'at-least',
+      ref: { file: '.instar/logs/self-action-governor-audit.jsonl', value: 'count', timeField: 'ts' },
+      onMatch(row, when) {
+        if (when > now) return;
+        const id = governorId(row.controllerId);
+        if (!id) return;
+        if (row.type === 'class-enforce-flip') waits.delete(id);
+        if (row.type === 'observe-limbo') waits.set(id, Math.min(when, waits.get(id) ?? when));
+      },
+    };
+    await this.readInto(current, readings, now, audit);
+    if (readings.get(audit.key)?.value != null) this.governorWaits = waits;
+    readings.delete(audit.key);
     await this.readInto(after, afterReadings, now);
     this.readings = readings;
     this.afterMoveReadings = afterReadings;
@@ -361,8 +417,9 @@ export class MaturationLadderService {
     items: Array<{ key: string; m: LadderMetric; sinceMs: number; rare?: boolean }>,
     out: Map<string, Omit<MetricReading, 'metric'>>,
     now: number,
+    audit?: JsonlQuery,
   ): Promise<void> {
-    const queries: JsonlQuery[] = [];
+    const queries: JsonlQuery[] = audit ? [audit] : [];
     const entryRare = new Map<string, boolean>();
     for (const { key, rare } of items) entryRare.set(key, rare === true);
     let guards: Map<string, string> | null = null;
@@ -475,7 +532,8 @@ export class MaturationLadderService {
 
   features(): LadderFeatureView[] {
     const now = this.now();
-    if (this.viewCache && now - this.viewCache.at < VIEW_CACHE_MS) return this.viewCache.features;
+    if (this.viewCache && now - this.viewCache.at < VIEW_CACHE_MS
+        && Math.floor(now / DAY_MS) === Math.floor(this.viewCache.at / DAY_MS)) return this.viewCache.features;
     const live = this.deps.readLiveConfig();
     const rows = this.deps.d7?.evaluations(now - 62 * DAY_MS) ?? [];
     const bySubject = new Map<string, EvaluationRow[]>();
@@ -555,6 +613,8 @@ export class MaturationLadderService {
         stuck,
       });
     }
+    // Review rows have no registry action or automatic promotion.
+    if (live && !this.registryError) addGovernorReviews(out, this.governorWaits, live, now);
     // A composed flag moves with its parent, so it shows the parent's state.
     const byId = new Map(out.map(f => [f.id, f]));
     for (const f of out) {

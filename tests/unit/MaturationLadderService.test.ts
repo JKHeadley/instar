@@ -430,3 +430,52 @@ describe('the post-move watch survives a restart', () => {
     expect(seen[0].from).toBeNull();
   });
 });
+
+describe('governor review dates', () => {
+  const key = 'intelligence.selfActionGovernor.age-kill-backoff';
+  it('keeps the first outstanding day across repeats and resets on a mode change', async () => {
+    const { svc, state, projectDir } = make({ now: Date.parse('2026-03-01') });
+    const logs = path.join(projectDir, '.instar/logs');
+    fs.mkdirSync(logs, { recursive: true });
+    const audit = path.join(logs, 'self-action-governor-audit.jsonl');
+    const record = (ts: string, controllerId: string, type = 'observe-limbo') =>
+      fs.appendFileSync(audit, JSON.stringify({ ts, type, controllerId }) + '\n');
+    record('2026-01-01', 'ageKillBackoff');
+    record('2026-01-02', 'age_kill_backoff', 'class-enforce-flip');
+    record('2026-02-01', 'age-kill-backoff');
+    record('2026-02-02', 'ageKillBackoff');
+    record('2026-04-01', 'other');
+    record('2026-01-01', 'another', 'admit');
+    await svc.refresh();
+    const reviews = () => svc.features().filter(f => f.reviewDueOn);
+    expect(reviews()).toHaveLength(1);
+    expect(reviews()[0]).toMatchObject({ id: key, stuckDays: 28, reviewDueOn: '2026-02-01', move: null });
+    state.config.intelligence = { selfActionGovernor: { classes: { 'age-kill-backoff': { mode: 'enforce' } } } };
+    await svc.refresh();
+    expect(reviews()).toHaveLength(0);
+    delete state.config.intelligence;
+    record('2026-02-20', 'age-kill-backoff', 'class-enforce-flip');
+    await svc.refresh();
+    expect(reviews()).toHaveLength(0);
+    expect(state.writes).toEqual([]);
+  });
+
+  it('shows a scheduled review at midnight even after rotation and rests when deferred again', async () => {
+    const { svc, state } = make({ now: Date.parse('2026-01-31T23:59:59Z') });
+    const dates = { 'age-kill-backoff': '2026-02-01', ageKillBackoff: '2026-01-01' };
+    state.config.maturation = { ladder: { governorReviewDates: dates } };
+    await svc.refresh();
+    const reviews = () => svc.features().filter(f => f.id === key);
+    expect(reviews()).toHaveLength(0);
+    state.now += 1000;
+    expect(reviews()).toHaveLength(1);
+    expect(reviews()[0]).toMatchObject({ reviewDueOn: '2026-02-01', stuckDays: 0 });
+    dates['age-kill-backoff'] = '2026-03-01';
+    await svc.refresh();
+    expect(reviews()).toHaveLength(0);
+    dates['age-kill-backoff'] = '2026-02-30';
+    await svc.refresh();
+    expect(reviews()[0]).toMatchObject({ reviewDueOn: '2026-02-01' });
+    expect(state.commitments).toEqual([]);
+  });
+});

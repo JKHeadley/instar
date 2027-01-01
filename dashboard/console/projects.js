@@ -11,6 +11,8 @@ import { projectsView, projectDelay, milestonesView, milestoneCheck, appPath, ap
 import { sendPageAct, PAGE_SIGN_IN } from './owner-send.js';
 import { requestId } from './conversation-write-continuity.js';
 
+import { watchRequests } from './project-requests.js';
+
 const DONE_MARK = { pass: '✓', fail: '✗', unknown: '·', waiting: '○' };
 /** One sign per state, told apart by its shape as well as its colour; the state's words stand beside it (read aloud on a phone). */
 const STATE_MARK = { 'waiting-on-you': '!', 'stopped-retrying': '■', stalled: '×', drifting: '~', 'claims-done': '◐', moving: '→', quiet: '○', paused: '‖', done: '✓' };
@@ -390,7 +392,7 @@ function projectRow(p, ctx) {
         p.doneItems.map((i) => el('li', { class: `done-${i.mark}` }, el('span', { class: 'done-mark', 'aria-hidden': 'true', text: DONE_MARK[i.mark] }), el('span', { text: ` ${i.text}` }),
           i.words ? el('span', { class: 'need-sub', text: ` · ${i.words}` }) : null,
           i.measured ? measuredDetail(i.measured) : null))) : null,
-      p.cards.length ? el('ul', { class: 'project-cards', 'aria-label': 'Cards' }, p.cards.map(cardLine)) : el('p', { class: 'need-sub', text: 'No cards yet.' }),
+      p.cards.length ? el('ul', { class: 'project-cards', 'aria-label': 'Cards' }, p.cards.map(cardLine)) : el('p', { class: 'need-sub project-no-cards', text: 'No cards yet.' }),
       p.moreCards ? el('p', { class: 'need-sub', text: `${p.moreCards} more cards` }) : null,
       p.chatHref ? el('p', {}, el('a', { class: 'link-btn', href: p.chatHref, text: 'Open the project conversation' })) : null,
       p.earlier.map((e) => (e.href ? el('p', {}, el('a', { class: 'link-btn', href: e.href, text: 'Open the earlier conversation' })) : null))));
@@ -486,5 +488,6 @@ export function projectsSection(data, { openKey = null } = {}) {
       el('summary', { class: 'eyebrow', text: `Cards in no project (${v.loose.length})` }),
       el('ul', { class: 'project-cards' }, v.loose.map(cardLine))));
   }
+  watchRequests(wrap, data, bearer);
   return wrap;
 }
