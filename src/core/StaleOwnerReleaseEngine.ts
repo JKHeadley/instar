@@ -313,6 +313,8 @@ const PROBE_MEMO_TTL_MS = 60_000;
 const PROBE_BREAKER_ERRORS = 5;
 /** Per-topic claim budget before the loud P19 give-up. */
 const PER_TOPIC_CLAIM_BUDGET = 5;
+/** Claims older than this no longer count: the budget bounds flapping, not the life of a conversation. */
+const CLAIM_BUDGET_WINDOW_MS = 24 * 60 * 60_000;
 /** Widening backoff base between claim attempts on the same topic. */
 const CLAIM_BACKOFF_BASE_MS = 60_000;
 
@@ -519,7 +521,7 @@ export class StaleOwnerReleaseEngine {
         }
 
         // Per-topic replicated claim budget + widening backoff (R-r2-4).
-        const claimCount = ann?.claimCount ?? 0;
+        const claimCount = ann && nowWall - ann.hlc.physical < CLAIM_BUDGET_WINDOW_MS ? ann.claimCount : 0;
         if (claimCount >= PER_TOPIC_CLAIM_BUDGET) {
           this.p19GiveUp(owner, ep, rec.sessionKey, `per-topic claim budget exhausted (${claimCount})`);
           continue;
