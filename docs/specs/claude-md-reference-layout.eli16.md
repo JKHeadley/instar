@@ -31,6 +31,9 @@ The file is split in two.
    memory, principles, other). Big topics are cut into parts so each file can be read in
    one go. An `INDEX.md` lists every section and which file it is in. The agent reads
    these when a task needs them, the same way it already reads other files.
+- Your agent can keep a short reminder in place of a startup rule. The full rule stays in
+  the index and follows updates. Check that the reminder says everything the agent needs
+  each time it starts. Without a reminder the usual rule stays in place.
 
 Nothing is deleted. Every section of instar's text is either still in CLAUDE.md or in
 exactly one reference file.

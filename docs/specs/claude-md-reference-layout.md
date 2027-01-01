@@ -17,7 +17,7 @@ single-run-completable: true
 frontloaded-decisions: 8
 cheap-to-change-tags: 0
 contested-then-cleared: 0
-related-work-review-sha256: d43ff32f6419bcb2240ba47dc81e89edb9a7ae1b9b88ca3a9744e8d4bdd9625a
+related-work-review-sha256: bf595956495ace8d916c02400f42978682d9e651b8265e6700922592ee3e6108
 ---
 
 # Small CLAUDE.md: core rules + dispatch table, reference files on demand
@@ -119,6 +119,12 @@ before concluding (Recall by Meaning).
   the input exactly (tested).
 - A heading unit is **core** when its own title is on the core allowlist. A bold-lead
   unit is core when its enclosing heading is core.
+- In reference layout the updater reads `.instar/context/own-sections/*.md` in filename
+  order. The first valid file for a unique core heading supplies the local section, with
+  the heading on the first line and text below it. The original heading and following
+  bold paragraphs go into a dedicated generated reference listed in INDEX.md and the
+  lookup table. Refresh updates that reference from the complete document. Removing the
+  local file restores the current original on refresh. Full layout ignores local sections.
 - A reference heading unit goes to the first topic whose keywords match its title. A
   heading whose title matches no topic (generic sub-headings like "What It Does",
   "Restrictions") goes to the file of its nearest ancestor heading, so it stays next to
