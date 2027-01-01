@@ -16079,9 +16079,16 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Session Watchdog — auto-remediation for stuck commands
     let watchdog: SessionWatchdog | undefined;
     if (config.monitoring.watchdog?.enabled) {
+      const jevFirst = resolveDevAgentGate(undefined, config)
+        ? (await import('../core/JevFirstPrompt.js')).buildTerminalJevGateway({
+            stateDir: config.stateDir, forceFileKey: config.secrets?.forceFileKey,
+            provenance: () => _judgmentProvenance,
+          })
+        : undefined;
       watchdog = new SessionWatchdog(config, sessionManager, state, {
+        jevFirst,
         onProvenanceCanaryAlert: (message) => notify('IMMEDIATE', 'codex-provenance-canary', message),
-        readLiveWatchdogConfig: () => liveConfig.get<{ stuckCommandSec?: unknown; hardCeilingSec?: unknown } | undefined>('monitoring.watchdog', undefined),
+        readLiveWatchdogConfig: () => liveConfig.get<{ stuckCommandSec?: unknown; hardCeilingSec?: unknown; jevFirst?: boolean } | undefined>('monitoring.watchdog', undefined),
         topicOf: (tmuxSession) => telegram?.getTopicForSession(tmuxSession),
       });
       watchdog.intelligence = sharedIntelligence ?? null;

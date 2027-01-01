@@ -46,6 +46,8 @@ export interface JevChoiceQuestion {
    * order alone flipped 9.3% of stop-check labels on replay (2026-12-03).
    */
   bothOrders?: boolean;
+  /** Single-order watchdog replay. Only the input score limits a positive choice. */
+  watchdog?: { blocked: string; input: string; inputMax: number };
 }
 /** One order's answer on a both-orders point (null when that call failed). */
 export interface JevOrderRecord { order: 'forward' | 'reversed'; probability: number | null; choice: JevChoiceAnswer | null; tokensIn: number | null }
@@ -144,6 +146,7 @@ function validPoint(p: JevPoint): boolean {
     && p.auditRate >= 0 && p.auditRate <= 1
     && (p.and === undefined || (p.choice === undefined && p.and.question.trim().length > 0 && p.and.question.length <= 2_000
       && p.and.yesMin > 0 && p.and.yesMin <= 1))
+    && (!p.choice?.watchdog || p.settleOnly === 'yes')
     && (p.choice === undefined || validChoice(p.choice));
 }
 
@@ -155,6 +158,8 @@ function validChoice(c: JevChoiceQuestion): boolean {
     && Array.isArray(c.yesChoices) && c.yesChoices.length >= 1 && c.yesChoices.length < labels.length
     && new Set(c.yesChoices).size === c.yesChoices.length
     && c.yesChoices.every((l) => labels.includes(l))
+    && (!c.watchdog || (!c.bothOrders && c.watchdog.blocked.trim().length > 0
+      && c.watchdog.input.trim().length > 0 && c.watchdog.inputMax >= 0 && c.watchdog.inputMax <= 1))
     && (c.bothOrders === undefined || typeof c.bothOrders === 'boolean');
 }
 
@@ -233,6 +238,12 @@ export class JevFirstDecision {
               else {
                 const settles = answers.map((a) => {
                   const first = settleJevProbability(a.probability, point.band);
+                  const guard = point.choice?.watchdog;
+                  if (guard) {
+                    if (typeof a.second !== 'number' || !Number.isFinite(a.second) || a.second < 0 || a.second > 1) return null;
+                    return first === true && a.second <= guard.inputMax
+                      && point.choice?.yesChoices.includes(a.choice?.label ?? '') ? true : null;
+                  }
                   return point.and && Number.isFinite(a.probability) ? first === true && (a.second ?? 0) >= point.and.yesMin : first;
                 });
                 // Settle only when every order settles, and on the same side.
@@ -293,18 +304,21 @@ export class JevFirstDecision {
         fallbackSelection: point.fallbackSelection, benchmarkTaskId: point.benchmarkTaskId ?? null,
         ...(point.choice ? { jevChoice: jev?.choice ?? null, jevYesChoices: point.choice.yesChoices } : {}),
         ...(point.choice?.bothOrders ? { jevOrders } : {}),
-        ...(point.and ? { jevSecond: jev?.second ?? null } : {}),
+        ...(point.and || point.choice?.watchdog ? { jevSecond: jev?.second ?? null } : {}),
         ...(incumbent?.detail ? { fallbackDetail: incumbent.detail } : {}),
         handoffReason: reason, jevFailureKind: failure?.kind ?? null,
         jevHttpStatus: failure?.httpStatus ?? null, jevElapsedMs, auditDisagree,
         ...(linkFields ? { sessionName: linkFields.sessionName } : {}),
         _contentFull: {
-          question: point.and ? `${point.question}\n${point.and.question}` : point.question,
+          question: point.choice?.watchdog
+            ? [point.question, point.choice.watchdog.blocked, point.choice.watchdog.input].join('\n')
+            : point.and ? `${point.question}\n${point.and.question}` : point.question,
           state: scrub && !scrub.error && !scrub.truncated ? scrub.text : '[withheld: context unavailable]',
         },
       },
       optionsPresented: ['yes', 'no'], decision: answer ? 'yes' : 'no', reason,
-      floor: point.and ? `yes>=${point.band.yesMin}&second>=${point.and.yesMin}` : `no<=${point.band.noMax};yes>=${point.band.yesMin}`,
+      floor: point.choice?.watchdog ? `yes>=${point.band.yesMin}&input<=${point.choice.watchdog.inputMax}`
+        : point.and ? `yes>=${point.band.yesMin}&second>=${point.and.yesMin}` : `no<=${point.band.noMax};yes>=${point.band.yesMin}`,
       fallbackRung: source, arbiter: true, model: incumbent?.model ?? jev?.model,
       tokensIn: incumbent?.tokensIn ?? jev?.tokensIn,
       tokensOut: incumbent?.tokensOut, latencyMs: incumbent?.ms ?? jev?.ms,
@@ -350,7 +364,11 @@ export function createJevAsk(fetchImpl: typeof fetch = fetch): JevFirstDeps['ask
     try {
       const response = await fetchImpl('https://api.typesafe.ai/v1/systemone', {
         method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state, model, questions: and ? { [and.ids[0]]: { type: 'noul', instructions: question }, [and.ids[1]]: { type: 'noul', instructions: and.question } } : { decision: choice
+        body: JSON.stringify({ state, model, questions: choice?.watchdog ? {
+          v: { type: 'choice', instructions: question, criteria: choice.criteria },
+          blocked: { type: 'noul', instructions: choice.watchdog.blocked },
+          input: { type: 'noul', instructions: choice.watchdog.input },
+        } : and ? { [and.ids[0]]: { type: 'noul', instructions: question }, [and.ids[1]]: { type: 'noul', instructions: and.question } } : { decision: choice
           ? { type: 'choice', instructions: question, criteria: choice.criteria }
           : { type: 'noul', instructions: question } } }),
         signal: ctrl.signal,
@@ -362,7 +380,8 @@ export function createJevAsk(fetchImpl: typeof fetch = fetch): JevFirstDeps['ask
       const first = body.answers?.[and?.ids[0] ?? 'decision']?.noul;
       const second = and && body.answers?.[and.ids[1]]?.noul;
       const bothValid = [first, second].every((n) => typeof n === 'number' && n >= 0 && n <= 1);
-      const parsedChoice = choice ? readChoiceAnswer(body.answers?.decision, choice) : null;
+      const input = choice?.watchdog ? body.answers?.input?.noul : undefined;
+      const parsedChoice = choice ? readChoiceAnswer(body.answers?.[choice.watchdog ? 'v' : 'decision'], choice) : null;
       return {
         model: typeof body.model === 'string' ? body.model : '',
         probability: choice
@@ -372,6 +391,7 @@ export function createJevAsk(fetchImpl: typeof fetch = fetch): JevFirstDeps['ask
         ms: Date.now() - t0,
         ...(typeof body.usage?.input_tokens === 'number' ? { tokensIn: body.usage.input_tokens } : {}),
         ...(parsedChoice ? { choice: parsedChoice.answer } : {}),
+        ...(choice?.watchdog && typeof input === 'number' && input >= 0 && input <= 1 ? { second: input } : {}),
         ...(and && bothValid ? { second: second as number } : {}),
       };
     } finally { clearTimeout(timer); }
