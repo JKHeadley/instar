@@ -1265,7 +1265,7 @@ export class TopicMemory {
    * the full text with each matched token wrapped in `open` / `close`. Null when the database is
    * not open (the caller reports the index as unavailable, never as "no hits").
    */
-  searchKeyword(match: string, topicIds: ReadonlyArray<number>, limit: number, open: string, close: string): Array<{
+  searchKeyword(match: string, topicIds: ReadonlyArray<number>, limit: number, open: string, close: string, filters?: { sender?: string; startAt?: string; before?: string }): Array<{
     messageId: number; topicId: number; text: string; fromUser: boolean; timestamp: string; rank: number; marked: string; replyToMessageId?: number;
   }> | null {
     if (!this.db) return null;
@@ -1278,9 +1278,15 @@ export class TopicMemory {
       JOIN messages m ON m.id = messages_fts.rowid
       WHERE messages_fts MATCH ?
         AND m.topic_id IN (SELECT value FROM json_each(?))
+        AND (? IS NULL OR m.from_user = ?)
+        AND (? IS NULL OR julianday(m.timestamp) >= julianday(?))
+        AND (? IS NULL OR julianday(m.timestamp) < julianday(?))
       ORDER BY rank, m.timestamp DESC
       LIMIT ?
-    `).all(open, close, match, JSON.stringify(topicIds), Math.max(1, Math.min(500, Math.floor(limit)))) as Array<Record<string, unknown>>;
+    `).all(open, close, match, JSON.stringify(topicIds),
+      filters?.sender ?? null, filters?.sender === 'user' ? 1 : 0,
+      filters?.startAt ?? null, filters?.startAt ?? null, filters?.before ?? null, filters?.before ?? null,
+      Math.max(1, Math.min(500, Math.floor(limit)))) as Array<Record<string, unknown>>;
     return rows.map((r) => ({
       messageId: Number(r.messageId), topicId: Number(r.topicId), text: String(r.text ?? ''), fromUser: !!r.fromUser,
       timestamp: String(r.timestamp ?? ''), rank: Number(r.rank), marked: String(r.marked ?? ''),
