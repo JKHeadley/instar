@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-lists-that-differ-and-numbers-that-move",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T16:22:09.498Z",
+  "artifactPath": "upgrades/side-effects/group-lists-that-differ-and-numbers-that-move.md",
+  "artifactSha256": "1c8aa54117ba3f0873bf0803ee86a578ce58f3b5e18eacfbe82e472cb75adab1",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MomentumCaptureService.ts",
+    "src/core/machineCoherenceAdvert.ts",
+    "src/data/awareness/machine-inventory-differences.md",
+    "src/data/awareness/project-metrics.md",
+    "src/monitoring/DegradationReporter.ts",
+    "src/monitoring/MachineCoherenceSentinel.ts",
+    "src/server/ProjectMetricsService.ts",
+    "src/server/projectMomentumCaptureRuntime.ts",
+    "src/server/projectMomentumMetricCheck.ts",
+    "src/server/projectMomentumRuntime.ts",
+    "tests/e2e/line-steward-lifecycle.test.ts",
+    "tests/e2e/project-momentum-alive.test.ts",
+    "tests/unit/MachineCoherenceSentinel.test.ts",
+    "tests/unit/ProjectMetricsService.test.ts",
+    "tests/unit/project-momentum-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections inside the agent. The first compares two lists that the computers of one agent already keep and writes a difference into the local health record. It opens no account and reads no secret store, and the lists hold short labels of accounts. The second lets a stored number count as progress of an open step, and it finishes no step. No message goes to a person and no right is given.",
+  "eli16Path": "upgrades/side-effects/lists-that-differ-and-numbers-that-move.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-lists-that-differ-and-numbers-that-move.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bcd9a33cd366aa20f37bf99105567bcfa3ea486ecd02c5ec84b873c39729275b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T16:22:10.698Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The regular report and the look at the end of a turn run as often as before."
+  }
+}

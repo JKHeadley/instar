@@ -125,6 +125,8 @@ the "version owner" that rolls updates through the fleet in a safe order).
 That's sketched as Phase 2 because it restarts other machines — an action that
 needs its own permission story, not a rider on a watchdog.
 
+Where this check is switched on, your agent also compares whether your computers agree on which computers are active. Computers that can take the lead can compare the browser accounts they list. An account listed on both sides counts as a match even if only one computer has confirmed it. The agent records differences locally without sending a message. A difference seen during pairing may stay on the list until the next daily check.
+
 ## Safety posture
 
 Watch-and-report only. It never blocks anything, never edits a config on its

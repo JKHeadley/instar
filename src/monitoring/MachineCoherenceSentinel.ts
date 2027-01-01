@@ -31,6 +31,7 @@
  * Signal-vs-authority: PURE SIGNAL (dev-gated dark; dry-run first even on dev).
  */
 
+import type { DegradationReporter } from './DegradationReporter.js';
 import type { MachineCapacity } from '../core/types.js';
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
 import { getByPath } from '../core/machineCoherenceManifest.js';
@@ -185,6 +186,7 @@ export function selfPostureOf(cfg: Pick<MachineCoherenceResolvedConfig, 'enabled
 }
 
 export interface MachineCoherenceSentinelDeps {
+  inventoryIssues?: Pick<DegradationReporter, 'report' | 'openInternalEvent' | 'resolveFeature'>;
   /** The pool view (self + peers) — `machinePoolRegistry.getCapacities()`. */
   listCapacities: () => MachineCapacity[];
   /** This machine's id (null before pool identity is established). */
@@ -241,6 +243,7 @@ export class MachineCoherenceSentinel {
   private errors = 0;
   /** Post-boot warm-up accounting (N8): ticks completed since construction. */
   private ticksSinceBoot = 0;
+  private readonly inventoryDay = new Map<string, number>();
   private lastClassified: ClassifiedPeer[] = [];
   /** calm-alerting M-P0 feed: this tick's post-M6 raw rows + raw versions. */
   private lastRawRows: SkewRow[] = [];
@@ -373,12 +376,58 @@ export class MachineCoherenceSentinel {
         const expiries = this.episode.expireIfStale(nowMs, nick);
         this.pendingEffects.push(...effects, ...expiries);
       }
+      if (selfLive && this.lastRaiser === self && !this.inWarmup()) this.compareInventory(self, nowMs);
     } catch {
       // Fail toward silence (§3.3): no emit, a visible error counter. The
       // confirmation state is LEFT INTACT on an error tick (a transient pool-read
       // fault must not fabricate a participant-drop reset); the next clean tick
       // recomputes over fresh data.
       this.errors += 1;
+    }
+  }
+
+  // The existing election owns these internal findings too. Only a fresh, readable
+  // pair consumes its day. Silence neither opens a difference nor proves recovery.
+  private compareInventory(self: string, now: number): void {
+    const issues = this.deps.inventoryIssues;
+    const local = this.lastClassified.find(p => p.machineId === self)?.advert;
+    const own = local?.inventory;
+    if (!issues || !local || !own) return;
+    const day = Math.floor(now / 86_400_000);
+    for (const { machineId, advert } of this.lastClassified) {
+      const other = advert?.inventory;
+      if (machineId === self || !advert || !other || advert.manifestHash !== local.manifestHash ||
+          advert.protocolVersion !== local.protocolVersion) continue;
+      const compare = (key: 'machines' | 'browserProfiles', subject: string) => {
+        if (!own[key] || !other[key]) return;
+        const feature = 'machineCoherence.' + key + '.' + machineId;
+        if (this.inventoryDay.get(feature) === day) return;
+        const open = issues.openInternalEvent(feature);
+        if (own[key] === other[key]) {
+          if (open) issues.resolveFeature(feature);
+        } else {
+          const here = this.deps.nicknameOf?.(self) ?? self;
+          const there = this.deps.nicknameOf?.(machineId) ?? machineId;
+          let reason = `${here} and ${there} have different ${subject}.`;
+          if (key === 'browserProfiles' && own.labels && other.labels) {
+            const hereLabels = new Set(Object.keys(own.labels));
+            const thereLabels = new Set(Object.keys(other.labels));
+            for (const label of new Set([...hereLabels, ...thereLabels])) {
+              if (hereLabels.has(label) !== thereLabels.has(label)) {
+                reason += ` Only ${hereLabels.has(label) ? here : there} lists ${label}.`;
+              }
+            }
+          }
+          if (open?.reason !== reason) {
+            if (open) issues.resolveFeature(feature);
+            issues.report({ feature, primary: 'Compare active computers.', fallback: 'Leave both computers unchanged.',
+              impact: reason, reason, internalOnly: true, recordOnly: true });
+          }
+        }
+        this.inventoryDay.set(feature, day);
+      };
+      compare('machines', 'lists of active computers');
+      compare('browserProfiles', 'browser account lists');
     }
   }
 
