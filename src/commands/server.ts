@@ -5673,12 +5673,9 @@ export async function startServer(options: StartOptions): Promise<void> {
   // so every `claude -p`/`codex exec` spawn this process makes is bounded. A
   // safety FLOOR — read with a plain `??` default (env > config > 8), never the
   // dev-agent gate; it ships ON for every agent, never dark.
-  // F5 interactive-priority reservation: `enabled` is OMITTED from ConfigDefaults so
-  // it rides the dev-agent gate (live-on-dev / dark-fleet). The reservation only
-  // SUBDIVIDES within the safety cap above — it never raises it. When off, acquire is
-  // byte-identical to the all-or-nothing cap.
+  // The two reserves share the existing host limit.
   const _ipCfg = config.intelligence?.spawnCap?.interactivePriority;
-  const _ipEnabled = resolveDevAgentGate(_ipCfg?.enabled, config);
+  const _ipEnabled = _ipCfg?.enabled ?? true;
   configureHostSpawnSemaphore({
     maxConcurrent: config.intelligence?.spawnCap?.maxConcurrent,
     acquireMs: config.intelligence?.spawnCap?.acquireMs,
@@ -8575,13 +8572,12 @@ export async function startServer(options: StartOptions): Promise<void> {
       // idle-monitor's rateLimitedAtIdle hand-off. `enabled` OMITTED from defaults ⇒
       // dev-agent live / dark-fleet.
       idleThrottleSettleGate: resolveDevAgentGate(config.monitoring?.idleThrottleSettleGate?.enabled, config),
-      // Idle-zombie veto-backoff (session-respawn-thrash Fix A). `enabled` OMITTED
-      // from ConfigDefaults ⇒ dev-agent live / dark-fleet (mirrors idleThrottleSettleGate).
+      // Back off repeated checks for the same veto by default.
       // cooldownMs default 30m; escalateAfterEpisodes default 6. `cooldownMs: 0` is
       // enabled-but-no-cooldown (R4-5), never a disable — only enabled:false darks it.
       idleKillVetoBackoff: (() => {
         const cfg = config.monitoring?.idleKillVetoBackoff;
-        const enabled = resolveDevAgentGate(cfg?.enabled, config);
+        const enabled = cfg?.enabled ?? true;
         const rawCooldown = cfg?.cooldownMs;
         const cooldownMs = typeof rawCooldown === 'number' && Number.isFinite(rawCooldown) && rawCooldown >= 0
           ? Math.floor(rawCooldown)
@@ -15882,8 +15878,10 @@ export async function startServer(options: StartOptions): Promise<void> {
         summary: e.message,
         category: 'session-lifecycle',
         priority: 'HIGH',
+        lane: 'agent-health',
+        needsUser: false,
         sourceContext: `idle-zombie-veto:${e.topicId ?? 'none'}:${e.reasonKey}`,
-      }).catch((err: Error) => {
+      }, { recordOnly: true }).catch((err: Error) => {
         console.error('[idleZombieVetoEscalation] attention-item failed:', err.message);
       });
     });

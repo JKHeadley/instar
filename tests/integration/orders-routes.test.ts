@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
+import { AutonomousRunStore } from '../../src/core/AutonomousRunStore.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -516,5 +517,80 @@ describe('order routes', () => {
     const s = await request(app).get('/follow-through/summary').set(auth);
     expect(s.body.open).toBe(1);
     expect(s.body.overdue).toBe(0);
+  });
+});
+
+describe('order calibration through the authenticated routes', () => {
+  it('requires the assigned session, bounds estimates and ignores supplied clocks and models', async () => {
+    const { app } = await boot({ context: { sessionManager: {
+      listRunningSessions: () => sessions.map(s => ({ ...s, framework: 'fixture', model: 'Cedar' })),
+      getSessionById: (id: string) => sessions.find(s => s.id === id), isSessionAlive: () => true,
+    } } });
+    const give = await request(app).post('/orders').set(auth).set('X-Instar-Session-Id', 'sid-a')
+      .send({ assignee: 'telegram:202', softDeadlineAt: later(2), expectedResult: 'water', kind: 'routine' }).expect(201);
+    const url = '/orders/' + give.body.orderId;
+    const start = () => request(app).post(url + '/confirm').set(auth);
+    const missing = await start().send({ start: true });
+    expect(missing.status).toBe(409);
+    expect(missing.body.detail).toContain('X-Instar-Session-Id');
+    await start().set('X-Instar-Session-Id', 'sid-a').send({ start: true }).expect(409);
+    for (const estimateMinutes of [0, -1, 1.5, '5', null, Number.MAX_SAFE_INTEGER + 1]) {
+      await start().set('X-Instar-Session-Id', 'sid-b').send({ start: true, estimateMinutes }).expect(400);
+    }
+    const first = await start().set('X-Instar-Session-Id', 'sid-b').send({
+      start: true, estimateMinutes: 5, at: '2001-01-01T00:00:00Z', run: { model: 'fake' },
+    }).expect(200);
+    expect(first.body.history).toHaveLength(2);
+    expect(first.body.history[1]).toMatchObject({ estimateMinutes: 5, run: { model: 'cedar', framework: 'fixture', runType: 'interactive' } });
+    expect(first.body.history[1].at).not.toBe('2001-01-01T00:00:00Z');
+    await request(app).post(url + '/deliver').set(auth).set('X-Instar-Session-Id', 'sid-b').send({ evidence: 'watered' }).expect(200);
+    const read = await request(app).get('/projections/calibration').set(auth).expect(200);
+    expect(read.body.groups[0]).toMatchObject({ model: 'cedar', estimateAtStart: { count: 1, status: 'too few' } });
+    expect(read.text).not.toContain('watered');
+  });
+  async function classification(claudeSessionId?: string, jobSlug?: string) {
+    const store = new AutonomousRunStore(tmpDir);
+    const run = store.register({ topicId: '202', sessionId: 'framework-original', condition: 'check garden',
+      workDir: tmpDir, startedAt: new Date().toISOString(), maxDurationMs: 600_000,
+      baseRoots: [], scopeAccretion: { enabled: false, breakerK: 1 } });
+    if (!run.ok) throw new Error('fixture registration failed');
+    store.mapSession('framework-restarted', '202', run.runId);
+    const running = sessions.map(s => s.id === 'sid-b' ? { ...s, claudeSessionId, jobSlug } : s);
+    const { app } = await boot({ context: { sessionManager: {
+      listRunningSessions: () => running,
+      getSessionById: (id: string) => running.find(s => s.id === id), isSessionAlive: () => true,
+    } } });
+    const given = await request(app).post('/orders').set(auth).set('X-Instar-Session-Id', 'sid-a')
+      .send({ assignee: 'telegram:202', softDeadlineAt: later(2), expectedResult: 'water', kind: 'routine' }).expect(201);
+    const started = await request(app).post('/orders/' + given.body.orderId + '/confirm').set(auth)
+      .set('X-Instar-Session-Id', 'sid-b').send({ start: true });
+    expect(started.status).toBe(200);
+    return started.body.history.at(-1).run.runType;
+  }
+
+  it('keeps a job distinct from another session running autonomously on the same topic', async () => {
+    expect(await classification('framework-other', 'watering')).toBe('job');
+  });
+
+  it('recognizes an active run by the framework session id', async () => {
+    expect(await classification('framework-original')).toBe('autonomous');
+  });
+
+  it('recognizes a replacement framework session mapped after restart', async () => {
+    expect(await classification('framework-restarted')).toBe('autonomous');
+  });
+
+  it('reports an unmatched active topic without a framework id as unknown', async () => {
+    expect(await classification()).toBe('unknown');
+  });
+
+  it('reports an unmapped framework id on an active topic as unknown', async () => {
+    expect(await classification('framework-new')).toBe('unknown');
+  });
+
+  it('keeps calibration behind authentication and the order switch', async () => {
+    const { app } = await boot({ enabled: false });
+    expect((await request(app).get('/projections/calibration')).status).toBe(401);
+    expect((await request(app).get('/projections/calibration').set(auth)).status).toBe(503);
   });
 });

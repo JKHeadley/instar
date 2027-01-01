@@ -18,7 +18,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { neutralizeUntrusted } from '../orders/orderModel.js';
+import { neverGivenAsOrder, neutralizeUntrusted } from '../orders/orderModel.js';
 import type { OrderService } from '../orders/OrderService.js';
 import type { Commitment } from '../monitoring/CommitmentTracker.js';
 import { maybeRotateJsonlSegment } from '../utils/jsonl-rotation.js';
@@ -174,7 +174,7 @@ export class DerivedWaits {
 
     for (const { block, view } of orders) {
       const key = block.issuer.conversationKey, item = 'order/' + block.orderId, id = opaque(item);
-      const given = !block.unconfirmed || block.history.some((e) => e.kind === 'confirm');
+      const given = !neverGivenAsOrder(block);
       const kind: Kind = given ? 'order' : 'unconfirmed';
       seen.add(id);
       const closing = view.closingEvent, at = closing ? Date.parse(closing.at) : NaN;

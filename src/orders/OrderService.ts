@@ -9,15 +9,17 @@
  * for that reason. A forwarded write carries `hop: 1` and is never forwarded
  * again. Reads fan out to every peer.
  *
- * Identity decides who is told, never what is allowed: every action records
- * its actor with `verified`, and nothing is refused on identity.
+ * Ordinary actions record the caller without requiring identity. Optional
+ * worker timing must match the currently assigned conversation.
  */
 import {
+  orderRun, validEstimate, workerConfirmation, workerEventId, workerProgress, type OrderRun,
   deriveOrderId, newEventId, normalizeConversationKey, cleanOrderText, normalizeRefs, replayOrder, isClosed,
   mergeOrderCopies, buildIssuerDigest, isEmptyDigest, renderIssuerDigest,
   validatePeerBlock, validatePeerEvent, validatePeerPatch, ORDER_CONV_KEY_RE, ORDER_DONE_CHECK_RE, ORDER_FORWARDED_EVENT_KINDS,
   ORDER_KINDS, type OrderBlock, type OrderEvent, type OrderEventKind, type OrderActor, type OrderKind, type OrderView,
 } from './orderModel.js';
+import { compareOrders } from './orderCalibration.js';
 import { OrderStore, OrderError, type LocalOrder } from './OrderStore.js';
 import type { PoolOrderCopy } from './FollowThroughPass.js';
 
@@ -50,6 +52,7 @@ export type ForwardOutcome =
   | { kind: 'unreachable'; reason: string };
 
 export interface OrderServiceDeps {
+  observe?: (caller: OrderCaller) => OrderRun | undefined;
   store: OrderStore;
   selfMachineId: () => string;
   /** The machine holding the writer lease, or null when unknown. */
@@ -93,6 +96,16 @@ export class OrderService {
     // Clean again after redacting: a redaction marker longer than the secret could push the
     // text past the stored cap, and the holder machine would then store a different text.
     return this.d.redact ? cleanOrderText(this.d.redact(t)) : t;
+  }
+
+  private observe(caller: OrderCaller): OrderRun {
+    try { return orderRun(this.d.observe?.(caller)); }
+    catch { return orderRun(undefined); } // @silent-fallback-ok — missing attribution must never stop delivery.
+  }
+
+  async calibration() {
+    const { orders, unreadable } = await this.list();
+    return { ...compareOrders(orders), coverage: { complete: !unreadable.length, unreadableMachines: unreadable.length } };
   }
 
   actorOf(caller: OrderCaller): OrderActor {
@@ -181,7 +194,7 @@ export class OrderService {
       return;
     }
     await this.d.store.appendEvents(orderId, [{
-      eventId: newEventId(), originMachineId: this.d.selfMachineId(), kind: 'confirm', at: new Date(this.nowMs()).toISOString(), actor: this.actorOf(caller),
+      eventId: newEventId(), originMachineId: this.d.selfMachineId(), kind: 'confirm', at: new Date(this.nowMs()).toISOString(), actor: this.actorOf(caller), run: this.observe(caller),
     }], { creationNotice: letter.told ? 'sent' : 'pending', sourceMessageId: letter.messageId });
     this.d.triggerPass?.();
   }
@@ -233,6 +246,10 @@ export class OrderService {
         for (const raw of p.events ?? []) {
           const ev = validatePeerEvent(raw, this.nowMs());
           if (!ev || !ORDER_FORWARDED_EVENT_KINDS.includes(ev.kind)) return { kind: 'refused', code: 'order-write-bad-event', message: 'event refused', status: 400 };
+          if (!proven || ev.originMachineId !== p.origin) delete ev.run;
+          if (workerConfirmation(ev) && (!proven || ev.originMachineId !== p.origin || !ev.worker || p.events?.length !== 1 || p.patch)) {
+            return { kind: 'refused', code: 'order-write-bad-event', message: 'worker confirmation refused', status: 400 };
+          }
           checkedEvents.push(ev);
         }
         const patch = validatePeerPatch(p.patch);
@@ -270,7 +287,13 @@ export class OrderService {
     const callerEventId = typeof body.eventId === 'string' && /^[\w:-]{4,120}$/.test(body.eventId) ? body.eventId : null;
     // `adopt:` ids are written by the server; a caller holding one could make a later adoption a no-op.
     if (callerEventId && callerEventId.startsWith('adopt:')) throw new OrderError('order-event-id-reserved', 'eventId may not start with "adopt:"', 400);
+    const worker = kind === 'confirm' && body.start === true;
+    if (callerEventId?.startsWith('worker-confirm:')) throw new OrderError('order-event-id-reserved', 'Reserved worker event id');
+    if (worker && body.estimateMinutes !== undefined && !validEstimate(body.estimateMinutes)) {
+      throw new OrderError('invalid-estimate', 'estimateMinutes must be a positive safe integer in minutes');
+    }
     const ev: OrderEvent = {
+      ...(kind === 'deliver' || kind === 'confirm' ? { run: this.observe(caller) } : {}),
       eventId: callerEventId ?? newEventId(),
       originMachineId: this.d.selfMachineId(),
       kind,
@@ -298,7 +321,7 @@ export class OrderService {
       ev.to = to;
     }
     const patch: { expectedResult?: string; kind?: OrderKind } = {};
-    if (kind === 'confirm') {
+    if (kind === 'confirm' && !worker) {
       const er = this.text(body.expectedResult);
       if (!er) throw new OrderError('order-missing-result', 'confirm requires expectedResult', 400);
       if (!ORDER_KINDS.includes(body.kind as OrderKind)) throw new OrderError('order-missing-kind', 'confirm requires kind', 400);
@@ -307,7 +330,20 @@ export class OrderService {
 
     const current = await this.read(orderId);
     if (!current) throw new OrderError('order-not-found', `no order ${orderId}`, 404);
-    if (callerEventId) {
+    if (worker) {
+      if (current.view.unconfirmed || isClosed(current.view)) throw new OrderError('order-not-open', 'Only an open confirmed order can be started', 409);
+      if (!caller.session || caller.conversationKey !== current.view.assigneeKey) {
+        throw new OrderError('order-not-yours', 'Use the X-Instar-Session-Id header of the current assigned session', 409);
+      }
+      const { assignment, start, late } = workerProgress(current.block);
+      if (callerEventId && start?.eventId === workerEventId('start', assignment, callerEventId)) return current;
+      if (start && (start.estimateMinutes !== undefined || late || body.estimateMinutes === undefined)) return current;
+      ev.worker = start ? 'late' : 'start';
+      ev.assignment = assignment;
+      ev.eventId = workerEventId(ev.worker, assignment, callerEventId ?? newEventId());
+      if (validEstimate(body.estimateMinutes)) ev.estimateMinutes = body.estimateMinutes;
+    }
+    if (callerEventId && !worker) {
       // Events are kept by id, so a repeated id is dropped as a retry. A real retry (same
       // action, same caller, same details) answers with the order as it stands; any other event
       // holding that id is refused, so this action is never silently lost.
@@ -325,16 +361,16 @@ export class OrderService {
       }
     }
     if (isClosed(current.view)) throw new OrderError('order-closed', `order ${orderId} is ${current.view.state}`, 409);
-    if ((kind === 'confirm' || kind === 'dismiss') && !current.view.unconfirmed) {
+    if (!worker && (kind === 'confirm' || kind === 'dismiss') && !current.view.unconfirmed) {
       throw new OrderError('order-not-unconfirmed', 'only an order recorded from a message can be confirmed or dismissed', 409);
     }
 
     const local = this.d.store.findLocal(orderId);
-    const extra = kind === 'confirm' ? { ...patch, creationNotice: 'pending' as const } : undefined;
+    const extra = kind === 'confirm' && !worker ? { ...patch, creationNotice: 'pending' as const } : undefined;
     if (local && !local.block.adoptedBy) {
       const r = await this.d.store.appendEvents(orderId, [ev], extra as never, { patchOnlyWithNewEvents: true });
-      if (callerEventId) this.assertStoredIsOurs(r.block, ev, orderId, kind === 'confirm' ? patch : null);
-      this.d.triggerPass?.();
+      if (callerEventId && !worker) this.assertStoredIsOurs(r.block, ev, orderId, kind === 'confirm' ? patch : null);
+      if (!worker) this.d.triggerPass?.();
       return { block: r.block, view: r.view };
     }
     // Held elsewhere: forward to the holding machine(s).
@@ -348,7 +384,7 @@ export class OrderService {
       else unreachable.push(m);
     }
     if (!last) throw new OrderError('order-holder-unreachable', `order ${orderId} is held on ${unreachable.join(', ')}, which cannot be reached right now`, 503);
-    if (callerEventId) this.assertStoredIsOurs(last, ev, orderId, kind === 'confirm' ? patch : null);
+    if (callerEventId && !worker) this.assertStoredIsOurs(last, ev, orderId, kind === 'confirm' ? patch : null);
     return { block: last, view: replayOrder(last) };
   }
 

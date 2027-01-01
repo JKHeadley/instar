@@ -5236,8 +5236,7 @@ export interface InstarConfig {
        * F5 interactive-priority reservation (docs/specs/spawn-cap-interactive-priority.md).
        * SUBDIVIDES the cap into reserved interactive/background headroom so a user-facing
        * (gate) call is not starved by background work; NEVER raises the total cap.
-       * `enabled` is OMITTED from ConfigDefaults so it rides the dev-agent gate
-       * (live-on-dev / dark-fleet); off ⇒ byte-identical to the all-or-nothing cap.
+       * Enabled by default. Set enabled to false for a single shared pool.
        */
       interactivePriority?: {
         enabled?: boolean;
@@ -7136,11 +7135,8 @@ export interface MonitoringConfig {
    * permanently vetoes the kill (open-commitment / recent-user-message), the killer
    * used to re-fire terminateSession every 5s forever (the 132MB reap-log hot-spin).
    * This ledger backs off re-attempts to one per `cooldownMs`, logs once per veto
-   * episode, and raises ONE attention item after `escalateAfterEpisodes` (P19
-   * breaker). `enabled` resolves via the developmentAgent dark-feature gate
-   * (live-on-dev, dark-fleet); `cooldownMs: 0` is enabled-but-no-cooldown (NOT a
-   * disable — the disable path is `enabled: false`, which never constructs the
-   * ledger). Machine-local by design (never replicated).
+   * episode, and records repeated vetoes locally. On by default.
+   * Zero cooldown checks every tick. Explicit false disables the ledger.
    */
   idleKillVetoBackoff?: {
     enabled?: boolean;
