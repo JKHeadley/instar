@@ -1,0 +1,257 @@
+{
+  "ts": "2027-01-01T21:41:55.114Z",
+  "slug": "group-daily-action-list",
+  "headCommit": "cbd4f823e29f25cac71eb892cf5b86a570446d82",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 20,
+  "loc": 1410,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/commands/init.ts",
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/EvolutionManager.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/data/state-coherence-registry.json",
+      "src/intentAlignment/IntentReview.ts",
+      "src/intentAlignment/runtime.ts",
+      "src/scaffold/templates.ts",
+      "src/scaffold/templates/jobs/instar/evolution-overdue-check.md",
+      "src/scaffold/templates/jobs/instar/scripts/evolution-overdue-check.mjs",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts",
+      "src/templates/hooks/session-start.sh",
+      "src/testing/selfActionRegistry.ts",
+      "src/monitoring/UndatedActionResurfacer.ts"
+    ],
+    "addedLines": 224,
+    "deletedLines": 1186
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "961ce0d92ce526cd7f9bae7d3ba5db929059fb2edb6440480d728e639eecc5c0",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The change joins two existing checks and removes one of them. It changes no stored task.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T21-41-28-647Z-group-daily-action-list-9fbf32ed.json",
+      "hash": "d117cfb2aac41244ee806af8a6d95f1751d15018",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-daily-action-list.md",
+      "hash": "4277377ebc15a45fea2241fb4f71c82f5bb9f4cc",
+      "stagedHash": "4277377ebc15a45fea2241fb4f71c82f5bb9f4cc"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 127
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 99
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 158
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 79
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 186
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 143
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 342
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 174
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 950
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9c3afb652bb2d43b5f4dd64a603ffb3f7336a6e3",
+        "stagedBlob": "1edbde991c53b6f7d5dded1f5c78f2277cb42b74"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 4,
+        "deleted": 13,
+        "baseBlob": "de1e91457fd368c81d00e2aa93d22b1131daab32",
+        "stagedBlob": "07e3b46ccdd40d1f511aec16286e0f184bce1778"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8ef5706a28b6f20aaabdda0d8e129a2b71fed988",
+        "stagedBlob": "5b47047e61c106ed1cbfc730aabbed6172e0e2ea"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 0,
+        "deleted": 15,
+        "baseBlob": "5f130ba2410bd05025dc74079fa144a5fc2443f5",
+        "stagedBlob": "a086057b1cd60234d4fcd46575ed65c9dd64f200"
+      },
+      {
+        "path": "src/core/EvolutionManager.ts",
+        "added": 73,
+        "deleted": 3,
+        "baseBlob": "f649e71d5deebad9fdd90466f8711edcba93f3fa",
+        "stagedBlob": "9e339513178117f2838ba16dd4fe8e6a0264a86a"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 26,
+        "deleted": 3,
+        "baseBlob": "cc5dbe8cb6be7020ba5bb644bd76dfb8b30040c4",
+        "stagedBlob": "15e67778a2d09c6c9dc7284326a0ab5f670c0715"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "b3243920bd305ae97303a3f4016b594ed204a9d1",
+        "stagedBlob": "19e759b4f0c747833b320dbed2678fe53466f7a9"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 0,
+        "deleted": 26,
+        "baseBlob": "6b8850e5b0f4d1e76e5e4a8ee20fb8080f9e75b4",
+        "stagedBlob": "384dfb7dce2c2e0002bc664fbff7393a585e2224"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 2,
+        "baseBlob": "8b948d9eab80947ac876b442c32cc460609d586c",
+        "stagedBlob": "6fc071951491e05dd553be1bda73ae50ac044e3e"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "2fbdc55bc9d0a317d272f5398519c73b093a23e6",
+        "stagedBlob": "1e11ae0c8cfe99cdc68f7a13073e4d6f2f71bb47"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 33,
+        "deleted": 7,
+        "baseBlob": "b14785ead6fd229c5121e91fd04ba49690aa464f",
+        "stagedBlob": "f956cbd045fc0aa8102c3be1b039e1d89b8b0726"
+      },
+      {
+        "path": "src/intentAlignment/runtime.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "d85ea1bd8d73c91ef836909ee0d1a3b96b4040f4",
+        "stagedBlob": "2bd6374630407bc22bf6556e0ce02bced843bd1e"
+      },
+      {
+        "path": "src/monitoring/UndatedActionResurfacer.ts",
+        "added": 0,
+        "deleted": 916,
+        "baseBlob": "9fd25ee02bc87be41700e352af263eb108d1c494",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a49235c8d881b135e234ae9b1531dc3d9f4cd42f",
+        "stagedBlob": "758a8dd2e7acd4d583d8946eed3b377c22251392"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/evolution-overdue-check.md",
+        "added": 3,
+        "deleted": 12,
+        "baseBlob": "2c365e218a3e60f9d8cfa5eabc6376987aa4a551",
+        "stagedBlob": "cb78ab70130ebae06dea1de71a129ffa4b1564cd"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/scripts/evolution-overdue-check.mjs",
+        "added": 22,
+        "deleted": 38,
+        "baseBlob": "d80da6b1f8c5402b6589884c4a25e9a946fa17fe",
+        "stagedBlob": "24bd540aa827883ca218cde51601692a4248e5e8"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 1,
+        "deleted": 66,
+        "baseBlob": "586a1d38e3a6186c9a21e0be2764babafce4e37a",
+        "stagedBlob": "deb5ddd465237ffb1e01939f3b0b72909fd87f0c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 53,
+        "deleted": 24,
+        "baseBlob": "18d0c5bf34d4782e1b724ccd34ff8d652b95f943",
+        "stagedBlob": "b4d91a3f3b8486268e56805e992bd703356182e1"
+      },
+      {
+        "path": "src/templates/hooks/session-start.sh",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9854cff0aaeb88f4947d28d9ac9f23a8663b99c3",
+        "stagedBlob": "49d3c02c9028ab955f3caa119acf2ac4933c3be3"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 0,
+        "deleted": 48,
+        "baseBlob": "11d949481438b242a8634f3b3aa47790b3c359e9",
+        "stagedBlob": "30950769918ea42233411ba8ed83a16fa44aee36"
+      }
+    ]
+  }
+}

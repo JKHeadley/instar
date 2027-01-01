@@ -2095,8 +2095,6 @@ export interface RouteContext {
   /** Hourly sums of how long the apps' requests took; null while monitoring.routeStartRecord is off. */
   mobilePerformance?: MobilePerformance;
   appWaits?: import('../monitoring/AppWaitRecord.js').AppWaitRecord | null;
-  /** Bounded action-only Close-the-Loop reach for undated high/critical actions. */
-  undatedActionResurfacer?: import('../monitoring/UndatedActionResurfacer.js').UndatedActionResurfacer | null;
   blockerLifecycleService?: import('../monitoring/BlockerLifecycleService.js').BlockerLifecycleService | null;
   /** Benchmark-Divergence Detector analyzer (benchmark-divergence-detector FD8/FD10)
    *  — backs GET /benchmark-divergence (+pool), POST /benchmark-divergence/analyze,
@@ -38159,7 +38157,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
    * The session-start forcing function's source of truth.
    *
    * Sibling of `/evolution/actions/overdue`, which answers the same question for
-   * the out-of-band 4-hourly overdue-check job. This one answers it for the
+   * dated queue. The four-hour job also picks up undated work. This route serves the
    * session about to do work, adds the pre-deadline rows that job's gate cannot
    * see, and returns the surfacing text already rendered so the hook carries no
    * formatting logic of its own. Empty brief (200, not 503) when the evolution
@@ -38171,29 +38169,41 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.json({ overdueCount: 0, inWindowCount: 0, datedPendingCount: 0, items: [], onTimeRate: null, lines: [] });
       return;
     }
-    res.json(ctx.evolution.getSessionBrief());
+    const coordinator = Number(ctx.state?.get?.('chief-of-staff-topic'));
+    res.json(ctx.evolution.getSessionBrief(Number.isSafeInteger(coordinator) && coordinator > 1));
   });
 
-  /** Readable proof that the undated-action cadence is constructed and healthy. */
-  router.get('/evolution/actions/undated-resurfacer', (_req, res) => {
-    if (!ctx.undatedActionResurfacer) {
-      res.status(503).json({ enabled: false, error: 'undated-action-resurfacer-not-constructed' });
-      return;
-    }
-    res.json(ctx.undatedActionResurfacer.status());
+  router.get('/evolution/actions/work-list', (_req, res) => {
+    res.json({ actions: ctx.evolution?.actionWork() ?? [] });
   });
 
-  /** Run one bounded pass. The component enforces stable owner, lease, and overlap gates. */
-  router.post('/evolution/actions/undated-resurfacer/pass', async (_req, res) => {
-    if (!ctx.undatedActionResurfacer) {
-      res.status(503).json({ enabled: false, error: 'undated-action-resurfacer-not-constructed' });
-      return;
-    }
+  router.post('/evolution/actions/work-list', async (req, res) => {
+    if (!ctx.evolution) { res.json({ count: 0 }); return; }
+    if (refuseInadmissibleWrite(req, res)) return;
     try {
-      const result = await ctx.undatedActionResurfacer.run();
-      res.status(result.ran ? 200 : 409).json(result);
-    } catch (err) {
-      res.status(503).json({ error: 'undated-action-resurfacer-run-failed', detail: operatorError(err, res.app?.locals?.stateDir) });
+      const count = ctx.evolution.refreshActionWork();
+      // Retire the old job's own reminder, including installations without Telegram.
+      const id = 'evolution-overdue';
+      const resolution = 'Agents work through these tasks themselves now';
+      const previous = ctx.telegram?.getAttentionItem?.(id);
+      if (previous?.id === id && previous.sourceContext === 'evolution-overdue-check' && previous.status === 'OPEN') {
+        ctx.telegram?.clearAttentionCondition({ id }, resolution, { reconcile: true });
+      }
+      const local = ctx.localAttention?.get(id);
+      if (local?.status === 'OPEN' && local.sourceContext === 'evolution-overdue-check') {
+        ctx.localAttention?.setStatus(id, 'DONE', resolution);
+      }
+      if (count) {
+        try { await getIntentAlignmentRuntime()?.review.sendActionsWithoutReview(ctx.evolution); }
+        catch {
+          console.warn('[evolution] The list is current. The next check will retry the coordinator message.');
+          res.json({ count, handoff: 'retry' });
+          return;
+        }
+      }
+      res.json({ count });
+    } catch {
+      res.status(503).json({ error: 'Could not refresh or hand off the agent work list.' });
     }
   });
 
@@ -38268,7 +38278,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
       ? req.body as Record<string, unknown>
       : {};
-    const supportedFields = new Set(['status', 'resolution', 'autoExpiryHold']);
+    const supportedFields = new Set(['status', 'resolution', 'autoExpiryHold', 'dueBy']);
     const unsupportedFields = Object.keys(body).filter((field) => !supportedFields.has(field));
     if (unsupportedFields.length > 0) {
       res.status(400).json({
@@ -38297,17 +38307,36 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(400).json({ error: '"autoExpiryHold" must be { reason: "<why>" } or null' });
       return;
     }
-    const updates: { status?: 'pending' | 'in_progress' | 'completed' | 'cancelled'; resolution?: string; autoExpiryHold?: AutoExpiryHold | null } = {};
+    const updates: { status?: 'pending' | 'in_progress' | 'completed' | 'cancelled'; resolution?: string; autoExpiryHold?: AutoExpiryHold | null; dueBy?: string } = {};
+    if (body.dueBy !== undefined) {
+      if (!isIso8601(body.dueBy) || !/^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d))?$/.test(body.dueBy)
+        || new Date(body.dueBy.slice(0, 10)).toISOString().slice(0, 10) !== body.dueBy.slice(0, 10)
+        || Date.parse(body.dueBy) <= Date.now()
+        || status === 'completed' || status === 'cancelled') {
+        res.status(400).json({ error: 'Give an open action a future ISO date or timestamp.' });
+        return;
+      }
+      updates.dueBy = body.dueBy;
+    }
     if (parsedHold) updates.autoExpiryHold = parsedHold.hold ?? null;
     if (typeof status === 'string') updates.status = status as 'pending' | 'in_progress' | 'completed' | 'cancelled';
     if (typeof resolution === 'string') updates.resolution = resolution;
     if (Object.keys(updates).length === 0) {
-      res.status(400).json({ error: 'Request body must include at least one supported field: status, resolution, autoExpiryHold' });
+      res.status(400).json({ error: 'Request body must include at least one supported field: status, resolution, autoExpiryHold, dueBy' });
       return;
     }
     // Standby-write reconciliation §3.4 (I1): admission first after validation.
     if (refuseInadmissibleWrite(req, res)) return;
     const currentAction = ctx.evolution.listActions({}).find((action) => action.id === req.params.id);
+    if (updates.dueBy && currentAction && (currentAction.status === 'completed' || currentAction.status === 'cancelled')) {
+      res.status(400).json({ error: 'Reopen the action before assigning a new date.' });
+      return;
+    }
+    if ((status === 'completed' || status === 'cancelled') && !updates.resolution?.trim()
+      && ctx.evolution.actionWork().some(a => a.id === req.params.id)) {
+      res.status(400).json({ error: status === 'completed' ? 'Include proof of completion in resolution.' : 'Include a reason for dropping the action in resolution.' });
+      return;
+    }
     const success = ctx.evolution.updateAction(req.params.id, updates);
     if (!success) {
       res.status(404).json({ error: 'Action not found' });

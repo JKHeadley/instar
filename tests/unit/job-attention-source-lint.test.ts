@@ -36,9 +36,10 @@ const bodies: Array<[string, string]> = [
 ];
 
 describe('shipped jobs raise attention under their own name', () => {
-  it('scans at least the two known attention-raising jobs', () => {
+  it('scans the bench job and keeps the action list out of attention', () => {
     const raising = bodies.filter(([, body]) => attentionPayloads(body).length > 0).map(([name]) => name);
-    expect(raising).toEqual(expect.arrayContaining(['template evolution-overdue-check.md', 'template bench-refresh.md']));
+    expect(raising).toContain('template bench-refresh.md');
+    expect(raising.join()).not.toContain('evolution-overdue-check');
   });
 
   for (const [name, body] of bodies) {
@@ -52,10 +53,8 @@ describe('shipped jobs raise attention under their own name', () => {
     });
   }
 
-  it('the overdue-check row is held from the hub; the bench routing diff reaches the operator', () => {
+  it('the bench routing diff reaches the operator', () => {
     const payloadOf = (file: string) => attentionPayloads(fs.readFileSync(path.join(TEMPLATES_DIR, file), 'utf8'))[0];
-    const overdue = payloadOf('evolution-overdue-check.md');
-    expect(admitItemToHub({ id: String(overdue.id), priority: 'NORMAL', sourceContext: String(overdue.source) }, 'signal').admit).toBe(false);
     const bench = payloadOf('bench-refresh.md');
     expect(admitItemToHub({ id: String(bench.id), priority: 'NORMAL', sourceContext: String(bench.source) }, 'signal').admit).toBe(true);
   });
@@ -68,6 +67,8 @@ describe('shipped jobs raise attention under their own name', () => {
       expect(body).not.toMatch(/escalate to the user/i);
       expect(body).not.toMatch(/"status":"cancelled"/);
       expect(body).toContain('Report only');
+      expect(body).toContain('/evolution/actions/work-list');
+      expect(body).not.toContain('/attention');
     }
   });
 });
