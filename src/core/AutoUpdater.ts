@@ -185,7 +185,7 @@ export interface ApplyOutcome {
   applied: boolean;
   /** started: an install began. up-to-date: the running build is the latest. already-installed-awaiting-restart:
    *  the latest is installed and waits for a restart. check-failed: the fresh check could not read the registry. */
-  reason: 'started' | 'up-to-date' | 'already-installed-awaiting-restart' | 'check-failed';
+  reason: 'started' | 'up-to-date' | 'already-installed-awaiting-restart' | 'check-failed' | 'low-disk-space';
   version: string | null;
   detail: string | null;
 }
@@ -648,7 +648,8 @@ export class AutoUpdater {
       // Step 1: Check for updates
       const info = await this.updateChecker.check();
       this.lastCheck = new Date().toISOString();
-      this.lastError = null;
+      // Keep the reason visible while the next automatic apply waits for its normal delay.
+      if (!info.updateAvailable || this.lastInstallRefusal?.code !== 'low-disk-space') this.lastError = null;
       this.noteRunningVersion(info.currentVersion);
 
       if (!info.updateAvailable) {
@@ -903,6 +904,17 @@ export class AutoUpdater {
       this.isApplying = false;
       this.lastInstallRefusal = installRefusalOf(result);
 
+      if (!result.success && this.lastInstallRefusal?.code === 'low-disk-space') {
+        // Disk Steward handles notices. Leave the release pending for the next ordinary check.
+        this.updateActivationPendingSince = null;
+        this.lastError = result.message;
+        this.lastApplyOutcome = {
+          at: new Date().toISOString(), applied: false, reason: 'low-disk-space', version: targetVersion, detail: null,
+        };
+        this.saveState();
+        return this.lastInstallRefusal;
+      }
+
       if (!result.success && result.refused === 'custody') {
         // A deliberate hold, not a failure: the custody owner lifts it. Say so once per hold, not every cycle.
         this.updateActivationPendingSince = null;
@@ -955,6 +967,7 @@ export class AutoUpdater {
       }
 
       // Update succeeded
+      this.lastError = null;
       this.consecutiveFailedApplies = 0;
       this.lastApply = new Date().toISOString();
       // CRITICAL: Use targetVersion for the loop breaker, not result.newVersion.
@@ -1069,7 +1082,7 @@ export class AutoUpdater {
    */
   async applyExactVersion(version: string, opts: { reason: string; episodeId?: string; stewardRestart?: boolean; artifact?: { path: string; sha512: string }; sourceSha?: string }): Promise<
     | { ok: true; previousVersion: string; newVersion: string; restartRequested: boolean }
-    | { ok: false; reason: 'applier-busy' | 'install-failed' | 'bad-version' | 'custody-hold' | 'released-package-invalid'; detail: string; previousVersion?: string }
+    | { ok: false; reason: 'applier-busy' | 'install-failed' | 'bad-version' | 'custody-hold' | 'low-disk-space' | 'released-package-invalid'; detail: string; previousVersion?: string }
   > {
     // A development artifact (pool roll) takes the same installer lock and the same gated restart as a release.
     if (!(opts.artifact ? /^\d+\.\d+\.\d+-dev\.\d+\.[a-f0-9]{12}$/ : /^\d+\.\d+\.\d+$/).test(version)) return { ok: false, reason: 'bad-version', detail: `not a ${opts.artifact ? 'development build' : 'release'} version: ${version.slice(0, 40)}` };
@@ -1105,11 +1118,13 @@ export class AutoUpdater {
         this.isApplying = false;
         this.updateActivationPendingSince = null;
         this.lastError = result.message;
-        if (result.refused !== 'custody') this.noteApplyFailure(version);
+        const reason = result.refused === 'custody' ? 'custody-hold'
+          : result.refusal?.code === 'low-disk-space' ? 'low-disk-space' : 'install-failed';
+        if (reason === 'install-failed') this.noteApplyFailure(version);
         this.saveState();
-        // A custody hold is deliberate, not a failed install: callers must not charge it as one.
-        return { ok: false, reason: result.refused === 'custody' ? 'custody-hold' : 'install-failed', detail: result.message, previousVersion: result.previousVersion };
+        return { ok: false, reason, detail: result.message, previousVersion: result.previousVersion };
       }
+      this.lastError = null;
       this.consecutiveFailedApplies = 0;
       this.lastApply = new Date().toISOString();
       this.lastAppliedVersion = version;

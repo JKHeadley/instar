@@ -12,14 +12,16 @@ import type { InstarConfig } from '../../src/core/types.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 
 describe('failed native update through the production server', () => {
-  it('keeps the old install and does not request a restart', async () => {
+  it('explains low space on manual apply and keeps the old install if the later rebuild fails', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-native-update-e2e-'));
     const stateDir = path.join(dir, '.instar');
     const statePath = path.join(stateDir, 'state');
     const activePkg = path.join(stateDir, 'shadow-install', 'node_modules', 'instar');
     fs.mkdirSync(statePath, { recursive: true });
     fs.mkdirSync(activePkg, { recursive: true });
-    const checker = new UpdateChecker(stateDir);
+    let room = 0;
+    const options = { stateDir, freeBytes: () => room };
+    const checker = new UpdateChecker(options);
     const runningVersion = checker.getInstalledVersion();
     const targetVersion = runningVersion.replace(/\d+$/, (patch) => String(Number(patch) + 1));
     fs.writeFileSync(path.join(activePkg, 'package.json'), JSON.stringify({ version: runningVersion }));
@@ -50,6 +52,12 @@ describe('failed native update through the production server', () => {
     const app = new AgentServer({ config, sessionManager: createMockSessionManager() as never, state, updateChecker: checker, autoUpdater: updater }).getApp();
 
     try {
+      const held = await request(app).post('/updates/apply').set('Authorization', 'Bearer native-update-test').send({});
+      expect(held.status).toBe(409);
+      expect(held.body.lastError).toMatch(/0[.]00 GB free.*1[.]5 GB/);
+      expect(held.body.lastApplyOutcome).toMatchObject({ applied: false, reason: 'low-disk-space' });
+      expect(held.body.updateActivationPendingSince).toBeNull();
+      room = 8 * 1024 ** 3;
       const response = await request(app).post('/updates/apply').set('Authorization', 'Bearer native-update-test').send({});
       expect(response.status).toBe(200);
       expect(checker.getShadowInstalledVersion()).toBe(runningVersion);

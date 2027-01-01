@@ -15,6 +15,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import * as space from '../../src/core/installDiskSpace.js';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
@@ -130,6 +131,123 @@ describe('createWorktree (integration)', () => {
   afterAll(() => { fs.rmSync(template, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
   beforeEach(() => { fix = makeFixture(template); });
   afterEach(() => { vi.restoreAllMocks(); cleanup(fix); });
+
+  function createCopy() {
+    return createWorktree({
+      branch: 'sprout', shareNodeModules: false, baseBranch: 'HEAD',
+      resolveAgentHomeOpts: {
+        env: { INSTAR_AGENT_HOME: fix.agentHome }, instarHome: fix.instarHome, registryLookup: fix.registryLookup,
+      },
+      resolveInstarRepoOpts: { env: { INSTAR_REPO: fix.bareRepo }, fallbackChain: [], urlAllowlist: fix.repoAllowlist },
+    });
+  }
+
+  function linked(name: string) {
+    const p = path.join(fix.agentHome, '.worktrees', name);
+    git(['worktree', 'add', '-b', name, p, 'HEAD'], fix.bareRepo);
+    return fs.realpathSync(p);
+  }
+
+  async function diskPressure(busy = new Set<string>()) {
+    const reaping = await import('../../src/monitoring/agentWorktreeGit.js');
+    const make = reaping.makeAgentWorktreeReaperDeps;
+    vi.spyOn(reaping, 'makeAgentWorktreeReaperDeps').mockImplementation(opts => make({
+      ...opts, cwdRoots: () => busy, commandLines: () => [],
+    }));
+    return vi.spyOn(space, 'availableBytes').mockReturnValue(space.MIN_FREE_BYTES - 1);
+  }
+
+  it('reclaims only the oldest finished checkout and stops at the update minimum', async () => {
+    // A tracked package is clean under the existing removal rule.
+    const objects = 'node_modules/x/src/objects';
+    fs.mkdirSync(path.join(fix.bareRepo, objects), { recursive: true });
+    fs.writeFileSync(path.join(fix.bareRepo, objects, 'index.js'), 'export {};');
+    git(['add', '-f', objects], fix.bareRepo);
+    git(['commit', '-m', 'vendored package'], fix.bareRepo);
+    git(['update-ref', 'refs/remotes/origin/main', 'HEAD'], fix.bareRepo);
+    const older = linked('zinc');
+    const newer = linked('amber');
+    const room = await diskPressure();
+    room.mockImplementation(() => fs.existsSync(older) ? 1024 : space.MIN_FREE_BYTES);
+    const result = await createCopy();
+    expect(fs.existsSync(older)).toBe(false);
+    expect(fs.existsSync(newer)).toBe(true);
+    expect(git(['branch', '--show-current'], result.worktreePath)).toBe('sprout');
+  }, 60_000);
+
+  it('refuses before creating a branch when only dirty, busy, unmerged or object-bearing copies remain', async () => {
+    const edit = linked('edit');
+    fs.appendFileSync(path.join(edit, 'README.md'), 'draft');
+    const ahead = linked('ahead');
+    fs.appendFileSync(path.join(ahead, 'README.md'), 'new');
+    git(['commit', '-am', 'local change'], ahead);
+    const busy = linked('busy');
+    const store = linked('store');
+    // This clean checkout can supply objects to another repository.
+    git(['init', '--bare', '--template=', 'nested.git'], store);
+    git(['add', '-f', 'nested.git'], store);
+    git(['commit', '-m', 'embedded data'], store);
+    git(['update-ref', 'refs/remotes/origin/main', git(['rev-parse', 'HEAD'], store)], fix.bareRepo);
+    const finished = linked('finished');
+    await diskPressure(new Set([busy]));
+    await expect(createCopy()).rejects.toThrow(/1\.49 GB.*1\.50 GB/);
+    expect(fs.existsSync(finished)).toBe(false);
+    for (const p of [edit, ahead, busy, store]) expect(fs.existsSync(p)).toBe(true);
+    expect(git(['rev-parse', '--is-bare-repository'], path.join(store, 'nested.git'))).toBe('true');
+    expect(git(['branch', '--list', 'sprout'], fix.bareRepo)).toBe('');
+    expect(fs.existsSync(path.join(fix.agentHome, '.worktrees', 'sprout'))).toBe(false);
+  }, 60_000);
+
+  it('keeps existing copies at the floor and checks out committed bytes without source extras', async () => {
+    const old = linked('resting');
+    vi.spyOn(space, 'availableBytes').mockReturnValue(space.MIN_FREE_BYTES);
+    const repo = fix.bareRepo;
+    fs.writeFileSync(path.join(repo, '.gitignore'), 'scratch\n');
+    fs.writeFileSync(path.join(repo, 'launch'), 'run\n', { mode: 0o755 });
+    fs.symlinkSync('launch', path.join(repo, 'alias'));
+    git(['add', '.gitignore', 'launch', 'alias'], repo);
+    git(['commit', '-m', 'link and mode'], repo);
+    fs.writeFileSync(path.join(repo, 'README.md'), 'edited\n');
+    for (const name of ['scratch', 'draft']) fs.writeFileSync(path.join(repo, name), 'local');
+    const { worktreePath: p } = await createCopy();
+    expect(fs.existsSync(old)).toBe(true);
+    expect(fs.readFileSync(path.join(p, 'README.md'), 'utf8')).toBe('# Test\n');
+    expect(fs.readlinkSync(path.join(p, 'alias'))).toBe('launch');
+    expect(fs.statSync(path.join(p, 'launch')).mode & 0o111).not.toBe(0);
+    for (const name of ['scratch', 'draft']) expect(fs.existsSync(path.join(p, name))).toBe(false);
+    expect(git(['diff', 'HEAD', '--'], p)).toBe('');
+  }, 60_000);
+
+  it.skipIf(os.type() !== 'Darwin')('shares actual APFS blocks without linking the two files', async () => {
+    const source = path.join(fix.bareRepo, 'payload');
+    fs.writeFileSync(source, Buffer.alloc(1024 * 1024, 23));
+    git(['add', 'payload'], fix.bareRepo);
+    git(['commit', '-m', 'data'], fix.bareRepo);
+    const target = path.join((await createCopy()).worktreePath, 'payload');
+    // Darwin getattrlist, extended common attributes, ATTR_CMNEXT_CLONEID.
+    const ids = execFileSync('/usr/bin/python3', ['-I', '-c', `
+import ctypes, os, struct, sys
+attr = struct.pack('=HHIIIII', 5, 0, 0, 0, 0, 0, 0x100)
+for name in sys.argv[1:]:
+    buf = ctypes.create_string_buffer(12)
+    assert ctypes.CDLL(None).getattrlist(os.fsencode(name), attr, buf, 12, 0x20) == 0
+    print(struct.unpack('=IQ', buf.raw)[1])
+`, source, target], { encoding: 'utf8', timeout: 20_000 }).trim().split('\n');
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).not.toBe('0');
+    expect(ids[1]).toBe(ids[0]);
+    expect(fs.statSync(source).ino).not.toBe(fs.statSync(target).ino);
+    fs.writeFileSync(target, 'changed');
+    expect(fs.statSync(source).size).toBe(1024 * 1024);
+  }, 60_000);
+
+  it.skipIf(os.type() !== 'Darwin')('keeps ordinary Git files when clone inputs cannot be listed', async () => {
+    const list = vi.spyOn(SafeGitExecutor, 'read').mockRejectedValueOnce(new Error('listing unavailable'));
+    const { worktreePath } = await createCopy();
+    expect(list).toHaveBeenCalled();
+    expect(git(['diff', 'HEAD', '--'], worktreePath)).toBe('');
+    expect(fs.readFileSync(path.join(worktreePath, 'README.md'), 'utf8')).toBe('# Test\n');
+  }, 60_000);
 
   it.skipIf(process.platform !== 'darwin')('uses the verified provider before the SQLite and hook checks', async () => {
     const manifest = path.join(fix.bareRepo, 'package.json');

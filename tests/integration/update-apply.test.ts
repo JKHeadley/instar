@@ -196,7 +196,7 @@ describe('Update Apply API (integration)', () => {
     });
 
     it('answers a refusal of the updater with its reason', async () => {
-      for (const [reason, status] of [['applier-busy', 409], ['custody-hold', 409], ['install-failed', 500]] as const) {
+      for (const [reason, status] of [['applier-busy', 409], ['custody-hold', 409], ['low-disk-space', 409], ['install-failed', 500]] as const) {
         applyExactVersion.mockResolvedValue({ ok: false, reason, detail: 'x' });
         const res = await post(serve(), { version: '1.3.2471' });
         expect([res.status, res.body.reason]).toEqual([status, reason]);
