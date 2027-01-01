@@ -93,7 +93,7 @@ describe('JobScheduler.computeRunObservability (Phase 1b, pure)', () => {
     expect(a.frontmatterHash).toBe(b.frontmatterHash);
   });
 
-  it('returns origin:"legacy" with null hashes for non-agentmd entries', () => {
+  it('hashes legacy prompt text while keeping its frontmatter absent', () => {
     const job: JobDefinition = {
       ...baseJob,
       slug: 'legacy',
@@ -102,7 +102,7 @@ describe('JobScheduler.computeRunObservability (Phase 1b, pure)', () => {
     const obs = JobScheduler.computeRunObservability(job, JobScheduler.resolveAllowlist(job));
     expect(obs.origin).toBe('legacy');
     expect(obs.resolvedPath).toBeNull();
-    expect(obs.bodyHash).toBeNull();
+    expect(obs.bodyHash).toBe('sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4');
     expect(obs.frontmatterHash).toBeNull();
     expect(obs.manifestVersion).toBeNull();
     expect(obs.toolAllowlist).toBeNull();

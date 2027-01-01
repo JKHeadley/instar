@@ -66,6 +66,7 @@ vi.mock('node:child_process', async (importOriginal) => {
   };
 });
 
+import * as conversation from '../../src/server/callerConversation.js';
 import request from 'supertest';
 import { prepareSync } from '../helpers/scheduledSync.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
@@ -140,13 +141,76 @@ function makeHarness(framework: 'claude-code' | 'gemini-cli', jobs: JobDefinitio
     await server.stop();
     SafeFsExecutor.safeRmSync(projectDir, { recursive: true, force: true, operation: 'tests/integration/job-launch-history.test.ts:cleanup' });
   };
-  return { projectDir, stateDir, scheduler, sessionManager, history, trigger, cleanup, launchIntent };
+  return { projectDir, stateDir, scheduler, sessionManager, history, trigger, cleanup, launchIntent, app };
 }
 
 describe('T9 launch record in GET /jobs/:slug/history', () => {
   let h: ReturnType<typeof makeHarness> | undefined;
   beforeEach(() => { mockTmuxSessions.clear(); newSessionCalls.length = 0; });
   afterEach(async () => { await h?.cleanup(); h = undefined; });
+
+  it('binds grades to the running name and accepts a reasoned revision after the judge changes ID', async () => {
+    h = makeHarness('claude-code', []);
+    const { app, scheduler, sessionManager } = h;
+    const ledger = scheduler.getRunHistory();
+    const runId = ledger.recordStart({ slug: 'fixture', sessionId: 'writer', trigger: 'scheduled',
+      framework: 'antigravity-cli', routeBasis: 'manual' });
+    const running = vi.spyOn(sessionManager, 'listRunningSessions');
+    const live = vi.spyOn(sessionManager, 'liveSessionHasId').mockResolvedValue(true);
+    const resolve = conversation.resolveCallerSession;
+    const binding = vi.spyOn(conversation, 'resolveCallerSession').mockImplementation(deps => resolve({
+      ...deps, topicForSession: () => 42, sessionForTopic: () => 'fixture-pane',
+    }));
+    const post = (name: string, id: string, reason?: string, target = runId) => {
+      running.mockReturnValue([{ name, id, tmuxSession: 'fixture-pane', status: 'running', startedAt: new Date().toISOString() }]);
+      return request(app).post('/jobs/history/' + target + '/grade')
+        .set('Authorization', 'Bearer ' + AUTH).set('Connection', 'close')
+        .set('X-Instar-Session-Id', id).set('X-Session-Name', 'fixture-pane')
+        .send({ verdict: reason ? 'wrong' : 'right', certain: true, rule: 'coverage', version: 'v1', judge: 'invented', reason });
+    };
+    try {
+      expect((await post('reader', 'first')).status).toBe(409);
+      const interrupted = ledger.recordStart({ slug: 'fixture', sessionId: 'lost', trigger: 'scheduled',
+        framework: 'antigravity-cli', routeBasis: 'manual' });
+      ledger.recordCompletion({ runId: interrupted, result: 'failure' });
+      expect((await post('reader', 'first', undefined, interrupted)).status).toBe(409);
+      ledger.recordAgyEvidence(runId, { model: 'unknown', tokens: 'unknown', answerPath: 'ledger/job-answers/report.txt' });
+      ledger.recordCompletion({ runId, result: 'success' });
+      expect((await post('writer', 'changed')).status).toBe(403);
+      expect((await post('reader', 'first', undefined, 'absent')).status).toBe(404);
+      const first = await post('reader', 'first');
+      expect(first.status).toBe(200);
+      expect(first.body.grade).toMatchObject({ judge: 'reader', verdict: 'right' });
+      expect((await post('reader', 'first')).status).toBe(409);
+      expect((await post('reader', 'first', 'two\nlines')).status).toBe(409);
+      expect((await post('another', 'third', 'Missing table.')).status).toBe(403);
+      const revision = await post('reader', 'second', 'Missing table.');
+      expect(revision.status).toBe(200);
+      expect(revision.body.grade).toMatchObject({ judge: 'reader', verdict: 'wrong', reason: 'Missing table.' });
+      live.mockResolvedValue(false);
+      expect((await post('reader', 'second', 'Extra check.')).status).toBe(403);
+    } finally {
+      binding.mockRestore();
+      live.mockRestore();
+      running.mockRestore();
+    }
+  });
+
+  it('filters totals and statistics by the engine that ran before paging', async () => {
+    h = makeHarness('claude-code', []);
+    const ledger = h.scheduler.getRunHistory();
+    for (const framework of ['antigravity-cli', 'claude-code']) {
+      const runId = ledger.recordStart({ slug: 'fixture', sessionId: framework, trigger: 'scheduled',
+        framework, requestedFramework: 'antigravity-cli', requestedModel: 'fixture-pin' });
+      ledger.recordCompletion({ runId, result: 'success' });
+    }
+    const res = await request(h.app).get('/jobs/history?framework=antigravity-cli&limit=1')
+      .set('Authorization', `Bearer ${AUTH}`).set('Connection', 'close');
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(1);
+    expect(res.body.runs).toMatchObject([{ framework: 'antigravity-cli', grade: 'ungraded', tokens: 'unknown' }]);
+    expect(res.body.stats).toMatchObject([{ totalRuns: 1, lastRun: { framework: 'antigravity-cli' } }]);
+  });
 
   it('claude-code + thinkingMode low → launch.applied (argv --effort low), cliVersion known or "unknown"', async () => {
     h = makeHarness('claude-code', [job('think-low', { thinkingMode: 'low' })]);
