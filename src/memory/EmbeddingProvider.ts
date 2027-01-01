@@ -84,6 +84,7 @@ async function pathExists(p: string): Promise<boolean> {
 export class EmbeddingProvider {
   private pipeline: any = null;
   private loading: Promise<void> | null = null;
+  private lastFailure: { error: unknown; retryAt: number } | null = null;
   private readonly modelName: string;
   readonly dimensions: number;
   private readonly maxTextLength: number;
@@ -120,13 +121,22 @@ export class EmbeddingProvider {
    */
   async initialize(): Promise<void> {
     if (this.pipeline) return;
-    if (this.loading) {
-      await this.loading;
-      return;
-    }
+    if (this.loading) return this.loading;
+    if (this.lastFailure && performance.now() < this.lastFailure.retryAt) throw this.lastFailure.error;
 
-    this.loading = this.loadModel();
-    await this.loading;
+    const attempt = this.loadModel();
+    this.loading = attempt;
+    try {
+      await attempt;
+      this.lastFailure = null;
+    } catch (error) {
+      // Allow one immediate retry. After repeated failures even frequent searches
+      // can start at most one load per minute. Only the initiating caller counts it.
+      this.lastFailure = { error, retryAt: this.lastFailure ? performance.now() + 60_000 : 0 };
+      throw error;
+    } finally {
+      if (this.loading === attempt) this.loading = null;
+    }
   }
 
   private async loadModel(): Promise<void> {
@@ -192,7 +202,7 @@ export class EmbeddingProvider {
    * A broken cached model heals itself without ever losing a good copy: once per instar
    * version, set the folder aside as `<model>.broken`, retry the load once (which downloads);
    * success deletes `.broken`, failure deletes the partial download and renames `.broken` back.
-   * Always rethrows on final failure (initialize() keeps the rejected promise, as today).
+   * Always rethrows on final failure so all waiting callers see the same error.
    */
   private async healAndRetryUnlocked(cacheDir: string, firstErr: unknown): Promise<void> {
     const folder = this.modelFolder(cacheDir);
@@ -202,7 +212,7 @@ export class EmbeddingProvider {
     const degrade = (reason: string) => reportCacheDegradation({
       feature: 'SemanticMemory.embeddingModel',
       primary: 'load the cached embedding model',
-      fallback: 'semantic memory runs text-only (FTS5) for this process',
+      fallback: 'semantic memory uses text search until the model loads',
       reason,
       impact: 'semantic search falls back to keyword search until the model loads',
     });

@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-model-loads-and-list-checks-recover",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T03:40:30.532Z",
+  "artifactPath": "upgrades/side-effects/group-model-loads-and-list-checks-recover.md",
+  "artifactSha256": "e4d937ec792efa0bfc038fa158fa2fe83c948f835d1289d02533ee318ec89e27",
+  "coveredFiles": [
+    "src/memory/EmbeddingProvider.ts",
+    "src/security/ManifestIntegrity.ts",
+    "tests/unit/EmbeddingProvider-idle-unload.test.ts",
+    "tests/unit/capability-mapper-advanced.test.ts",
+    "tests/unit/conversation-meaning-search.test.ts",
+    "tests/unit/manifest-integrity.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two small corrections inside the server. One lets the small search model be loaded again after a failed load, at most once a minute. The other signs the saved list of abilities in the form in which it is saved. The key of that signature in the secret store is neither read anew nor changed, nothing is sent or deleted, and nobody gets a new authority.",
+  "eli16Path": "upgrades/side-effects/model-loads-and-list-checks-recover.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-model-loads-and-list-checks-recover.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4d3caa2289528a2b6f762ab5f7eb960f5691fd9ba7d264ffc70aa88ee9435a19",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T03:40:30.915Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A limit in time for loading the search model again after two failures in a row."
+  }
+}
