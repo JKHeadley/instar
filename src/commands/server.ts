@@ -32,7 +32,7 @@ import { confirmLaunchdRunning, defaultLaunchctl, defaultSleep, waitForBootoutCo
 import { boundedHead, boundedTail, BOUNDED_INPUT_MIN_CHARS } from '../core/boundedInput.js';
 import { inlineIMessageAttachments, type IMessageAttachmentRef } from '../messaging/imessage/inlineAttachments.js';
 import { messageTypeOf, toWireMedia, parseInboundMediaField, escapeTypedPathTags, type InboundMediaLocal, type InboundMediaRef } from '../core/inboundMedia.js';
-import { PlatformMediaForSession, buildTelegramSessionText, setPlatformMediaForSession, withRepliedAgentMessage } from '../core/platformMediaForSession.js';
+import { PlatformMediaForSession, buildSlackSessionText, buildTelegramSessionText, setPlatformMediaForSession, withRepliedAgentMessage } from '../core/platformMediaForSession.js';
 import { currentRecoveryStatus } from '../recovery/RecoveryRuntime.js';
 import { buildInboxCatchUp } from '../monitoring/contextLayers/inboxCatchUp.js';
 import { buildContextLayers, contextLayersEnabled, CONTEXT_LAYERS_FEATURE_ID, type LayerEmitter } from '../monitoring/contextLayers/contextLayersBoot.js';
@@ -4455,10 +4455,10 @@ export function wireTelegramRouting(
       if (!_slackInboundDispatch) return { kind: 'un-routable', reason: 'slack-not-configured' };
       if (!handover.commitReceipt()) return { kind: 'handover-refused' };
       if (handover.stopRecheck()) return { kind: 'stopped-before-inject' };
-      const senderId = dmsg.senderEnvelope?.userId;
+      const { userId: senderId, slackParentTs } = dmsg.senderEnvelope ?? {};
       try {
         const out = await _slackInboundDispatch(reconstructSlackMessage({
-          sessionKey: dmsg.sessionKey, messageId: dmsg.messageId, text: dmsg.payload,
+          sessionKey: dmsg.sessionKey, messageId: dmsg.messageId, text: dmsg.payload, slackParentTs,
           ...(senderId != null ? { senderUserId: String(senderId) } : {}),
         }));
         return out === 'refused' ? { kind: 'local-delivered', injectError: 'slack-dispatch-refused' } : { kind: 'local-delivered' };
@@ -12800,20 +12800,23 @@ export async function startServer(options: StartOptions): Promise<void> {
 
           // Inject context INLINE in the bootstrap message (matches Telegram pattern).
           // This ensures the agent sees thread history immediately without needing to read a file.
-          const fullMessage = `${prefix} ${transformedContent} (IMPORTANT: Read ${ctxPath} for thread history and Slack relay instructions. ${ANSWER_THERE})`;
+          const body = `${transformedContent} (IMPORTANT: Read ${ctxPath} for thread history and Slack relay instructions. ${ANSWER_THERE})`;
+          const fullMessage = `${prefix} ${body}`;
 
           // Large bootstrap messages: write to file with INLINE context included
           const FILE_THRESHOLD = 500;
-          let bootstrapMessage: string;
+          let sessionBody = body;
           if (fullMessage.length > FILE_THRESHOLD) {
             // Write full message + inline context to the file so agent gets everything in one read
             const fullContent = `${fullMessage}\n\n${contextData}`;
             const msgFilePath = writePrivateInboundFile(_projectDir, `slack-msg-${channelId}`, fullContent);
             sessionManager.registerMemoryInboundFile(`slack:${channelId}`, msgFilePath);
-            bootstrapMessage = `${prefix} [Long message saved to ${msgFilePath} — read it to see the full message and thread history]`;
-          } else {
-            bootstrapMessage = fullMessage;
+            sessionBody = `[Long message saved to ${msgFilePath} — read it to see the full message and thread history]`;
           }
+          // Add context after the size decision so a short reply stays inline. Commands,
+          // approvals and retries continue to see only the original message content.
+          const parentTs = threadTs ?? message.metadata?.slackParentTs;
+          const bootstrapMessage = await buildSlackSessionText(slackAdapter!, channelId, parentTs, messageTs, prefix, sessionBody);
 
           // Check for existing session bound to this channel/thread (routing key)
           const existingSession = slackAdapter!.getSessionForChannel(routingKey);
@@ -12934,7 +12937,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                       sessionKey: routingKey,
                       messageId: String(message.id),
                       payload: message.content,
-                      senderEnvelope: null,
+                      senderEnvelope: typeof parentTs === 'string' && parentTs !== messageTs
+                        ? { slackParentTs: parentTs } : null,
                       topicMetadata: undefined,
                     }, 'spawn-admission-refusal');
                     custody = q.result === 'queued' || q.result === 'already-queued';
@@ -13138,6 +13142,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 senderEnvelope: {
                   userId: (message.metadata?.slackUserId as string) || undefined,
                   firstName: (message.metadata?.senderName as string) || undefined,
+                  ...(threadTs && threadTs !== messageTs ? { slackParentTs: threadTs } : {}),
                 },
                 // Thread the Slack channel scope so placement never owns this channel on a
                 // machine not connected to its workspace (the live-test bug, a failover placement).
@@ -32546,6 +32551,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 messageId: cmd.messageId,
                 text: sText,
                 senderUserId: envUid != null ? String(envUid) : undefined,
+                slackParentTs: (cmd as { senderEnvelope?: { slackParentTs?: string } }).senderEnvelope?.slackParentTs,
               });
               void (_slackDispatchOrHold ?? _slackInboundDispatch)(sMessage)
                 .then(() => {

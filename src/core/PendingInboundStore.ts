@@ -58,6 +58,8 @@ export interface SenderEnvelope {
    * through `labelFromEnvelope`. Framing only: it never grants or binds anything.
    */
   signedByAgent?: string;
+  /** Slack thread root for quotation only when the routing key is the whole channel. */
+  slackParentTs?: string;
 }
 
 export interface PendingInboundRow {

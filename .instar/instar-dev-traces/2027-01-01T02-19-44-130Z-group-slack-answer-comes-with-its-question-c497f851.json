@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-slack-answer-comes-with-its-question",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T02:19:44.130Z",
+  "artifactPath": "upgrades/side-effects/group-slack-answer-comes-with-its-question.md",
+  "artifactSha256": "848dddaa5e8969f2f939b732e7243415cb0e3e93434b36cb06d688dabbcb5298",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/PendingInboundStore.ts",
+    "src/core/SessionRouter.ts",
+    "src/core/SlackForwardBridge.ts",
+    "src/core/deviceClientWording.ts",
+    "src/core/platformMediaForSession.ts",
+    "src/messaging/slack/SlackAdapter.ts",
+    "tests/e2e/slack-short-answer-keeps-its-question.test.ts",
+    "tests/unit/slack-conversation-recovery-history.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It adds one line of context to a message that is delivered anyway; no store, no setting, no new authority.",
+  "eli16Path": "upgrades/side-effects/slack-answer-comes-with-its-question.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-slack-answer-comes-with-its-question.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "549c1350d1d6b9f17b946a6859d7a9f3794305e3eb1dc68150a0736eda897414",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T02:19:44.644Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
