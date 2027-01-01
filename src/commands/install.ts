@@ -5,6 +5,7 @@
  * output goes to a log. The ledger in ./install/progress.ts lets a harness poll it and `--resume`
  * continue it.
  */
+import { availableBytes, MIN_FREE_BYTES } from '../core/installDiskSpace.js';
 import { storageMachineName } from '../core/storageMachineName.js';
 import { looksLikeClaudeToken, writeClaudeKeyToConfig as writeClaudeToken } from '../core/claudeChildAuth.js';
 import { codePageUrlForOrigin } from '../server/dashboardPaths.js';
@@ -61,8 +62,7 @@ import {
   type InstallStatus,
 } from './install/progress.js';
 
-/** Room for the AI tool, Instar's own state and a first week of logs. The browser is extra, and lazy. */
-export const MIN_FREE_BYTES = 1.5 * 1024 ** 3;
+export { MIN_FREE_BYTES };
 const NODE_MINIMUM: [number, number] = [22, 13];
 const SERVER_READY_TIMEOUT_MS = 60_000;
 /** The service's first start runs the agent's own copy cold, which takes longer than a warm start. */
@@ -336,8 +336,7 @@ export function buildInstallHandlers(env: InstallEnv): Partial<Record<import('./
     'install-preflight': async () => {
       let freeBytes: number | null = null;
       try {
-        const stat = fs.statfsSync(os.homedir());
-        freeBytes = stat.bavail * stat.bsize;
+        freeBytes = availableBytes(os.homedir());
       } catch {
         // @silent-fallback-ok: unknown disk space doesn't refuse an install
       }
