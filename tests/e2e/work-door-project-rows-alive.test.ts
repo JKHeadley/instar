@@ -93,12 +93,18 @@ describe('project rows — production wiring', () => {
     includeQuestion = true;
     const loop = loopWithOneProject();
     includeQuestion = false;
+    const overview = loop.projectsOverview.bind(loop);
+    const at = new Date(Date.now() - 60_000).toISOString();
+    loop.projectsOverview = () => overview()?.map(p => p.conversationKey === CK
+      ? { ...p, parked: true, breakerTripped: true, lastCheckAt: at, lastProgressAt: at } : p) ?? null;
     const app = await boot(loop);
     const read = await request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token')
       .set('X-Instar-AgentId', 'wdpr-e2e').set('X-Instar-Inbox', '1').expect(200);
     expect(read.body.projects).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: 'telegram:723', chatNeedsOwner: true }),
-      expect.objectContaining({ key: CK, chatNeedsOwner: false }),
+      expect.objectContaining({ key: CK, chatNeedsOwner: false, state: 'moving',
+        stateWords: expect.stringMatching(/^Last work · /), stopped: expect.objectContaining({ reason: 'breaker' }),
+        checks: expect.objectContaining({ last: at }) }),
     ]));
   });
 
