@@ -2460,15 +2460,16 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams, h
       const named = first.failedTests ?? [];
       const failedNames = named.map((x) => x.name);
       const selectedNames = ir ? undefined : namedSelection?.get(file);
-      const confirmFile = !!selectedNames && first.passed + first.failed + first.skipped + first.todo > 1;
+      // The trial repeats the failed cases only: no second run of the whole file (oneRetry.ts).
+      const one = oneRetryFiles.has(file);
+      const confirmFile = !one && !!selectedNames && first.passed + first.failed + first.skipped + first.todo > 1;
       const runs = ir && !detailOnly ? LOCAL_VERIFY_LIMITS.isolationRerunImportRelatedPasses : confirmFile ? 2 : 1;
       const label = (n: number) => (detailOnly ? 'solo run 1 of 1 (detail only, the lane had already failed): ' : `solo run ${n} of ${runs}: `);
       let cleared = true;
       let last: FileCounts | undefined;
       let stillPassed: string[] = failedNames;
       const soloSeconds: number[] = [];
-      // The trial's 60 seconds hold for the whole repeat of a file, and its line is written after the last pass.
-      const one = oneRetryFiles.has(file);
+      // The trial's 60 seconds hold for the whole repeat of a file, and its line is written when that ends.
       const oneFrom = seams.now();
       let oneResult = 'passed';
       for (let n = 1; n <= runs; n++) {

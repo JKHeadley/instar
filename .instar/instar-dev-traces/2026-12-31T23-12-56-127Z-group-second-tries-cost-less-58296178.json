@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-second-tries-cost-less",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2026-12-31T23:12:56.127Z",
+  "artifactPath": "upgrades/side-effects/group-second-tries-cost-less.md",
+  "artifactSha256": "55171e0fd472ba8f59a5154c105624ac630de995aff431dd4961c8dab2b5dc2e",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/oneRetry.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/peerTrust.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections of the program that tests changes. One leaves out a second run in a trial that ends by itself, the other keeps one small note about a missing proof. Neither decides anew what may land: a test that fails again still sends the change back, and the complete check of the main version still comes. No access token is read, no setting is added, and nobody gets a new authority.",
+  "eli16Path": "upgrades/side-effects/second-tries-cost-less.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-second-tries-cost-less.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c61274fc971be5fe90406c67462ba79ffb15d6c0815fd20c2758be0aa6d4458d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-31T23:12:56.631Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One run falls away, and the clock of the complete check stays as it is."
+  }
+}
