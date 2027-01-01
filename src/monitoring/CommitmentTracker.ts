@@ -394,6 +394,12 @@ export interface Commitment {
   reopenHandoffFor?: string;
   /** The promised time whose due-soon session nudge was attempted. */
   dueSoonNudgeFor?: string;
+  /** Reserved before silent pickup. Keep recent attempts even when the due date moves. */
+  promisePickups?: Array<{ day: string; at: number }>;
+  /** Manual close in Unix milliseconds. Null means the conversation resumed. */
+  pickupEndedByHand?: number | null;
+  /** A pending reason survives a refused handoff. Only acceptance sets sent. */
+  pickupLetters?: Array<{ day: string; reason: string; sent: boolean }>;
   /** Soft deadline — past it, cadence doubles (no terminal transition). */
   softDeadlineAt?: string;
   /**

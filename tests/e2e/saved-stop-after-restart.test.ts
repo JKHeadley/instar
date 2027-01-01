@@ -71,6 +71,251 @@ describe('a stop still counts after a server restart', () => {
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'saved-stop:cleanup' });
   });
 
+  // Exercise the server's dispatch through injection. The fallback stands in
+  // for ordinary message startup after the existing-session branch.
+  function slackFixture() {
+    const calls: string[] = [];
+    const live = new Map<string, string>();
+    const adapter = {
+      getSessionForChannel(key: string) { calls.push('read ' + key); return live.get(key); },
+      trackMessageInjection: vi.fn(),
+    };
+    const sessions = {
+      listRunningSessions: () => [...live.values()].map(tmuxSession => ({ tmuxSession })),
+      waitForClaudeReady: async (name: string) => { calls.push('ready ' + name); return true; },
+      injectMessage: (name: string, brief: string) => calls.push(name + ' ' + brief),
+    };
+    const dispatch = between('const bootstrapMessage = await buildSlackSessionText(', '// Readiness gates actual spawn only.');
+    const code = between('const _slackSpawningChannels = new Map', '// Module-level reference for session resume mapping.')
+      + '\nasync function inbound(routingKey, bootstrapMessage) {'
+      + 'const channelId = routingKey.split(":")[0], message = { content: bootstrapMessage }, conversationId = 1;'
+      + dispatch.slice(dispatch.indexOf('\n')) + 'return "spawn"; }'
+      + 'return { inbound, startSlackPickup: typeof startSlackPickup === "function" ? startSlackPickup : undefined, spawning: _slackSpawningChannels };';
+    const fixture = new Function('slackAdapter', 'sessionManager', ts.transpileModule(code, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText)(adapter, sessions) as {
+      inbound(key: string, brief: string): Promise<string>;
+      startSlackPickup(key: string, start: () => Promise<string>): Promise<boolean>;
+      spawning: Map<string, number>;
+    };
+    return { ...fixture, live, calls };
+  }
+
+  it('only the matching Slack message waits for pickup and reaches the registered session', async () => {
+    const f = slackFixture();
+    const key = 'CDEMO:1.2';
+    let finish!: () => void;
+    const start = f.startSlackPickup(key, () => new Promise(resolve => {
+      finish = () => { f.live.set(key, 'new'); resolve('new'); };
+    }));
+    const incoming = f.inbound(key, 'clay');
+    expect(await f.inbound('CDEMO', 'sand')).toBe('spawn');
+    expect(f.calls).toEqual(['read CDEMO']);
+    finish();
+    expect(await start).toBe(true);
+    expect(await incoming).toBe('delivered');
+    expect(f.calls).toEqual(['read CDEMO', 'read ' + key, 'ready new', 'new clay']);
+  });
+
+  it('two ordinary Slack messages both check readiness before either injects', async () => {
+    const f = slackFixture();
+    f.live.set('CDEMO', 'here');
+    const first = f.inbound('CDEMO', 'one');
+    const second = f.inbound('CDEMO', 'two');
+    const prefix = ['read CDEMO', 'ready here', 'read CDEMO', 'ready here'];
+    expect(f.calls).toEqual(prefix);
+    await Promise.all([first, second]);
+    expect(f.calls).toEqual([...prefix, 'here one', 'here two']);
+  });
+
+  it('a Slack message starting a session prevents a pickup in its channel', async () => {
+    const f = slackFixture();
+    f.spawning.set('CDEMO', 1);
+    const spawn = vi.fn(async () => 'duplicate');
+    expect(await f.startSlackPickup('CDEMO:1.2', spawn)).toBe(false);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('a failed Slack pickup releases messages immediately and a stalled one within thirty seconds', async () => {
+    const f = slackFixture();
+    const failed = f.startSlackPickup('CDEMO', async () => { throw new Error('offline'); });
+    const first = f.inbound('CDEMO', 'one');
+    await expect(failed).rejects.toThrow('offline');
+    expect(await first).toBe('spawn');
+    f.calls.length = 0;
+    void f.startSlackPickup('CDEMO', () => new Promise<string>(() => {}));
+    const second = f.inbound('CDEMO', 'two');
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(f.calls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await second).toBe('spawn');
+  });
+
+  // Run the actual resolver and Slack respawner together, with only their external services replaced.
+  function pickupFixture() {
+    const live = new Map<string, string>();
+    const killed = vi.fn(() => true);
+    const record = vi.fn();
+    const appStart = vi.fn(async () => true);
+    const state = { hidden: false, other: false, reachable: true, remote: false };
+    let finish!: (name: string) => void;
+    const slack = {
+      getChannelResume: () => undefined,
+      getSessionForChannel: (key: string) => live.get(key),
+      registerChannelSession: (key: string, name: string) => live.set(key, name),
+      isConnected: () => true,
+    };
+    const deps = {
+      slackRef: slack, slackAdapter: slack, slackSyntheticTopicId: () => -5,
+      slackRespawnBootstrapIds: () => [-5], repairedSlackRelayReadiness: () => ({ ready: true }),
+      conversationSpawnProfile: () => ({ options: {} }), recordConversationSpawn: record, sessionLaunchedOn: () => null,
+      sessionManager: {
+        memoryAudienceKind: () => 'owner', isSessionAlive: (name: string) => name === 'inbound',
+        spawnInteractiveSession: () => new Promise<string>(resolve => { finish = resolve; }),
+        killSessionByTmuxName: killed,
+      },
+      conversationRegistry: { resolveByKey: (key: string) => ({
+        key, platform: key.split(':')[0], id: -4, reachability: state.reachable ? 'ok' : 'unknown',
+      }) },
+      _appConversationService: {
+        liveConversation: () => ({ ownerPerson: state.other }), store: { isHiddenConversation: () => state.hidden },
+        sessionFor: () => null, serves: () => true,
+      },
+      _appSessionStarter: appStart, _spawnAdmission: null, config: {},
+      operatorStopTimes: { lastStop: () => 0 }, processStopAt: () => 0, savedStopHolds: wake.savedStopHolds,
+      _standDownRegistryRef: () => null, _standDownEnabled: false, _cosProtocol: null, _cosLoop: null,
+      _orchestratorSpawnInFlight: new Set(), scopeVerifier: { loadTopicBindings: () => ({}) },
+      _meshSelfId: 'east', _ownershipReadForDrain: () => ({ status: 'active', ownerMachineId: state.remote ? 'west' : 'east' }),
+    };
+    const code = between('const _slackSpawningChannels = new Map', '// Module-level reference for session resume mapping.')
+      + 'let _slackConversationRespawner; const _ordersBridge = {'
+      + between('slackRespawner: (_slackConversationRespawner = slackRef', 'respawner: async (sessionName: string, topicId:')
+      + '};' + between('_ordersBridge.pickupTarget =', '_ordersBridge.startConversation =')
+      + 'return { pickupTarget: _ordersBridge.pickupTarget, spawning: _slackSpawningChannels };';
+    const fixture = new Function(...Object.keys(deps), ts.transpileModule(code, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText)(...Object.values(deps));
+    const start = buildTopicStartPath({
+      pickupTarget: fixture.pickupTarget, sessionForTopic: () => null, isAlive: () => false,
+      claim: () => 'error', respawn: async () => {}, spawn: async () => {},
+    });
+    return {
+      state, live, killed, record, appStart, spawning: fixture.spawning as Map<string, number>,
+      start: (key: string) => start(key, 'Check the kiln.', { since: iso(Date.now()) }),
+      finish: () => finish('pickup'),
+    };
+  }
+
+  it('the server refuses hidden, other, unreachable and remotely owned conversations before starting', async () => {
+    const f = pickupFixture();
+    const app = 'app:' + UUID;
+    f.state.hidden = true;
+    expect((await f.start(app)).started).toBe(false);
+    f.state.hidden = false;
+    f.state.other = true;
+    expect((await f.start(app)).started).toBe(false);
+    f.state.other = false;
+    f.state.reachable = false;
+    expect((await f.start('slack:TDEMO:CDEMO')).reason).toBe('conversation unavailable');
+    f.state.reachable = true;
+    f.state.remote = true;
+    expect((await f.start(app)).reason).toContain('owned-elsewhere');
+    expect(f.appStart).not.toHaveBeenCalled();
+    f.state.remote = false;
+    expect((await f.start(app)).started).toBe(true);
+    expect(f.appStart).toHaveBeenCalledOnce();
+  });
+
+  it('a failed app pickup logs the error code once without the conversation or brief', async () => {
+    const f = pickupFixture();
+    f.appStart.mockRejectedValueOnce(Object.assign(new Error(UUID + ' Check the kiln.'), { code: 'EAGAIN' }));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect((await f.start('app:' + UUID)).started).toBe(false);
+      expect(log.mock.calls).toEqual([['[pickup] app conversation check or start failed (EAGAIN).']]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('a late Slack pickup ends only its own session when inbound work wins', async () => {
+    for (const registered of [true, false]) {
+      const f = pickupFixture();
+      const start = f.start('slack:TDEMO:CDEMO');
+      await vi.advanceTimersByTimeAsync(30_000);
+      if (registered) f.live.set('CDEMO', 'inbound');
+      else f.spawning.set('CDEMO', 1);
+      f.finish();
+      expect((await start).started).toBe(false);
+      expect(f.killed.mock.calls).toEqual([['pickup', { endCommands: true }]]);
+      expect(f.record).not.toHaveBeenCalled();
+      expect(f.live.get('CDEMO')).toBe(registered ? 'inbound' : undefined);
+    }
+  });
+
+  it('Slack keeps an uncontested late pickup and an on-time pickup beside another thread', async () => {
+    for (const late of [true, false]) {
+      const f = pickupFixture();
+      const start = f.start('slack:TDEMO:CDEMO');
+      if (late) await vi.advanceTimersByTimeAsync(30_000);
+      else f.spawning.set('CDEMO', 1);
+      f.finish();
+      expect((await start).started).toBe(true);
+      expect(f.live.get('CDEMO')).toBe('pickup');
+      expect(f.record).toHaveBeenCalledOnce();
+      expect(f.killed).not.toHaveBeenCalled();
+    }
+  });
+
+  it('only a later person in the same app or Slack conversation lifts the pickup stop', () => {
+    const since = iso(Date.now());
+    later(MINUTE);
+    server.recordOperatorStop(-4);
+    const stop = Date.now();
+    const saved = new wake.OperatorStopTimes(stopFile());
+    const appRows = [{ role: 'agent', at: iso(stop + 2 * MINUTE) }];
+    const slackRows = [
+      { thread_ts: '1.2', ts: String(stop / 1000 + 120), user: 'bot' },
+      { thread_ts: '1.3', ts: String(stop / 1000 + 120), user: 'person' },
+    ];
+    const store = { browseMessages: () => ({ messages: [...appRows], nextBefore: null, incomplete: false }) };
+    const slack = {
+      getChannelMessages: () => slackRows,
+      resolveRoutingKey: (channel: string, thread: string) => channel + ':' + thread,
+      isMessageFromUser: (row: { user: string }) => row.user === 'person',
+    };
+    const code = 'return ({ ' + between('stopped: since => {', 'standDown: () => {') + ' }).stopped;';
+    const read = new Function('app', 'id', 'stopId', 'operatorStopTimes', 'processStopAt',
+      'savedStopHolds', '_appConversationService', 'slackAdapter',
+      ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText);
+    for (const app of [true, false]) {
+      const stopped = read(app, app ? UUID : 'CDEMO:1.2', -4, saved, () => stop, wake.savedStopHolds, { store }, slack);
+      expect(stopped(since)).toBe(true);
+      const write = (ms: number) => {
+        if (app) appRows.push({ role: 'operator', at: iso(ms) });
+        else slackRows.push({ thread_ts: '1.2', ts: String(ms / 1000), user: 'person' });
+      };
+      write(stop + MINUTE);
+      expect(stopped(since)).toBe(true);
+      write(stop + MINUTE + 1);
+      expect(stopped(since)).toBe(false);
+      if (app) store.browseMessages = () => ({ messages: appRows, nextBefore: null, incomplete: true });
+      else slackRows.length = 0;
+      expect(stopped(since)).toBe(true);
+    }
+  });
+
+  it('a saved negative stop survives restart and a damaged time refuses pickup', () => {
+    const before = Date.now();
+    later(MINUTE);
+    server.recordOperatorStop(-4);
+    const restarted = new wake.OperatorStopTimes(stopFile());
+    expect(restarted.lastStop(-4, true)).toBeGreaterThan(before);
+    expect(restarted.lastStop(-5, true)).toBe(0);
+    fs.writeFileSync(stopFile(), JSON.stringify({ '-4': null }));
+    expect(() => restarted.lastStop(-4, true)).toThrow();
+  });
+
   function promise(made: number, topicId = TOPIC) {
     const initial = { id: 'p1', topicId, externalKey: 'promised-update:71:1', status: 'pending',
       createdAt: iso(made), checkInAt: iso(made + 2 * MINUTE), agentResponse: 'I will check the parcel.' } as Commitment;
