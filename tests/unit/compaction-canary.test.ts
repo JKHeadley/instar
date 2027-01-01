@@ -57,6 +57,41 @@ describe('compaction canary', () => {
     return uuid;
   };
 
+  it('counts only settled misses and reports the latest missing recovery block among successes', () => {
+    const c = canary();
+    c.scan([session], true);
+    for (let i = 0; i < 9; i++) {
+      now += 60_000;
+      compaction();
+    }
+    now += 60_000;
+    const at = now;
+    compaction({ recovery: false });
+    c.scan([session], true);
+    expect(c.report(true).groups[0]).toMatchObject({ complete: 9, pending: 1, incomplete: 0, unrecorded: 0, lastIncomplete: null });
+    now += CANARY_ARTIFACT_GRACE_MS + 1;
+    expect(c.report(true).groups[0]).toMatchObject({
+      state: 'diverged', complete: 9, incomplete: 1, unrecorded: 0, lastIncomplete: { at, missing: 'recovery-block' },
+    });
+  });
+
+  it('distinguishes missing records, missing pairs and a truncated delivery', () => {
+    const c = canary();
+    c.scan([session], true);
+    for (const missing of ['post-compact-record', 'both', 'truncated']) {
+      const at = now;
+      compaction({ recovery: missing === 'post-compact-record', postCompact: false });
+      if (missing === 'truncated') append(hook({ content: '<persisted-output>\n=== IDENTITY RECOVERY (post-compaction) ===\n' }));
+      c.scan([session], true);
+      if (missing !== 'truncated') now += CANARY_ARTIFACT_GRACE_MS + 1;
+      expect(c.report(true).groups[0]).toMatchObject({
+        state: 'diverged', complete: 0, unrecorded: 1,
+        incomplete: missing === 'post-compact-record' ? 0 : missing === 'both' ? 1 : 2,
+        lastIncomplete: missing === 'post-compact-record' ? null : { at, missing },
+      });
+    }
+  });
+
   it('switch off ⇒ n/a; on with no compaction ⇒ uninitialized', () => {
     const c = canary();
     c.scan([session], false);

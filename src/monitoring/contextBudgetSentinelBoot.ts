@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { resolveFrameworkTranscriptPath } from '../core/FrameworkSessionStore.js';
 import type { Session } from '../core/types.js';
+import { featureEvidence } from './FeatureEvidenceLog.js';
 import type { ContextBudgetSentinelDeps, FoldCandidate, HoldCarrierEntry, HoldCarrierSource } from './ContextBudgetSentinel.js';
 import { MALFORMED_HOLD_FOLD, type FoldHoldStore } from './FoldHoldStore.js';
 import { foldMarkerCarrier, listFoldMarkers, removeFoldMarkers, TORN_MARKER_KEY } from './foldMarker.js';
@@ -52,9 +53,10 @@ export function productionSentinelSessionDeps(o: {
   /** The configured tmux binary (SessionManager's `tmuxPath`). */
   tmuxPath?: string;
   tmuxProbe?: (name: string) => boolean | 'unknown';
-}): Pick<ContextBudgetSentinelDeps, 'candidates' | 'tmuxAlive' | 'kill' | 'fileBytes'> {
+}): Pick<ContextBudgetSentinelDeps, 'candidates' | 'tmuxAlive' | 'kill' | 'fileBytes' | 'recordEvidence'> {
   const topicSessions = (topicKey: string) => o.sessions.listRunningSessions().filter((s) => String(s.telegramTopicId ?? '') === topicKey);
   return {
+    recordEvidence: (row) => { featureEvidence.record('contextBudget.sentinel', row); },
     candidates: (topicKey): FoldCandidate[] => topicSessions(topicKey).map((s) => {
       const configHome = s.framework === CLAUDE_CODE_FRAMEWORK && typeof o.sessions.configHomeForSession === 'function' ? o.sessions.configHomeForSession(s.tmuxSession) : undefined;
       const tp = s.claudeSessionId && s.framework

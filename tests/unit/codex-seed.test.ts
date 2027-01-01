@@ -273,7 +273,7 @@ describe('the canary\'s Codex group verifies recovery from the next-prompt seed 
     expect(group(c)).toMatchObject({ pending: 1 }); // inside the seed grace
     now += CODEX_SEED_GRACE_MS + 1;
     c.scan([session()], true);
-    expect(group(c)).toMatchObject({ pending: 0, complete: 0, state: 'diverged' });
+    expect(group(c)).toMatchObject({ pending: 0, complete: 0, state: 'diverged', incomplete: 1, unrecorded: 0, lastIncomplete: { missing: 'recovery-block' } });
   });
 
   it('the seed in the rollout as model input ⇒ complete (no PostCompact record needed); never healthy without a positive control, however many', () => {
