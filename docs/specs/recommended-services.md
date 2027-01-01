@@ -442,7 +442,7 @@ An event re-offers a service only when its choice is `no` or `offered`. A re-off
 **Bounds.**
 
 - Each event kind re-offers a given service at most once per cool-off, running 90, 180, then 360 days and staying there. The daily cap applies, and a capped event waits rather than being dropped.
-- Spent on delivery. Non-holding machines record events. The lease holder reserves, sends, and marks the allowance spent from the outbound record. After a crash or lease move, the new holder resumes reservations. A crash between send and record can repeat one offer, which is accepted. Undelivered reservations are released after 7 days.
+- Spent on delivery. Non-holding machines record events. The lease holder reserves, sends, and marks the allowance spent from the outbound record. After a crash or lease move, the new holder resumes reservations, but not one the person has answered since, with a yes or a no. A message the app shows as delivered is recorded first, so its rest period holds. On Telegram, a message that arrived without being recorded, and was answered since, does not start the rest period. A crash between send and record can repeat one offer, which is accepted. Undelivered reservations are released after 7 days.
 - Signal only: a re-offer never blocks or changes anything else.
 
 **With every door down,** no model can run, and an LLM gate would hold the message. So the `provider-exhausted` offer uses the fixed-template deterministic path from `install-experience.md` section 8, and its confirm page drives the install engine's resumable door steps with no model session. With no address either, the deterministic path first runs Tailscale's install and sign-in link with no model, then door setup. Tested from a Telegram-only install with every door down.
