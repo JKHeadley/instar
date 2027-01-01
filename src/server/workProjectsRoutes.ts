@@ -301,7 +301,7 @@ export function rowExtras(r: CosProjectRow, state: ProjectState, ctx: ProjectsCo
   const ours = uncheckedAll.length > unchecked.length;
   const measuring = items.filter((i) => i.measured?.moved && !i.checkedByYou && !i.measured.report?.met);
   let waitingOnYou: ProjectRow['waitingOnYou'] = null;
-  if (state === 'waiting-on-you') {
+  if (state === 'waiting-on-you' || (state === 'stopped-retrying' && r.lastVerdict === 'waiting-on-user')) {
     const lead = checks.length ? 'Every automatic check passes. It' : 'There are no automatic checks; it';
     const why = autoPass && unchecked.length > 0 ? `${lead} needs you to check ${unchecked.length} item${unchecked.length === 1 ? '' : 's'}.`
       : autoPass && !ours && items.some((i) => i.kind !== 'check') ? `${checks.length ? 'Every automatic check passes and you' : 'You'} checked the rest. Tap Finish to close it.`
@@ -442,13 +442,15 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
     if (settled.waiting) waiting.add(r.conversationKey);
     // A message alone cannot lift a recorded pause. Recent evidence or progress can.
     const pausedAt = pausedRecords.get(r.conversationKey);
-    const recentWork = pausedAt !== undefined && [r.lastEvidenceChangeAt, r.lastProgressAt].some(at => {
-      const time = Date.parse(at ?? '');
-      return time <= ctx.now && ctx.now - time < MOVING_MS && (!pausedAt || time > Date.parse(pausedAt));
-    });
-    const byRecord = (settled.state === 'stalled' || settled.state === 'quiet' || settled.state === 'unknown'
-      || (settled.state === 'moving' && !settled.active && !recentWork && settled.stateWords === PROJECT_STATE_WORDS.moving)) && pausedRecords.has(r.conversationKey);
-    const { state, stateWords, stateSince, active } = byRecord ? { ...settled, state: 'paused' as const, stateWords: pausedWords(pausedRecords.get(r.conversationKey) ?? null), stateSince: null } : settled;
+    const parked = base === 'stopped-retrying';
+    const times = pausedAt !== undefined || parked
+      ? [Date.parse(r.lastEvidenceChangeAt ?? ''), Date.parse(r.lastProgressAt ?? '')] : [];
+    if (parked && pausedAt === undefined && !r.lastCheckUnreadable) times.push(ctx.workedAt?.(r.conversationKey) ?? NaN);
+    const recentWork = Math.max(...times.filter(time =>
+      time <= ctx.now && ctx.now - time < MOVING_MS && (!pausedAt || time > Date.parse(pausedAt))));
+    const byRecord = (parked || settled.state === 'stalled' || settled.state === 'quiet' || settled.state === 'unknown'
+      || (settled.state === 'moving' && !settled.active && !Number.isFinite(recentWork) && settled.stateWords === PROJECT_STATE_WORDS.moving)) && pausedRecords.has(r.conversationKey);
+    let { state, stateWords, stateSince, active } = byRecord ? { ...settled, state: 'paused' as const, stateWords: pausedWords(pausedRecords.get(r.conversationKey) ?? null), stateSince: null } : settled;
     const cards = cardsOf(r.conversationKey);
     // A moving verdict can describe a hold, an owner decision or even measured completion.
     // Leave uncertain cases in the ordinary list. The existing owner strip owns all requests.
@@ -456,7 +458,21 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
     const waitingForYou = items.filter(yours).length;
     // A point the owner judges at the end asks nothing while other points are open. Left alone, it is the owner's turn.
     const onlyYoursLeft = waitingForYou > 0 && !items.some((i) => !yours(i) && stillOpen(i));
-    const canFold = state === 'moving' && !extras.waitingOnYou && r.lastWaitFacet !== 'owner'
+    const chatNeedsOwner = !!extras.waitingOnYou || r.lastWaitFacet === 'owner' || onlyYoursLeft
+      || !!byKey.get(r.conversationKey)?.some(c => c.lane === 'waiting-on-you');
+    // Keep the retry details and actions from the original verdict. Past work does not imply a live session.
+    if (parked && !byRecord) {
+      if (chatNeedsOwner) {
+        state = 'waiting-on-you';
+        stateWords = PROJECT_STATE_WORDS[state];
+        // The item left for the owner is the reason. A card alone already names its own.
+        if (onlyYoursLeft) extras.waitingOnYou ??= rowExtras(r, state, ctx).waitingOnYou;
+      } else if (!r.lastCheckUnreadable && Number.isFinite(recentWork)) {
+        state = 'moving';
+        stateWords = `Last work · ${dayWords(new Date(recentWork).toISOString(), ctx.now, ctx.timeZone)}`;
+      }
+    }
+    const canFold = !parked && state === 'moving' && !extras.waitingOnYou && r.lastWaitFacet !== 'owner'
       && !byKey.get(r.conversationKey)?.some((c) => c.lane !== 'done') && !onlyYoursLeft;
     const chatActivity: ProjectRow['chatActivity'] = !canFold ? null
       : settled.waiting || r.agentWait || r.lastWaitFacet === 'all-held' || r.lastWaitFacet === 'fix-in-progress' ? 'waiting'
@@ -469,8 +485,7 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
       // `met` stays the count of passing items: an owner's check is shown in `checkedByYou`, never as a pass.
       done: { items, met: items.filter((i) => i.state === 'pass').length, total: items.length, checkedByYou: items.filter((i) => i.checkedByYou).length, waitingForYou },
       // Use every card here, including those beyond the display limit.
-      chatNeedsOwner: !!extras.waitingOnYou || r.lastWaitFacet === 'owner' || onlyYoursLeft
-        || !!byKey.get(r.conversationKey)?.some(c => c.lane === 'waiting-on-you'),
+      chatNeedsOwner,
       ...cards, chatActivity,
       conversationKey: r.conversationKey,
       ...extras,
