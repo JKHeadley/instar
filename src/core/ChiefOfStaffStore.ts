@@ -1652,8 +1652,9 @@ export interface LinkedProgressScope {
 }
 
 export function linkedProgressScope(entries: UnionEntry[], conversationKey: string, bindingKey: string, excludeIntentKey?: string): LinkedProgressScope {
+  // A refusal starts no work. Filter after folding so a later lost outcome still changes the scope.
   const latest = [...foldIntentState(entries).values()]
-    .filter((st) => st.conversationKey === conversationKey && st.intentKey !== excludeIntentKey && ACTION_ATTEMPT_ACTIONS.has(st.action))
+    .filter((st) => st.conversationKey === conversationKey && st.intentKey !== excludeIntentKey && st.state !== 'rejected' && ACTION_ATTEMPT_ACTIONS.has(st.action))
     .sort(compareAttemptOrder).at(-1);
   const attemptKey = latest?.state === 'started' && latest.bindingHlc && hlcKey(latest.bindingHlc) === bindingKey ? latest.intentKey : null;
   const key = crypto.createHash('sha256').update(JSON.stringify([bindingKey, latest?.intentKey, latest?.state, attemptKey])).digest('hex');
