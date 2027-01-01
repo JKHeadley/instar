@@ -1,0 +1,109 @@
+{
+  "ts": "2027-01-01T11:36:59.101Z",
+  "slug": "group-imessage-waits",
+  "headCommit": "aeb3a8708b2a312495809e42087cabe910ceeb3e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 93,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts"
+    ],
+    "addedLines": 53,
+    "deletedLines": 40
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "269f624c7b80b7cfcf1e7f3b6a9e7c9ea0d337653e9cb6bc2de71b325a972e2f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change repeats nothing: what waited is handed over and taken off the list. After a failed start a waiting message starts the session once more, and each such start uses up at least one waiting message. No registered class names this fault."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One function and one test file. No setting, no stored form changes. A revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T11-36-29-645Z-group-imessage-waits-6d3ea410.json",
+      "hash": "ad3c88032102991aa94677bed5de5fd466d28e3b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-imessage-waits.md",
+      "hash": "fc940b2231d81d8d550772be4c0fc3ea980814c9",
+      "stagedHash": "fc940b2231d81d8d550772be4c0fc3ea980814c9"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 134
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 175
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 91
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 49
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 229
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 105
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 211
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 20
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 92
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 373
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 53,
+        "deleted": 40,
+        "baseBlob": "2a8915357c3dd891d6730951156900e7c87a2374",
+        "stagedBlob": "dadb57dfdcb1a18ef1d1bdfd7f8593155dccdbf4"
+      }
+    ]
+  }
+}

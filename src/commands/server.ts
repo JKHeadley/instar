@@ -4773,11 +4773,12 @@ function wireWhatsAppRouting(
  * initialMessage to spawnInteractiveSession, which handles wait-for-ready and
  * injection internally — the same code path that Telegram uses successfully.
  */
-function wireIMessageRouting(
+export function wireIMessageRouting(
   imessage: import('../messaging/imessage/IMessageAdapter.js').IMessageAdapter,
   sessionManager: SessionManager,
 ): void {
-  const spawningSenders = new Set<string>();
+  /** Per person whose session is starting: what they wrote since. */
+  const starting = new Map<string, Array<{ text: string; senderName?: string }>>();
 
   // Wire session alive check for stall detection
   imessage.setIsSessionAlive((sessionName) => sessionManager.isSessionAlive(sessionName));
@@ -4847,6 +4848,55 @@ function wireIMessageRouting(
     return bootstrapMessage;
   }
 
+  const deliver = (sender: string, text: string, senderName?: string): void => {
+    const waiting = starting.get(sender.toLowerCase());
+    if (waiting) {
+      waiting.push({ text, senderName });
+      return;
+    }
+    const session = imessage.getSessionForSender(sender);
+    if (session && sessionManager.isSessionAlive(session)) {
+      // Session alive — inject directly (same as Telegram's injectTelegramMessage path)
+      console.log(`[imessage→session] Injecting into ${session}`);
+      sessionManager.injectIMessageMessage(session, sender, text, senderName);
+      imessage.trackMessageInjection(sender, session, text);
+    } else {
+      void start(sender, text, senderName);
+    }
+  };
+
+  /** Session dead or missing: spawn with full context (same as Telegram's spawnSessionForTopic). */
+  const start = async (sender: string, text: string, senderName?: string): Promise<void> => {
+    const waiting: Array<{ text: string; senderName?: string }> = [];
+    starting.set(sender.toLowerCase(), waiting);
+    try {
+      // Use a hash of the full sender to avoid collisions (slice(-6) collides easily)
+      const crypto = await import('node:crypto');
+      const senderHash = crypto.createHash('sha1').update(sender.toLowerCase()).digest('hex').slice(0, 8);
+      // What came before this moment stands in the recent conversation the session starts with: not typed again.
+      const given = imessage.getConversationContext(sender, 30);
+      waiting.splice(0, waiting.length, ...waiting.filter((m) => !given.includes(m.text)));
+      // Pass bootstrap as initialMessage — spawnInteractiveSession handles
+      // wait-for-ready and injection internally (same code path as Telegram)
+      const session = await sessionManager.spawnInteractiveSession(buildBootstrapMessage(sender, text, senderName), `im-${senderHash}`, { memoryPlaceKey: `imessage:${sender.toLowerCase()}` });
+      imessage.registerSession(sender, session);
+      console.log(`[imessage→session] Spawned "${session}" for ${(imessage.constructor as any).maskIdentifier?.(sender) || sender}`);
+      // Text typed before the session's own first message is in would disturb it (as ThreadlineRouter.waitForFirstMessage).
+      for (const until = Date.now() + 30_000; sessionManager.isFirstMessagePending(session) && Date.now() < until;) await new Promise((r) => setTimeout(r, 250));
+    } catch (err) {
+      console.error(`[imessage→session] Spawn failed:`, err);
+    }
+    starting.delete(sender.toLowerCase());
+    // In order. After a failed start the first of them starts the session anew.
+    for (const m of waiting) {
+      try {
+        deliver(sender, m.text, m.senderName);
+      } catch (err) {
+        console.error(`[imessage→session] A message that waited for the start could not be handed over:`, err);
+      }
+    }
+  };
+
   imessage.onMessage(async (msg) => {
     const sender = msg.channel?.identifier;
     if (!sender) return;
@@ -4887,44 +4937,7 @@ function wireIMessageRouting(
       }
     }
 
-    // Check for existing session
-    const targetSession = imessage.getSessionForSender(sender);
-
-    // Guard: skip if spawn already in progress for this sender
-    if (spawningSenders.has(senderNorm)) {
-      console.log(`[imessage→session] Spawn already in progress for ${senderNorm} — skipping`);
-      return;
-    }
-
-    if (targetSession && sessionManager.isSessionAlive(targetSession)) {
-      // Session alive — inject directly (same as Telegram's injectTelegramMessage path)
-      console.log(`[imessage→session] Injecting into ${targetSession}: "${text.slice(0, 80)}"`);
-      sessionManager.injectIMessageMessage(targetSession, sender, text, senderName);
-      imessage.trackMessageInjection(sender, targetSession, text);
-    } else {
-      // Session dead or missing — spawn with full context (same as Telegram's spawnSessionForTopic)
-      spawningSenders.add(senderNorm);
-
-      // Use a hash of the full sender to avoid collisions (slice(-6) collides easily)
-      const crypto = await import('node:crypto');
-      const senderHash = crypto.createHash('sha1').update(sender.toLowerCase()).digest('hex').slice(0, 8);
-      const sessionName = `im-${senderHash}`;
-      const bootstrapMessage = buildBootstrapMessage(sender, text, senderName);
-
-      // Pass bootstrap as initialMessage — spawnInteractiveSession handles
-      // wait-for-ready and injection internally (same code path as Telegram)
-      sessionManager.spawnInteractiveSession(bootstrapMessage, sessionName, { memoryPlaceKey: `imessage:${senderNorm}` })
-        .then((newSession) => {
-          imessage.registerSession(sender, newSession);
-          console.log(`[imessage→session] Spawned "${newSession}" for ${(imessage.constructor as any).maskIdentifier?.(sender) || sender}`);
-        })
-        .catch((err) => {
-          console.error(`[imessage→session] Spawn failed:`, err);
-        })
-        .finally(() => {
-          spawningSenders.delete(senderNorm);
-        });
-    }
+    deliver(sender, text, senderName);
   });
 }
 
