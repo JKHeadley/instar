@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-no-chat-twice-and-resumed-codex-mail-confirmed",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T05:25:28.604Z",
+  "artifactPath": "upgrades/side-effects/group-no-chat-twice-and-resumed-codex-mail-confirmed.md",
+  "artifactSha256": "523438f4fa11dfd6696c74cbf8c5b8d7a7b420765f724bfb60fdb643310a56e9",
+  "coveredFiles": [
+    "src/messaging/recipientTranscriptRead.ts",
+    "src/server/conversationPeerPages.ts",
+    "tests/e2e/verified-topic-names-lifecycle.test.ts",
+    "tests/integration/telegram-reads-silent-machine.test.ts",
+    "tests/unit/delivered-means-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two small corrections. One compares the mark of an answer with two forms of the same answer, after the rights of the reader are applied, and sends no rows with a borrowed mark. The other lists at most three more day folders when it looks for a conversation file by its full number. No secret store is touched, nothing is deleted, and nobody gets a new authority.",
+  "eli16Path": "upgrades/side-effects/no-chat-twice-and-resumed-codex-mail-confirmed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-no-chat-twice-and-resumed-codex-mail-confirmed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6c3c86e9b3bbd90245dc909aa6f5aad55903d35c62b09be8aac0e69c6eb40787",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T05:25:28.916Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One more comparison for an answer and a few more folders for one look."
+  }
+}
