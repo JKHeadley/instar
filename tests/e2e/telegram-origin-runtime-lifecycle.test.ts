@@ -1,3 +1,7 @@
+import express from 'express';
+import request from 'supertest';
+import { createRoutes } from '../../src/server/routes.js';
+import { PendingRelayStore } from '../../src/messaging/pending-relay-store.js';
 import { reportSessionDelivery } from '../../src/messaging/telegram-origin/SessionDeliveryReporter.js';
 import { answerMarkup } from '../../src/messaging/answerButtons.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
@@ -13,7 +17,7 @@ import type { OriginSessionLifecycle } from '../../src/messaging/telegram-origin
 import type { OutagePolicyProjection } from '../../src/messaging/telegram-origin/TelegramOriginOutageNotifier.js';
 import { RECORDING_OUTAGE_TEXT } from '../../src/messaging/telegram-origin/TelegramOriginOutageNotifier.js';
 import { telegramFetch } from '../../src/messaging/telegram-egress.js';
-import { compileOriginWorker, temporaryState, allowSlowOriginRecording, SLOW_DISK_STORE_REQUEST_TIMEOUT_MS } from '../helpers/telegramOriginStore.js';
+import { hash, compileOriginWorker, temporaryState, allowSlowOriginRecording, SLOW_DISK_STORE_REQUEST_TIMEOUT_MS } from '../helpers/telegramOriginStore.js';
 import { captureOriginAttachments } from '../../src/messaging/telegram-origin/OriginMultipart.js';
 import { NotificationBatcher } from '../../src/messaging/NotificationBatcher.js';
 import { originDeliveryConfirmed } from '../../src/messaging/telegram-origin/OriginDeliveryResolution.js';
@@ -63,6 +67,51 @@ async function boot(onSessionDeliveryHeld?: import('../../src/messaging/telegram
   return { runtime, policy, network, send, lifecycle: lifecycle! };
 }
 describe('Telegram origin initialization and outage lifecycle', () => {
+  it('recovers a reply exactly once when the runtime closes before its first send', async () => {
+    const h = await boot();
+    h.policy.display.enabled = false;
+    const { storage, bot } = h.runtime.options;
+    const stateDir = storage.stateDir;
+    const session = await h.lifecycle.issue({ sessionId: 'closing', harnessId: 'codex-cli', projectDir: stateDir });
+    const config = { token: bot.token!, chatId: h.policy.destination.chatId };
+    const telegram = new TelegramAdapter(config, stateDir, { suppressLifelineAutoCreate: true });
+    const app = express();
+    app.use(express.json());
+    app.use(createRoutes({ state: { getSession: () => undefined }, telegramOrigin: h.runtime, telegram,
+      config: { projectName: storage.agentId, stateDir, port: 0, messaging: [{ type: 'telegram', enabled: true, config }] },
+      sessionManager: { clearInjectionTracker: () => undefined } } as never));
+    // Let the route authenticate the request before the shutdown removes the sender.
+    const send = telegram.sendToTopic.bind(telegram);
+    vi.spyOn(telegram, 'sendToTopic').mockImplementationOnce(async (...args) => {
+      await h.runtime.close();
+      return send(...args);
+    });
+    const deliveryId = randomUUID();
+    const text = 'The blue sample is ready for inspection.';
+    const refusal = await request(app).post('/telegram/reply/42')
+      .set('X-Instar-Origin-Session', session).set('X-Instar-DeliveryId', deliveryId).send({ text });
+    expect(refusal.status).toBe(503);
+    expect(refusal.body).toEqual({ error: 'unregistered-credential-owner', retryable: true,
+      message: 'The sender is unavailable. Nothing was sent. The reply can be retried.' });
+    expect(h.network).not.toHaveBeenCalled();
+
+    const queue = PendingRelayStore.open(storage.agentId, stateDir);
+    try {
+      expect(queue.enqueue({ delivery_id: deliveryId, topic_id: 42, text, text_hash: hash(text),
+        http_code: refusal.status, error_body: refusal.text, origin_session_digest: hash(session) })).toBe(true);
+    } finally { queue.close(); }
+    const restarted = await TelegramOriginRuntime.open({ ...h.runtime.options, bot: { ...bot, chatId: config.chatId },
+      reviewLegacyRecovery: async () => true });
+    runtimes.push(restarted);
+    allowFixtureSends(restarted);
+    expect((await restarted.recoverHeld()).recovered).toBe(1);
+    const audit = await restarted.store.getOperation(`legacy:${deliveryId}`);
+    expect(audit?.children[0]).toMatchObject({ deliveryId, state: 'accepted' });
+    expect((await restarted.recoverHeld()).processed).toBe(0);
+    expect(h.network).toHaveBeenCalledOnce();
+    expect(JSON.parse(h.network.mock.calls[0][1].body as string).text).toContain(text);
+  }, 90_000);
+
   it.each(['unknown-outcome', 'admission-unavailable'] as const)('reconciles historical %s without another notice, while preserving live reporting', async failure => {
     const events: Array<'live' | 'scan'> = [];
     let telegram!: TelegramAdapter;

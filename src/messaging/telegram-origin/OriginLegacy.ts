@@ -71,13 +71,20 @@ export function isBootBeaconBody(body: unknown): boolean {
     && !!readiness && typeof readiness === 'object' && !Array.isArray(readiness) && readiness.state === 'starting';
 }
 
+export const ownerUnavailableReply = Object.freeze({
+  error: 'unregistered-credential-owner',
+  retryable: true,
+  message: 'The sender is unavailable. Nothing was sent. The reply can be retried.',
+});
+
 /** The reply route's exact body for a send it refused while preparing it:
  * 500 `issues-chat-not-configured: …` (config read, no issues group), 500
  * `origin-display-authority-unavailable` (the bare body earlier releases gave
  * when config could not be read; thrown only by display resolution) or 503
  * `origin-config-unavailable` (config could not be read). Both come from
  * destination/display resolution, which runs before a send is admitted or
- * dispatched. A body relayed from another machine, or with extra keys, does not qualify. */
+ * dispatched. A missing bot owner stops the first attempt before preparation.
+ * A body relayed from another machine, or with extra keys, does not qualify. */
 export function isPreDispatchRefusal(code: unknown, body: unknown): boolean {
   if ((code !== 500 && code !== 503) || typeof body !== 'string' || body.length > 1024) return false;
   let value: Record<string, unknown>;
@@ -86,6 +93,9 @@ export function isPreDispatchRefusal(code: unknown, body: unknown): boolean {
   const keys = Object.keys(value).sort().join(',');
   if (code === 500) return keys === 'error' && (value.error === 'origin-display-authority-unavailable'
     || /^issues-chat-not-configured: topic \d+(?: "[^"\n]*"| \(name unresolved\))? belongs to the issues group/.test(value.error));
+  if (value.error === ownerUnavailableReply.error) {
+    return keys === 'error,message,retryable' && value.retryable === true && value.message === ownerUnavailableReply.message;
+  }
   return keys === 'error,message,reason,retryable' && value.error === 'origin-config-unavailable' && value.retryable === true;
 }
 
