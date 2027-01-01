@@ -17,6 +17,8 @@ dist/
 .instar/telegram-inbound/
 .instar/instar-dev-traces/
 .instar/audit/
+.instar/ledger/job-answers/
+.instar/ledger/job-grades.jsonl
 # Per-machine runtime data — downloaded user photos + local SQLite databases.
 # Never committed; also where agent-data-spotlight-exclusion drops its markers.
 .instar/telegram-images/

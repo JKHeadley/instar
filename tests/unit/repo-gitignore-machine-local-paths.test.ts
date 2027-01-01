@@ -50,6 +50,8 @@ const MUST_NOT_BE_STAGED: Array<{ p: string; why: string }> = [
     p: '.instar/jev-supervision-evidence/correction-class-review-xyz.json',
     why: 'Jev evidence packs — scrubbed job output, documented machine-local and never exported',
   },
+  { p: '.instar/ledger/job-answers/report.txt', why: 'private job answer' },
+  { p: '.instar/ledger/job-grades.jsonl', why: 'private grade revisions' },
   { p: '.instar/secrets/vault.json', why: 'credential store' },
   { p: '.instar/secrets/pr-gate/token', why: 'credential-gate material' },
   { p: '.instar/paste/note.txt', why: 'pasted content, may be sensitive' },

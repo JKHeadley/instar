@@ -71,8 +71,20 @@ fails or has its work undone three times in a week, that machine switches it
 back to the default and raises one note.
 
 One honest point: today the benchmark has no results for GPT-6 models and no
-tests shaped like these jobs. So no job is pinned until those tests are added
-and run. Nothing claims a model was chosen on evidence before then.
+tests shaped like these jobs. So no job is pinned by benchmark until those tests are
+added and run. Nothing claims a model was chosen on evidence before then.
+
+## One job can ask for Gemini by hand
+
+A job's file can also name Gemini, through Google's Antigravity. This is meant for a
+job that only reads the agent's own files and writes a report. If Gemini is not
+installed, not signed in or used up, the job runs on its usual engine instead, so no
+run is lost to that. If Gemini stops halfway, that run counts as failed and nothing
+starts twice.
+
+Each run records what was asked for, what ran, and the full answer. Another session
+reads the first ten answers and grades them. Two wrong answers, and the job goes back
+to its usual engine. Nothing paid is used.
 
 ## Jev as a "nothing to do" check
 
