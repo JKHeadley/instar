@@ -185,12 +185,12 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
       stopped: true, stillReading: 'Stop reading', reset: true, gone: true, calls: [words, 'stop', words, 'stop', words, words, 'stop'] });
   }, 60_000);
 
-  it('wraps the linked condition inside a phone without exposing the check key', async () => {
+  const measureMilestone = (width: number, words: string, measureLine: string) => {
     longCondition = true;
-    const result = await browser.runInPage<any>(`(async () => {
+    return browser.runInPage<any>(`(async () => {
       localStorage.setItem('instar_token', 'made-up');
       const f = document.createElement('iframe');
-      f.style.cssText = 'border:0;width:390px;height:844px';
+      f.style.cssText = 'border:0;width:${width}px;height:844px';
       f.src = '/dashboard/console/#/work/board';
       document.body.replaceChildren(f);
       const until = Date.now() + 15000;
@@ -200,13 +200,31 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
       }
       const doc = f.contentDocument;
       f.contentWindow.fetch = async () => new Response(JSON.stringify({ view: 'full', complete: true,
-        momentum: { nodes: [{ title: 'Plan the beds', status: 'active', doneItemId: 'private-check' }] } }));
+        momentum: { nodes: [{ title: 'Plan the beds', status: 'active', doneItemId: 'private-check', result: ${JSON.stringify(words)} }] } }));
       const section = doc.querySelector('.projects-section');
       section.querySelector('.project-row').open = true;
       while (!section.querySelector('.project-milestones li')) {
         if (Date.now() > until) throw new Error('no milestone');
         await new Promise(r => requestAnimationFrame(r));
       }
+      await doc.fonts.ready;
+      const settle = async () => {
+        for (let i = 0; i < 3; i++) await new Promise(r => f.contentWindow.requestAnimationFrame(r));
+      };
+      await settle();
+      const resultLine = () => section.querySelector('.milestone-result');
+      const plain = () => {
+        const line = resultLine();
+        const control = 'button, [role="button"], [aria-expanded]';
+        return !!line && line.tabIndex < 0 && !line.matches(control) && !line.querySelector(control) &&
+          line.scrollHeight <= line.clientHeight + 1;
+      };
+      ${measureLine}
+    })()`);
+  };
+
+  it('wraps the linked condition inside a phone without exposing the check key', async () => {
+    const result = await measureMilestone(390, '', `
       const condition = section.querySelector('.milestone-condition');
       // A scrollbar can narrow the frame. Clipped text need not widen the document.
       const page = doc.documentElement;
@@ -216,8 +234,57 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
       const wrapped = fits();
       condition.style.whiteSpace = 'nowrap';
       return { label: condition.textContent, exposed: section.textContent.includes('private-check'), wrapped, forcedLine: fits() };
-    })()`);
+    `);
     expect(result).toEqual({ label: 'Check passed · ' + 'A'.repeat(180), exposed: false, wrapped: true, forcedLine: false });
+  }, 60_000);
+
+  it.each([390, 1280])('folds the project result to two lines and expands it on tap at %i px', async width => {
+    const words = 'The beds have labels. ' + 'W'.repeat(360);
+    const measured = await measureMilestone(width, words, `
+      const line = resultLine();
+      const button = line?.matches('button') ? line : line?.querySelector('button');
+      if (!button) return null;
+      const height = () => line.getBoundingClientRect().height;
+      const limit = 2 * parseFloat(f.contentWindow.getComputedStyle(line).lineHeight);
+      const folded = height();
+      button.click();
+      const span = button.querySelector('span');
+      const whole = button.getAttribute('aria-expanded') === 'true' && height() > limit &&
+        span.scrollHeight <= span.clientHeight + 1 && doc.documentElement.scrollWidth <= doc.documentElement.clientWidth;
+      button.click();
+      return { label: line.textContent, folded: Math.abs(folded - limit) <= 1, whole,
+        restored: height() === folded && button.getAttribute('aria-expanded') === 'false' };
+    `);
+    expect(measured).toEqual({ label: 'Done when · Set by the project · ' + words, folded: true, whole: true, restored: true });
+  }, 60_000);
+
+  it.each([390, 1280])('leaves a short result plain beside the linked check at %i px', async width => {
+    const measured = await measureMilestone(width, 'All beds drain.', `
+      if (!plain()) return null;
+      const style = node => f.contentWindow.getComputedStyle(node);
+      const line = resultLine();
+      const check = section.querySelector('.milestone-condition');
+      return { label: line.textContent, quiet: ['color', 'fontSize', 'fontWeight'].every(k => style(line)[k] === style(check)[k]) };
+    `);
+    expect(measured).toEqual({ label: 'Done when · Set by the project · All beds drain.', quiet: true });
+  }, 60_000);
+
+  it('folds on narrowing and keeps focus on the opened result when widening removes the button', async () => {
+    const words = 'Each seed tray has a label with the variety and planting date. The garden log records when the first shoots appeared.';
+    const measured = await measureMilestone(1280, words, `
+      if (!plain()) return null;
+      f.style.width = '390px';
+      await settle();
+      const button = resultLine()?.querySelector('button');
+      if (button?.getAttribute('aria-expanded') !== 'false') return null;
+      button.focus();
+      button.click();
+      const opened = button.getAttribute('aria-expanded') === 'true';
+      f.style.width = '1280px';
+      await settle();
+      return { opened, plain: plain(), focused: doc.activeElement === resultLine(), label: resultLine()?.textContent };
+    `);
+    expect(measured).toEqual({ opened: true, plain: true, focused: true, label: 'Done when · Set by the project · ' + words });
   }, 60_000);
 
   it('shows eight whole projects above the bottom bar when nothing is to decide, each big enough to tap', async () => {

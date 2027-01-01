@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-current-readings-and-milestone-results",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T12:19:18.476Z",
+  "artifactPath": "upgrades/side-effects/group-current-readings-and-milestone-results.md",
+  "artifactSha256": "e2b0f4e086a3d5d927182b4e9cc2f0745c4cc99ed2eac0854576d499196b8234",
+  "coveredFiles": [
+    "dashboard/console/accounts-model.js",
+    "dashboard/console/accounts.js",
+    "dashboard/console/console.css",
+    "dashboard/console/projects-model.js",
+    "dashboard/console/projects.js",
+    "tests/integration/console-project-list-first-screen.test.ts",
+    "tests/unit/console-accounts-antigravity-groups.test.ts",
+    "tests/unit/console-accounts-antigravity-render.test.ts",
+    "tests/unit/console-accounts-order.test.ts",
+    "tests/unit/console-project-milestones.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections of what the dashboard shows. The first counts only account readings that have not expired. The second shows a text that the project already wrote, only in the open view. No server code changes, no message goes to a person, and no right is given. No secret store is touched, and the pages show no sign-in data beyond the names and states already shown.",
+  "eli16Path": "upgrades/side-effects/current-readings-and-milestone-results.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-current-readings-and-milestone-results.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "22c69bded50690a8da072e0765da4797ccba2ccf812e2840e9c14ee14d4c1538",
+    "excludedPaths": [],
+    "withheldPathCount": 21,
+    "checkedAt": "2027-01-01T12:19:19.817Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Both act only while a page is open."
+  }
+}

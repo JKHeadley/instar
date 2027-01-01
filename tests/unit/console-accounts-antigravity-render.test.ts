@@ -79,11 +79,12 @@ describe('Accounts page with an Antigravity account', () => {
     expect([...row.querySelectorAll('.acct-win-label')].map((l) => l.textContent)).toEqual([
       'Gemini · 5-hour', 'Gemini · weekly', 'Claude & GPT · 5-hour', 'Claude & GPT · weekly',
     ]);
-    expect(row.querySelector('.acct-pct').textContent).toBe('64%');
+    expect(main.textContent.match(/64%/g)).toHaveLength(1);
+    expect(row.textContent).toContain('64% used');
     const unknown = row.querySelectorAll('.acct-win.unknown');
     expect(unknown).toHaveLength(1);
     expect(unknown[0].querySelector('.acct-win-pct').textContent).toBe('unknown');
-    expect(row.querySelector('.acct-win:not(.unknown) .acct-win-pct').textContent).toBe('18%');
+    expect(row.querySelector('.acct-win:not(.unknown) .acct-win-pct').textContent).toBe('18% used');
   });
 
   it('an unknown window has no bar at all (an empty slot keeps the columns); a known one has its bar', async () => {

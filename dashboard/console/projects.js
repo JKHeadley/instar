@@ -93,6 +93,52 @@ function drawReview(box, row) {
   box.append(el('div', { text: time }));
 }
 
+// A short result is ordinary text. Only give the reader a control if there is more to see.
+function watchResults(box) {
+  const lines = box.querySelectorAll('.milestone-result');
+  if (!lines.length || !window.ResizeObserver) return;
+  let frame, stopped = false;
+  const stop = () => {
+    stopped = true;
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+  };
+  const measure = () => {
+    if (stopped) return;
+    if (!box.isConnected) { stop(); return; }
+    for (const line of lines) {
+      if (!line.clientWidth) continue;
+      const words = line.querySelector('span');
+      const button = line.querySelector('button');
+      // The span's scroll height includes the lines hidden by the clamp.
+      const long = words.scrollHeight > 2 * parseFloat(getComputedStyle(words).lineHeight) + 1;
+      if (long && !button) {
+        line.append(el('button', {
+          type: 'button', 'aria-expanded': 'false',
+          onclick: ({ currentTarget }) => currentTarget.setAttribute('aria-expanded', String(currentTarget.getAttribute('aria-expanded') !== 'true')),
+        }, words));
+      } else if (!long && button) {
+        const focused = document.activeElement === button;
+        button.replaceWith(words);
+        if (focused) {
+          line.tabIndex = -1;
+          line.focus({ preventScroll: true });
+          line.addEventListener('blur', () => line.removeAttribute('tabindex'), { once: true });
+        }
+      }
+    }
+  };
+  // Folding changes the list height. Write outside the resize notification.
+  const observer = new window.ResizeObserver(() => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(measure);
+  });
+  observer.observe(box);
+  if (box.isConnected) measure();
+  document.fonts?.ready.then(measure);
+  return stop;
+}
+
 /** Target and forecast of a project's open milestones, read when its row is opened. Nothing is drawn when there is nothing to show. */
 function milestonesBox(p) {
   let lockVersion = 0;
@@ -107,7 +153,10 @@ function milestonesBox(p) {
     const label = item.mark === 'pass' ? 'Check passed' : 'Done when';
     return el('div', { class: 'need-sub milestone-condition', text: `${label} · ${item.text}` });
   };
+  let stopResults;
+  const clearResults = () => { stopResults?.(); stopResults = undefined; };
   const draw = (v) => {
+    clearResults();
     if (!v) { box.replaceChildren(); return; }
     const note = v.note ? el('p', { class: 'need-sub', text: v.note }) : null;
     if (v.locked) {
@@ -136,7 +185,10 @@ function milestonesBox(p) {
       el('div', { class: 'project-dates' },
         el('span', { class: 'need-sub', text: m.target }),
         m.text ? el('details', {}, el('summary', { class: 'link-btn', text: m.forecast }), el('p', { class: 'need-sub', text: m.text })) : el('span', { class: 'need-sub', text: m.forecast })),
+      m.result ? el('div', { class: 'need-sub milestone-result' },
+        el('span', { text: `Done when · Set by the project · ${m.result}` })) : null,
       condition(m)))), ...(note ? [note] : []));
+    stopResults = watchResults(box);
   };
   /** True once the owner's view is drawn. */
   const load = async () => {
@@ -189,7 +241,7 @@ function milestonesBox(p) {
     }
   };
   /** Nothing of the owner's view stays, in the page or in memory. */
-  const forget = () => { turn += 1; review.replaceChildren(); byPin = false; milestones.delete(p.key); delay?.remove(); box.replaceChildren(); };
+  const forget = () => { clearResults(); turn += 1; review.replaceChildren(); byPin = false; milestones.delete(p.key); delay?.remove(); box.replaceChildren(); };
   // The view of the short-lived dashboard sign-in does not hang on the PIN, so it stays.
   if (!lockHeard) { lockHeard = true; window.addEventListener('instar-owner-locked', unlockEnded); }
   dateBoxes.set(p.key, () => { lockVersion++; if (!byPin) { review.replaceChildren(); return; } forget(); if (box.isConnected) void load(); });
