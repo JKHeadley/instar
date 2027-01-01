@@ -116,7 +116,11 @@ export interface HeldCopyEntry {
   bytes: number;
 }
 
-interface PendingEntry { kind: 'staging' | 'retiring'; nonce: string; dev: string; ino: string }
+interface PendingEntry {
+  kind: 'staging' | 'retiring'; nonce: string; dev: string; ino: string;
+  /** The folder passed the full retire test at its retiring name and is being emptied, its owner mark last. */
+  emptying?: true;
+}
 
 interface HeldCopyRecord { v: 1; copies: HeldCopyEntry[]; pending: PendingEntry | null; attempts: CopyAttempts | null }
 
@@ -341,7 +345,7 @@ export class HeldInServiceCopy {
       heldName: held && last?.version ? heldCopyName(last.version) : null,
       productMade: last?.outcome === 'made' || last?.outcome === 'held',
       lastPass: last,
-      copies: rec.copies.map((c) => ({ name: c.name, version: c.version, madeAt: c.madeAt, bytes: c.bytes })),
+      copies: rec.copies.filter((c) => c.nonce !== rec.pending?.nonce).map((c) => ({ name: c.name, version: c.version, madeAt: c.madeAt, bytes: c.bytes })),
       attempts: rec.attempts ? { count: rec.attempts.count, max: HELD_COPY_ATTEMPTS.maxAttempts, lastAt: new Date(rec.attempts.lastAt).toISOString() } : null,
     };
   }
@@ -536,9 +540,24 @@ export class HeldInServiceCopy {
       return;
     }
     this.assertStillOurs();
-    const rm = (target: string) => SafeFsExecutor.safeRmSync(target, { recursive: true, force: true, operation: `HeldInServiceCopy.remove-own-${p.kind}` });
-    for (const n of fs.readdirSync(dir)) if (n !== OWNER_MARKER) rm(path.join(dir, n));
-    rm(dir);
+    await this.emptyOwn(dir, `HeldInServiceCopy.remove-own-${p.kind}`);
+  }
+
+  /**
+   * Remove a folder of ours one file at a time, so the server answers in between: removing a whole build in one
+   * blocking call stopped it for seconds after an update. The folder already has a name nothing restores from.
+   * Its owner mark goes last, so a pass after a restart in the middle still knows it and finishes the removal.
+   * Before each package the lock and the time are asked again: a stop throws and leaves the record as it is.
+   */
+  private async emptyOwn(dir: string, operation: string): Promise<void> {
+    const rm = async (target: string): Promise<void> => {
+      this.assertStillOurs();
+      await SafeFsExecutor.safeRmTreeSerial(target, { operation });
+    };
+    const modules = path.join(dir, 'node_modules');
+    if (fs.lstatSync(modules, { throwIfNoEntry: false })?.isDirectory()) for (const n of fs.readdirSync(modules)) await rm(path.join(modules, n));
+    for (const n of fs.readdirSync(dir)) if (n !== OWNER_MARKER) await rm(path.join(dir, n));
+    await rm(dir);
   }
 
   // The OS may renumber a volume at boot. Compare a saved copy to its parent on this boot.
@@ -549,17 +568,19 @@ export class HeldInServiceCopy {
     if (rec.pending?.kind === 'retiring') {
       // A pass died during a retirement. The copy entry is still in the record (it is dropped only
       // after removal); the retiring folder gets the FULL retire test again (directory, place,
-      // current volume and inode, marker nonce, package digest) before any recursive removal. Any doubt,
+      // current volume and inode, marker nonce, package digest) before any recursive removal. One that had
+      // passed it and was being emptied may have lost its package; one that differs still keeps it. Any doubt,
       // or no entry to test against, preserves it.
       const p = rec.pending;
       const entry = rec.copies.find((c) => c.nonce === p.nonce && c.ino === p.ino);
       const dir = this.tempPath('retiring', p.nonce);
-      const why = entry ? this.ownedSync(entry, dir) : 'no-record-entry';
+      const why = entry ? this.ownedSync(entry, dir, p.emptying) : 'no-record-entry';
       if (why === 'missing') { /* already removed before the death */ } else if (why) {
         preserved.push(`${path.basename(dir)}:${why}`);
       } else {
         this.assertStillOurs();
-        SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'HeldInServiceCopy.retire-own-older:resumed' });
+        p.emptying = true; this.writeRecord(rec); // this removal can be interrupted too
+        await this.emptyOwn(dir, 'HeldInServiceCopy.retire-own-older:resumed');
       }
       if (entry) rec.copies = rec.copies.filter((c) => c !== entry);
       rec.pending = null;
@@ -755,13 +776,14 @@ export class HeldInServiceCopy {
   }
 
   /** The full ownership test for one recorded copy, synchronous so it can run inside the swap lock. */
-  private ownedSync(e: HeldCopyEntry, dir: string): string | null {
+  private ownedSync(e: HeldCopyEntry, dir: string, emptying = false): string | null {
     let st: fs.BigIntStats;
     try { st = fs.lstatSync(dir, { bigint: true }); } catch (err) { return (err as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'missing' : 'stat-failed'; } // @silent-fallback-ok: a stat error is a named reason and prevents removal in this pass; only ENOENT reads as missing
     if (!st.isDirectory()) return 'not-a-directory';
     if (path.dirname(dir) !== this.stateDir) return 'outside-state-dir';
     if (st.dev !== fs.statSync(this.stateDir, { bigint: true }).dev || String(st.ino) !== e.ino) return 'identity-differs';
     if (readMarkerSync(dir)?.nonce !== e.nonce) return 'owner-marker-differs';
+    if (emptying && !fs.existsSync(path.join(dir, 'node_modules', 'instar', 'package.json'))) return null;
     try { if (sha256FileSync(path.join(dir, 'node_modules', 'instar', 'package.json')) !== e.pkgSha) return 'package-differs'; } catch { return 'package-unreadable'; } // @silent-fallback-ok: a named reason; every caller keeps the folder on any reason
     return null;
   }
@@ -819,7 +841,15 @@ export class HeldInServiceCopy {
         continue;
       }
       this.assertStillOurs();
-      SafeFsExecutor.safeRmSync(retiring, { recursive: true, force: true, operation: 'HeldInServiceCopy.retire-own-older' });
+      const begun = this.readRecord();
+      if (begun.pending?.nonce === e.nonce) { begun.pending.emptying = true; this.writeRecord(begun); }
+      try {
+        await this.emptyOwn(retiring, 'HeldInServiceCopy.retire-own-older');
+      } catch (err) {
+        if (!(err instanceof PassStop)) throw err;
+        preserved.push(`retire-deferred:${err.reason}`); // the record still names the folder: the next pass goes on
+        break;
+      }
       const r = this.readRecord();
       r.pending = null;
       r.copies = r.copies.filter((c) => c.nonce !== e.nonce);

@@ -1,0 +1,112 @@
+{
+  "ts": "2027-01-01T01:09:55.172Z",
+  "slug": "group-the-server-answers-while-an-old-spare-copy-of-the-program-is-removed",
+  "headCommit": "501c618b6c2da46ff46caf5c0636ae060563330e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 50,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/HeldInServiceCopy.ts"
+    ],
+    "addedLines": 40,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "95749dc0363f93412941c37a5481edde975cd000b4a1571ac0b4ef38cea3567b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "bounded. One removal for each replaced copy; an interrupted one is taken up again only by the regular pass, under the same lock and within its existing time"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One module that removes only folders it made itself; the checks before a removal stay, and a revert undoes the change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T01-09-31-863Z-group-the-server-answers-while-an-old-spare-copy-of-the-program-is-removed-c277ec13.json",
+      "hash": "8b3065a2e777c35667937d452e950adbaaef53ea",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-the-server-answers-while-an-old-spare-copy-of-the-program-is-removed.md",
+      "hash": "1d1463d4df5ea0e1ac7c0d80d6af8d96425f6353",
+      "stagedHash": "1d1463d4df5ea0e1ac7c0d80d6af8d96425f6353"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 95
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 11
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 73
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 113
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 276
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 236
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 172
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 245
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 60
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 62
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 873
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/HeldInServiceCopy.ts",
+        "added": 40,
+        "deleted": 10,
+        "baseBlob": "cf5570b23c494e29a91bc368f1235909096cd786",
+        "stagedBlob": "eac99c47ea339580556dde50e91e73fe2f227bb7"
+      }
+    ]
+  }
+}
