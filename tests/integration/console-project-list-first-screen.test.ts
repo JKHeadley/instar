@@ -101,6 +101,90 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
     return { nav, rows, card: card ? card.getBoundingClientRect().bottom : null, sideways: doc.documentElement.scrollWidth > 390, lines: rows[2].height > rows[0].height + 10 };
   })()`);
 
+  it.each([390, 1280])('reads only local chat prose and stops on a second tap, chat change and disposal at %i px', async width => {
+    const message = ['**Visit** [the garden](https://example.invalid/path)', '```js', 'skip()', '```', 'Bring `mint`.'].join('\n');
+    const result = await browser.runInPage<any>(`(async () => {
+      const f = document.createElement('iframe');
+      f.style.cssText = 'border:0;width:${width}px;height:800px';
+      const loaded = new Promise(resolve => f.onload = resolve);
+      f.srcdoc = '<!doctype html><link rel="stylesheet" href="/dashboard/console/console.css"><main></main>' +
+        '<script type="module">import { renderChats } from "/dashboard/console/chats.js";' +
+        'import { createLifecycle } from "/dashboard/console/page-lifecycle.js";' +
+        'window.chat = { renderChats, createLifecycle };</script>';
+      document.body.replaceChildren(f);
+      await loaded;
+      const w = f.contentWindow, d = w.document, calls = [];
+      const remote = { localService: false }, local = { localService: true, default: true }, other = { localService: true, lang: 'xx' };
+      let voices = [remote, {}, { localService: 'true' }], last;
+      const speech = Object.assign(new w.EventTarget(), {
+        getVoices: () => voices,
+        speak(u) { last = u; calls.push(u.voice === local ? u.text : 'unsafe'); },
+        cancel() { calls.push('stop'); }
+      });
+      Object.defineProperties(w, {
+        speechSynthesis: { value: speech },
+        SpeechSynthesisUtterance: { value: class { constructor(text) { this.text = text; } } }
+      });
+      const life = w.chat.createLifecycle({ report(e) { calls.push(String(e)); } });
+      const main = d.querySelector('main');
+      const page = w.chat.renderChats(main, life.begin('work/chats'));
+      await page.startPromise;
+      // Supply history in memory and skip the other signed reads in this isolated frame.
+      for (const name of ['paintList','showSnapshot','loadFirst','loadAppStrip','loadLiveSession','announce']) page[name] = () => {};
+      page.pageEl = main;
+      main.className = 'chats-page';
+      page.viewEl = d.createElement('section');
+      page.viewEl.className = 'chat-view';
+      page.linkNoteEl = d.createElement('p');
+      main.replaceChildren(page.viewEl);
+      const open = id => {
+        life.tryQuery('work/chats', 'c=telegram:' + id);
+        page.view.list = [${JSON.stringify(message)}, 'https://example.invalid', '~~~\\nskip\\n~~~'].map((text, i) =>
+          ({ id: 'row-' + i, text, side: 'left', attachments: [] }));
+        page.paintBubbles(page.view);
+      };
+      const menu = () => d.querySelector('.chat-bubble .chat-msg-menu');
+      const stop = () => d.querySelector('.chat-meta .chat-read-stop');
+      const choose = () => {
+        menu().click();
+        const choice = [...d.querySelectorAll('.sheet-body button')].find(b => b.textContent === 'Read aloud');
+        choice.click();
+      };
+      open(1);
+      const hidden = !menu() && !stop();
+      voices.push(other, local);
+      speech.dispatchEvent(new w.Event('voiceschanged'));
+      const count = d.querySelectorAll('.chat-bubble .chat-msg-menu').length;
+      if (!menu()) return { hidden, count };
+      const idle = !stop() && !main.textContent.includes('Read aloud');
+      choose();
+      const closed = !d.querySelector('.sheet');
+      const box = stop().getBoundingClientRect();
+      const fits = box.width > 0 && box.height >= 44 && box.left >= 0 && box.right <= w.innerWidth;
+      const first = last, reading = stop().textContent;
+      stop().click();
+      const stopped = !stop();
+      choose();
+      first.onend();
+      const stillReading = stop().textContent;
+      open(2);
+      choose();
+      last.onerror();
+      const reset = !stop();
+      voices = [remote];
+      choose();
+      const gone = !menu() && !stop();
+      voices.push(local);
+      speech.dispatchEvent(new w.Event('voiceschanged'));
+      choose();
+      life.dispose();
+      return { hidden, count, idle, closed, fits, reading, stopped, stillReading, reset, gone, calls };
+    })()`);
+    const words = 'Visit the garden\nBring mint.';
+    expect(result).toEqual({ hidden: true, count: 1, idle: true, closed: true, fits: true, reading: 'Stop reading',
+      stopped: true, stillReading: 'Stop reading', reset: true, gone: true, calls: [words, 'stop', words, 'stop', words, words, 'stop'] });
+  }, 60_000);
+
   it('wraps the linked condition inside a phone without exposing the check key', async () => {
     longCondition = true;
     const result = await browser.runInPage<any>(`(async () => {

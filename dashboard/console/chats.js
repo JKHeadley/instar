@@ -56,6 +56,90 @@ import { chiefOfStaffNeedRows, chiefOfStaffCardRows } from './needs-model.js';
 import { appStripFor, appPath, appNavigation } from './projects-model.js';
 import { detectCredentialShape, CREDENTIAL_QUESTION } from './credential-shape.js';
 
+// Use the same inline labels as the bubble. Fences can span many lines, including an unfinished block.
+function spokenMessage(text) {
+  const lines = [];
+  let fence = '';
+  for (const line of text.split(/\r?\n/)) {
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (marker?.startsWith(fence) && line.trim() === marker) fence = '';
+    } else if (marker) {
+      if (!line.trim().slice(marker.length).endsWith(marker)) fence = marker;
+    } else lines.push(line);
+  }
+  return messagePieces(lines.join('\n')).map(piece => piece.text).join('')
+    .replace(/https?:\/\/\S+/gi, '').trim();
+}
+
+function localReader(v, repaint) {
+  const speech = window.speechSynthesis;
+  if (!speech?.getVoices || !window.SpeechSynthesisUtterance || !speech.speak || !speech.cancel) return null;
+  function local() {
+    try {
+      const voices = speech.getVoices().filter(voice => voice.localService === true);
+      const language = navigator.language.split('-')[0];
+      return voices.find(voice => voice.default) || voices.find(voice => voice.lang?.split(/[-_]/)[0] === language) || voices[0];
+    }
+    catch { return null; } // @silent-fallback-ok: without a verified local voice the control stays absent.
+  }
+  let closed = false;
+  let voice = local();
+  let active = null;
+  function finish(item) {
+    if (item !== active) return;
+    active = null;
+    item.button.remove();
+  }
+  function stop() {
+    if (!active) return;
+    finish(active);
+    speech.cancel();
+  }
+  function refresh() {
+    const next = local();
+    if (active && next !== voice) stop();
+    const changed = Boolean(voice) !== Boolean(next);
+    voice = next;
+    if (changed) repaint();
+  }
+  speech.addEventListener?.('voiceschanged', refresh);
+  window.addEventListener('pagehide', stop);
+  return {
+    get available() { return Boolean(voice); },
+    canRead({ text }) { return Boolean(voice && text && spokenMessage(text)); },
+    stopButton(id) { return active?.id === id ? active.button : null; },
+    read({ id, text }) {
+      if (closed || !v.live) return;
+      refresh();
+      const footer = v.nodes.get(id)?.querySelector('.chat-meta');
+      if (!voice || !footer?.isConnected || !v.list.some(b => b.id === id && b.text === text)) return;
+      const words = spokenMessage(text);
+      if (!words) return;
+      stop();
+      const utterance = new window.SpeechSynthesisUtterance(words);
+      utterance.voice = voice;
+      if (utterance.voice?.localService !== true) return;
+      const button = el('button', { class: 'btn-quiet chat-read-stop', type: 'button', text: 'Stop reading' });
+      button.addEventListener('click', stop);
+      const item = { id, utterance, button };
+      active = item;
+      footer.append(button);
+      utterance.onend = utterance.onerror = () => finish(item);
+      try { speech.speak(utterance); }
+      catch (error) { finish(item); console.warn('The browser could not start reading.', error.name); }
+    },
+    removed(id) { if (active?.id === id) stop(); },
+    dispose() {
+      closed = true;
+      speech.removeEventListener?.('voiceschanged', refresh);
+      window.removeEventListener('pagehide', stop);
+      stop();
+      voice = null;
+    },
+  };
+}
+
 const TOKEN_KEY = 'instar_token';
 const POLL_LOCK = 'instar-chat-poll';
 const CHANNEL = 'instar-chat';
@@ -189,6 +273,7 @@ class ChatsPage {
     return c;
   }
   dispose() {
+    this.view?.reader?.dispose();
     this.saved?.dispose();
     this.stopChatLinks?.();
     this.requestHost?.querySelectorAll('.chat-request-path').forEach(n => n.remove());
@@ -1547,6 +1632,7 @@ class ChatsPage {
     this.view = null;
     if (!v) return;
     v.live = false;
+    v.reader?.dispose();
     if (v.attachmentSheet) closeSheet();
     if (v.historyWaitTimer) { clearTimeout(v.historyWaitTimer); this.timers.delete(v.historyWaitTimer); }
     if (v.abort) { try { v.abort.abort(); } catch { /* done */ } }
@@ -1620,6 +1706,7 @@ class ChatsPage {
     v.sourceMore.addEventListener('click', () => this.findSource(v));
     v.sourceNotice = el('div', { class: 'card-line chat-source-target', role: 'status', hidden: !sourceTarget }, v.sourceText, v.sourceMore);
     v.nodes = new Map();
+    v.reader = localReader(v, () => this.paintBubbles(v));
     v.replyPreviews = new Map();
     v.pinBar = this.pinBar(v);
     v.appStrip = el('div', { class: 'chat-appstrip', hidden: true });
@@ -2189,7 +2276,11 @@ class ChatsPage {
   paintBubbles(v, appended = false) {
     const atEnd = this.atChatEnd(v);
     const want = new Set(v.list.map((b) => b.id));
-    for (const [id, n] of v.nodes) if (!want.has(id)) { n.remove(); v.nodes.delete(id); }
+    for (const [id, n] of v.nodes) if (!want.has(id)) {
+      v.reader?.removed(id);
+      n.remove();
+      v.nodes.delete(id);
+    }
     if (!want.has(v.firstUnread)) v.divider?.remove();
     let prev = null;
     for (const b of v.list) {
@@ -2201,7 +2292,7 @@ class ChatsPage {
         }
         prev = line;
       }
-      const sig = JSON.stringify([b.text, b.delivery && b.delivery.label, b.mark && b.mark.label, b.originLine, b.attachments.length, b.who, b.reply, v.replyPreviews.get(b.eventId), b.reaction, b.forwarded, this.isPinned(v, b), this.actionsFor(v, b)]);
+      const sig = JSON.stringify([v.reader?.available, b.text, b.delivery && b.delivery.label, b.mark && b.mark.label, b.originLine, b.attachments.length, b.who, b.reply, v.replyPreviews.get(b.eventId), b.reaction, b.forwarded, this.isPinned(v, b), this.actionsFor(v, b)]);
       let n = v.nodes.get(b.id);
       if (!n || n.dataset.sig !== sig) {
         const fresh = this.bubbleNode(v, b);
@@ -2238,11 +2329,13 @@ class ChatsPage {
     const actions = this.actionsFor(v, b);
     const preview = b.reply && v.replyPreviews.get(b.eventId);
     if (actions?.emoji.length && b.reaction?.emoji) meta.push(el('span', { text: b.reaction.emoji, 'aria-label': `Your reaction: ${b.reaction.emoji}` }));
-    if (pinId || actions?.reply || actions?.emoji.length || this.forwardChoices(v, b, actions).length) {
+    if (v.reader?.canRead(b) || pinId || actions?.reply || actions?.emoji.length || this.forwardChoices(v, b, actions).length) {
       const more = el('button', { class: 'btn-quiet chat-msg-menu', type: 'button', text: '⋯', 'aria-label': 'Message options' });
       more.addEventListener('click', () => this.messageMenu(v, pinId, b));
       meta.push(more);
     }
+    const stopReading = v.reader?.stopButton(b.id);
+    if (stopReading) meta.push(stopReading);
     return el('div', { class: `chat-bubble chat-${b.side}`, 'data-id': b.id, ...(b.messageId ? { 'data-message-id': b.messageId } : {}) },
       b.who ? el('div', { class: 'chat-who', text: b.who }) : null,
       b.forwarded ? el('p', { class: 'chat-muted', text: 'Forwarded message' }) : null,
@@ -2352,6 +2445,11 @@ class ChatsPage {
       const button = el('button', { class: 'btn-quiet', type: 'button', text: 'Forward' });
       button.addEventListener('click', () => this.forwardSheet(v, bubble));
       options.push(button);
+    }
+    if (v.reader?.canRead(bubble)) {
+      const read = el('button', { class: 'btn-quiet', type: 'button', text: 'Read aloud' });
+      read.addEventListener('click', () => { closeSheet(); v.reader.read(bubble); });
+      options.push(read);
     }
     const pinned = v.pins.some((p) => p.messageId === messageId);
     const err = el('p', { class: 'unlock-error', role: 'alert' });
