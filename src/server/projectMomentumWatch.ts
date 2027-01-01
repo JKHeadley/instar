@@ -66,6 +66,12 @@ function reading(d: WatchSources, key: string) {
   return { state: 'unavailable' };
 }
 
+/** A missing entry in a readable file means no step. A malformed entry means we cannot say. */
+export function readableMilestones(source: unknown, key: string): boolean {
+  return record(source) && source.schemaVersion === 1 && record(source.projects)
+    && (!Object.hasOwn(source.projects, key) || readSteps(source.projects[key]) !== null);
+}
+
 /** The first step still ahead: the nearest day, else a step without one. A day that has passed is never "next". */
 export function nextStep(source: unknown, key: string, now: number): { words: string; due: string | null } | undefined {
   if (!record(source) || source.schemaVersion !== 1 || !record(source.projects) || !Object.hasOwn(source.projects, key)) return undefined;

@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-a-project-shows-its-next-step",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T01:59:31.629Z",
+  "artifactPath": "upgrades/side-effects/group-a-project-shows-its-next-step.md",
+  "artifactSha256": "1b7e56bfbaa0ac2c268b292c5272b4ae15e31ef9d83ad3db28466b32369477b8",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/project-metrics-model.js",
+    "dashboard/console/project-step.d.ts",
+    "dashboard/console/project-step.js",
+    "dashboard/console/projects-model.js",
+    "dashboard/console/projects.js",
+    "docs/design/screens.json",
+    "src/server/projectMomentumWatch.ts",
+    "src/server/routes.ts",
+    "src/server/workProjectActions.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/work-projects-alive.test.ts",
+    "tests/integration/work-door-project-actions.test.ts",
+    "tests/unit/console-project-rows.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One line chosen from two records that exist. It writes nothing, starts nothing, and a revert takes it away.",
+  "eli16Path": "upgrades/side-effects/a-project-shows-its-next-step.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-project-shows-its-next-step.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cef4473ce6d75600b87c566cb2f21011f86d202937d7874e8deee5648a851cbf",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2027-01-01T01:59:32.609Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

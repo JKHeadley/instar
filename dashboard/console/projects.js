@@ -312,7 +312,8 @@ function projectRow(p, ctx) {
     el('span', { class: 'project-text' },
       el('span', { class: 'project-title', text: p.title }),
       el('span', { class: 'project-state', text: p.stateWords }),
-      p.waitingLine ? el('span', { class: 'project-report', text: p.waitingLine }) : null,
+      p.waitingLine && p.nextLine !== `Next: ${p.waitingLine.trim()}` ? el('span', { class: 'project-report', text: p.waitingLine }) : null,
+      p.nextLine && !p.nextHref ? el('span', { class: 'project-report project-next', text: p.nextLine }) : null,
       p.earlier.map((e) => el('span', { class: 'project-report', text: e.text })),
       v.headline ? summaryEl(v.headline, 'project-app-line') : null,
       v.hint ? el('span', { class: 'project-app-hint', text: v.hint }) : null,
@@ -347,7 +348,8 @@ function projectRow(p, ctx) {
   };
   details.addEventListener('toggle', () => { if (details.open) openRows.add(p.key); else openRows.delete(p.key); readDates(); });
   if (details.open) readDates(); // A row that was left open is drawn open, without a toggle.
-  return details;
+  return p.nextHref ? el('div', { class: 'project-decision' }, details,
+    el('a', { class: 'project-next', href: p.nextHref, text: p.nextLine })) : details;
 }
 
 /** One measured item's evidence, folded, and the owner's way to take the decision back (the notice's own link). */
