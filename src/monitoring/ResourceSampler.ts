@@ -11,18 +11,20 @@
  * and records each plus an `aggregate` (server + all sessions) into the
  * ResourceLedger. After recording it prunes samples beyond the retention window.
  *
- * Discipline (read-only observability, identical to TokenLedgerPoller):
+ * Sampling discipline:
  *   - Strictly off the hot path. A sampling error NEVER throws or crashes — every
  *     OS call and DB write is guarded; a failed tick just records nothing and the
  *     next tick retries.
- *   - It never gates, throttles, or reaches back into any runtime flow. It only
- *     reads `ps`/`process.*` and writes the ledger.
+ *   - The server can supply its planned restart path for sustained memory
+ *     pressure. Only the supervisor and normal admission path can act on it.
  *   - The timer is unref()'d so it can never keep the process alive on its own,
  *     and backs off while the agent is idle (no running sessions) to keep the
  *     idle CPU floor low (Responsible Resource Usage).
  *
  * Spec: docs/specs/per-agent-resource-ledger.md.
  */
+import { totalmem } from 'node:os';
+import { DegradationReporter } from './DegradationReporter.js';
 import { execFile } from 'node:child_process';
 import type { ResourceLedger, ResourceSampleInput } from './ResourceLedger.js';
 
@@ -41,6 +43,8 @@ export interface ResourceSamplerOptions {
   cpuUsageFn?: (previous?: NodeJS.CpuUsage) => NodeJS.CpuUsage;
   /** Test seam: read this process's memory. Defaults to process.memoryUsage. */
   memoryUsageFn?: () => NodeJS.MemoryUsage;
+  totalMemoryFn?: () => number;
+  requestMemoryRestart?: () => Promise<true | string>;
   /** Test seam: monotonic clock (ms). Defaults to Date.now. */
   now?: () => number;
   /** Test seam: sample a batch of OS pids. Defaults to a batched `ps` call. */
@@ -63,6 +67,12 @@ export class ResourceSampler {
   ) => Promise<Map<number, { cpuPercent: number; rssBytes: number }>>;
   private readonly onError: (err: unknown) => void;
 
+  private capReadings = 0;
+  private capFindingOpen: boolean | undefined;
+  private readonly requestMemoryRestart: ResourceSamplerOptions['requestMemoryRestart'];
+  private readonly totalMemory: () => number;
+  private firstHigh: { ts: number; heap: number | null } | null = null;
+  private memoryAlertOpen: boolean | undefined;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
   private started = false;
@@ -73,6 +83,8 @@ export class ResourceSampler {
   private lastCpuAtMs: number | null = null;
 
   constructor(opts: ResourceSamplerOptions) {
+    this.requestMemoryRestart = opts.requestMemoryRestart;
+    this.totalMemory = opts.totalMemoryFn ?? totalmem;
     this.ledger = opts.ledger;
     this.getSessionPids = opts.getSessionPids;
     this.intervalMs = opts.intervalMs && opts.intervalMs > 0 ? opts.intervalMs : 60_000;
@@ -125,6 +137,85 @@ export class ResourceSampler {
     this.timer = t;
   }
 
+  private async observeMemory(ts: number, rss: number, heap: number | null): Promise<void> {
+    let total = 0;
+    try { total = this.totalMemory(); } catch (err) {
+      // @silent-fallback-ok: reported through onError. An unavailable host reading breaks the streak but cannot prove recovery.
+      this.onError(err);
+    }
+    const feature = 'ResourceSampler.serverMemory';
+    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(rss) || rss <= 0) {
+      this.capReadings = 0;
+      this.firstHigh = null;
+      return;
+    }
+    const cap = Math.min(12 * 1024 ** 3, total / 2);
+    this.capReadings = rss > cap
+      ? Math.min(10, this.capReadings + 1) : 0;
+    // The restart decision must not depend on reading the defect history.
+    let reason: string | undefined;
+    if (this.capReadings === 10) {
+      let result: true | string = 'missing updater';
+      try {
+        if (this.requestMemoryRestart) result = await this.requestMemoryRestart();
+      } catch (err) {
+        // @silent-fallback-ok: report the error and keep the hold visible until the next sample.
+        this.onError(err);
+        result = 'a restart request error';
+      }
+      if (result === true) this.capReadings = 0;
+      const status = result === true ? 'restart asked for' : `restart held by ${result}`;
+      reason = `Server memory exceeded the restart limit for ten consecutive readings, ${status}.`;
+    }
+    const capFeature = 'ResourceSampler.memoryRestart';
+    const issues = DegradationReporter.getInstance();
+    this.capFindingOpen ??= !!issues.openInternalEvent(capFeature);
+    if (rss <= cap && this.capFindingOpen) {
+      issues.openInternalEvent(capFeature);
+      issues.resolveFeature(capFeature);
+      this.capFindingOpen = false;
+    }
+    if (reason && issues.openInternalEvent(capFeature)) {
+      issues.reviseInternalReason(capFeature, reason);
+    } else if (reason) {
+      issues.report({
+        feature: capFeature, internalOnly: true, recordOnly: true,
+        primary: 'Server memory stays below the restart limit.',
+        fallback: 'The sampler checks whether a supervised restart is possible.',
+        reason,
+        impact: 'Other programs may run short of memory.',
+      });
+      this.capFindingOpen = true;
+    }
+    this.memoryAlertOpen ??= !!issues.openInternalEvent(feature);
+    const limit = Math.min(8 * 1024 ** 3, total / 3);
+    if (rss <= limit) {
+      this.firstHigh = null;
+      if (this.memoryAlertOpen) {
+        issues.openInternalEvent(feature);
+        issues.resolveFeature(feature);
+        this.memoryAlertOpen = false;
+      }
+      return;
+    }
+    if (!this.firstHigh) {
+      this.firstHigh = { ts, heap };
+      return;
+    }
+    if (this.memoryAlertOpen) return;
+    const first = this.firstHigh;
+    const growth = heap != null && first.heap != null && heap > first.heap
+      ? ` The JavaScript heap grew by ${heap - first.heap} bytes.` : '';
+    issues.report({
+      feature, internalOnly: true, recordOnly: true,
+      primary: 'Server memory stays within its usual range.',
+      fallback: 'The agent continues to sample memory.',
+      reason: `Server memory is ${rss} bytes and has exceeded ${Math.floor(limit)} bytes since ${new Date(first.ts).toISOString()}.${growth}`,
+      impact: 'Other programs may run short of memory.',
+    });
+    this.memoryAlertOpen = true;
+  }
+
   /** Run one sampling pass. Public for tests. Never throws. */
   async tick(): Promise<void> {
     if (this.running) {
@@ -148,6 +239,11 @@ export class ResourceSampler {
         ownHeap = mem.heapUsed;
       } catch {
         /* memoryUsage failed — record zero rather than skip the whole tick */
+      }
+      try {
+        await this.observeMemory(ts, ownRss, ownHeap);
+      } catch (err) {
+        this.onError(err);
       }
       let aggCpu = ownCpuPercent;
       let aggRss = ownRss;
