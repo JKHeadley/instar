@@ -7,6 +7,11 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
+import { execFile } from 'node:child_process';
+import { relayOutbound, isRelayRefusal } from '../../src/core/TelegramRelay.js';
+import { planBotOrigin } from '../../src/messaging/telegram-origin/OriginBotPlanner.js';
+import { resolveOriginDisplay } from '../../src/messaging/telegram-origin/OriginPresentation.js';
+import { relayedMessageParams } from '../../src/messaging/telegram-origin/OriginMeshRelay.js';
 import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -34,13 +39,16 @@ const OWNER = 555001, GROUP = -1001234567890, TOPIC = 42, AUTH = 'answers-token'
 let tmp: string; let stateDir: string; let app: express.Express; let n: number;
 let calls: Array<{ m: string; p: Record<string, any> }>; let heard: Message[]; let broken: boolean; let refused: string[]; let tg: TelegramAdapter;
 
-function boot(): void {
+const teamReply = vi.fn();
+function boot(checkPush = false): void {
+  teamReply.mockClear();
   tg = new TelegramAdapter({ token: '99:test', chatId: String(GROUP), answerTimeZone: 'UTC', ownerUserId: OWNER, authorizedUserIds: [OWNER] } as never, stateDir);
   (tg as unknown as { apiCall: unknown }).apiCall = async (m: string, p: Record<string, unknown>) => { calls.push({ m, p }); if (refused.includes(m)) throw new Error('(400) refused'); return { message_id: m === 'sendMessage' ? 700 + n++ : 1 }; };
   tg.onTopicMessage = async (m) => { if (broken) return 'failed' as const; heard.push(m); return 'delivered' as const; };
   app = express(); app.use(express.json());
   app.use('/', createRoutes({
     config: { projectName: 'answers', projectDir: tmp, stateDir, port: 0, authToken: AUTH, messaging: [{ type: 'telegram', config: { chatId: String(GROUP) } }], sessions: {}, scheduler: {} },
+    ...(checkPush ? { mobilePairingService: { teamTopicReply: teamReply, teamLog: () => null, teamOn: () => false } } : {}),
     sessionManager: { listRunningSessions: () => [], clearInjectionTracker: () => {}, isSessionAlive: () => false },
     state: { getJobState: () => null, getSession: () => null, queryEvents: () => [] }, telegram: tg, startTime: new Date(),
   } as unknown as RouteContext));
@@ -87,6 +95,169 @@ function routeToSession(live: boolean, injectTelegramMessage = vi.fn(() => true)
   } as never);
   return { injectTelegramMessage, spawnInteractiveSession };
 }
+
+describe('quiet progress notes', () => {
+  const sent = () => calls.filter(c => c.m === 'sendMessage').map(c => c.p);
+  beforeEach(async () => { await tg.buildLatestEntryIndex(); });
+
+  // Use the real script with this suite's route and adapter. The older endpoint
+  // understands only text, so it drops all new metadata before delivery.
+  async function runScript(note: string, quiet: boolean, older = false) {
+    boot(true);
+    await tg.buildLatestEntryIndex();
+    const entry = express();
+    let raw = '';
+    entry.post('/telegram/reply/:id', express.json({ verify: (_req, _res, buf) => { raw = buf.toString(); } }),
+      (req, _res, next) => { if (older) req.body = { text: req.body.text }; next(); });
+    entry.use(app);
+    const server = await new Promise<import('node:http').Server>((resolve, reject) => {
+      const s = entry.listen(0, '127.0.0.1', () => resolve(s));
+      s.once('error', reject);
+    });
+    try {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') throw new Error('Missing fixture port');
+      const args = [path.resolve('src/templates/scripts/telegram-reply.sh'), ...(quiet ? ['--quiet'] : []), String(TOPIC), note];
+      const result = await new Promise<{ ok: boolean; stdout: string }>(resolve => {
+        execFile('bash', args, { cwd: tmp, timeout: 25_000, env: { PATH: process.env.PATH, HOME: tmp,
+          INSTAR_PORT: String(addr.port), INSTAR_AUTH_TOKEN: AUTH, INSTAR_AGENT_HOME: tmp } },
+        (err, stdout) => resolve({ ok: !err, stdout }));
+      });
+      return { raw, ...result };
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+  }
+
+  it('leaves the ordinary request bytes and Telegram sound unchanged', async () => {
+    const result = await runScript('The path is clear.', false);
+    expect(result.ok).toBe(true);
+    expect(result.raw).toBe('{"text": "The path is clear."}');
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]).not.toHaveProperty('disable_notification');
+    expect(teamReply).toHaveBeenCalledWith(TOPIC);
+    await ask('The shed is open.', { quiet: 'true' });
+    expect(sent()).toHaveLength(2);
+    expect(sent()[1]).not.toHaveProperty('disable_notification');
+  }, 35_000);
+
+  it('delivers a quiet script note once and keeps it in topic history', async () => {
+    const note = 'The maple has new leaves.';
+    expect((await runScript(note, true)).ok).toBe(true);
+    expect(sent()).toMatchObject([{ text: note, disable_notification: true }]);
+    expect(teamReply).not.toHaveBeenCalled();
+    expect(tg.getTopicHistory(TOPIC, 5).map(row => row.text)).toEqual([note]);
+  }, 35_000);
+
+  it('delivers once with sound when the older endpoint ignores quiet', async () => {
+    const result = await runScript('The cherry tree is growing.', true, true);
+    expect(result.ok).toBe(true);
+    expect(JSON.parse(result.raw).metadata).toEqual({ quiet: true });
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]).not.toHaveProperty('disable_notification');
+  }, 35_000);
+
+  it('prints one reason when a question needs sound', async () => {
+    const result = await runScript('What I need from you\nPlease pick a fruit.', true);
+    expect(result.stdout.split('\n').filter(line => line.includes('sound stayed on'))).toEqual([
+      'Telegram sound stayed on because this message asks for an answer.',
+    ]);
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]).not.toHaveProperty('disable_notification');
+  }, 35_000);
+
+  it('keeps every part quiet after a plain retry and a footer split', async () => {
+    const network = (tg as unknown as { apiCall: (m: string, p: Record<string, unknown>) => Promise<unknown> });
+    vi.spyOn(network, 'apiCall').mockImplementationOnce(async (m, p) => {
+      calls.push({ m, p });
+      throw new Error('(400) invalid markup');
+    });
+    const note = 'x'.repeat(4096);
+    expect((await ask(note, { quiet: true })).r.status).toBe(200);
+    expect(sent()).toHaveLength(2);
+    expect(sent()[1]).not.toHaveProperty('parse_mode');
+    const evidence = { status: 'configured' as const, value: 'Orchard', reason: null, observedAt: null, sourceEventRef: null };
+    const plan = planBotOrigin({ accountId: 'orchard', method: 'sendMessage', params: sent()[1],
+      producer: { agentId: 'sprout', agentName: 'Sprout', originMachineId: 'tree', originMachineName: 'Tree',
+        producerKind: 'session', producerId: 'garden', sessionId: 'garden', sessionIncarnation: null, turnId: null,
+        machine: evidence, harness: evidence, model: evidence, harnessId: null, harnessName: null },
+      display: resolveOriginDisplay() });
+    expect(plan.children.map(child => JSON.parse(child.request.body).disable_notification)).toEqual([true, true]);
+    expect(sent()[0].disable_notification).toBe(true);
+  });
+
+  it('keeps a note quiet through the holder route and the origin formatter', async () => {
+    const source = tg;
+    const sourceApp = app;
+    stateDir = path.join(tmp, 'holder', '.instar');
+    fs.mkdirSync(path.join(stateDir, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
+    boot();
+    await tg.buildLatestEntryIndex();
+    source.holderForwardPolicy = { decide: () => 'forward' };
+    let sealed: unknown;
+    source.outboundRelay = async (topicId, text, options) => {
+      sealed = relayedMessageParams({ topicId, chatId: String(GROUP), text, ...options }).disable_notification;
+      const result = await relayOutbound(topicId, text, options, {
+        selfMachineId: 'shed', leaseHolder: () => 'garden', peerUrl: () => 'http://garden.invalid',
+        timeoutMs: 20_000, authToken: AUTH, fetchImpl: async (_url, init) => {
+          const reply = await request(app).post('/telegram/reply/' + topicId).set('Authorization', 'Bearer ' + AUTH)
+            .send(JSON.parse(String(init?.body)));
+          return new Response(JSON.stringify(reply.body), { status: reply.status });
+        },
+      });
+      if (isRelayRefusal(result)) throw new Error('Holder refused the fixture');
+      return result;
+    };
+    const send = (text: string) => request(sourceApp).post('/telegram/reply/' + TOPIC)
+      .set('Authorization', 'Bearer ' + AUTH).send({ text, metadata: { quiet: true } });
+    expect((await send('The trays are full.')).status).toBe(200);
+    expect(sent()).toMatchObject([{ disable_notification: true }]);
+    expect(sealed).toBe(true);
+    tg.selectivity = new NotificationSelectivityGate(stateDir, 'garden', () => ({ enabled: false }), () => Date.now());
+    tg.selectivity.observeInbound(TOPIC, 91, true);
+    expect((await send('The trays are on the shelf.')).body.quietIgnored).toBe('reply');
+    expect(sent()).toHaveLength(2);
+    expect(sent()[1]).not.toHaveProperty('disable_notification');
+  });
+
+  it('keeps questions and health alarms audible and gives the reason', async () => {
+    const check = async (note: string, reason: string, extra = {}) => {
+      const { r } = await ask(note, { quiet: true, ...extra });
+      expect(r.body.quietIgnored).toBe(reason);
+      expect(sent().at(-1)).not.toHaveProperty('disable_notification');
+    };
+    await check('Pick a colour.', 'question', { answers: ['Blue', 'Green'] });
+    await check('What I need from you\nPlease pick a tree.', 'question');
+    await check('The water tank is leaking.', 'alarm', { messageKind: 'health-alert' });
+    expect(sent()).toHaveLength(3);
+  });
+
+  it('keeps an unanswered message audible across restart until the person gets a reply', async () => {
+    tg.logInboundMessage({ topicId: TOPIC, messageId: 72, text: 'How tall is the fence?',
+      timestamp: new Date(Date.now() - 3 * 3_600_000).toISOString(), telegramUserId: OWNER });
+    boot();
+    await tg.buildLatestEntryIndex();
+    expect((await ask('It is two metres tall.', { quiet: true })).r.body.quietIgnored).toBe('reply');
+    expect(sent()[0]).not.toHaveProperty('disable_notification');
+    await ask('The paint has dried.', { quiet: true });
+    expect(sent()[1].disable_notification).toBe(true);
+  });
+
+  it('keeps the full answer audible after a short first line', async () => {
+    tg.logInboundMessage({ topicId: TOPIC, messageId: 73, text: 'Which gate is open?',
+      timestamp: new Date(Date.now() - 60_000).toISOString(), telegramUserId: OWNER });
+    await ask('I am looking into it.');
+    expect((await ask('The north gate is open.', { quiet: true })).r.body.quietIgnored).toBe('reply');
+    expect(sent()).toHaveLength(2);
+    expect(sent()[1]).not.toHaveProperty('disable_notification');
+  });
+
+  it('sends with sound when the server cannot read the topic history', async () => {
+    vi.spyOn(tg, 'topicHistoryScan').mockReturnValue(null);
+    expect((await ask('The tools are back.', { quiet: true })).r.body.quietIgnored).toBe('unknown');
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]).not.toHaveProperty('disable_notification');
+  });
+});
 
 describe('answers as buttons', () => {
   it('a refused paste keeps the question open across restart and another tap reaches the session once', async () => {

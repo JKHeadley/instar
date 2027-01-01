@@ -25749,10 +25749,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   });
 
   router.post('/telegram/reply/:topicId', async (req, res) => {
+    let quietDelivery = false;
     // A reply that went out tells the team phones holding this topic (team-roles-and-access §4.1).
     res.on('finish', () => {
       const id = parseInt(req.params.topicId, 10);
-      if (res.statusCode < 300 && id > 0) ctx.mobilePairingService?.teamTopicReply(id);
+      if (!quietDelivery && res.statusCode < 300 && id > 0) ctx.mobilePairingService?.teamTopicReply(id);
     });
     if (!ctx.telegram) {
       res.status(503).json({ error: 'Telegram not configured' });
@@ -26127,7 +26128,39 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // The question's possible answers as buttons: the ones the sender named, else the ones its "What I need from you" section names beyond doubt.
       const answers = cardButtons || isProxy || isSystemTemplate || isInboundStatus ? null : senderAnswers ? (senderAnswers.length ? senderAnswers : null) : answersFromSection(text);
       const questionText = answers?.length && !text.trimEnd().endsWith(ANSWER_HINT) ? text + '\n\n' + ANSWER_HINT : text;
+      // Decide after the gate, including on the legacy holder. A progress note
+      // cannot silence a pending reply, even if an automated line followed it.
+      const telegram = ctx.telegram;
+      const quietReason = (): string | undefined => {
+        if (named || answers || cardButtons || hasAskSection(text) || /[?？؟](?:\s|$)/u.test(text)
+            || (gateSkippedForRelay && workCardButtonsFor(text, topicId))) return 'question';
+        if (isProxy || isInboundStatus || matchesSystemTemplate(text) || messageKind === 'health-alert'
+            || originProducer?.producerKind === 'server-automation' || metadata?.noticeClass) return 'alarm';
+        if (messageKind === 'unknown' || senderClass === 'unknown') return 'unknown';
+        try {
+          if (ctx.currentInboundByTopic?.has(String(topicId)) || telegram.selectivity?.hasUnanswered(topicId)) return 'reply';
+          const scan = telegram.topicHistoryScan();
+          if (!scan) return 'unknown';
+          if (!scan.humans.has(topicId)) return undefined;
+          // After a restart the in-memory markers may be empty. Only an
+          // actual agent reply after the person settles the retained history.
+          const rows = telegram.getTopicHistory(topicId, 50);
+          const fromPerson = (row: (typeof rows)[number]) => row.fromUser || row.provenance === 'user' || row.via || row.teamPhone || row.senderRole;
+          // A short "looking into it" is no answer yet: for two hours after a person wrote, everything sounds.
+          if (rows.some(row => fromPerson(row) && !(Date.now() - Date.parse(row.timestamp) >= 2 * 3_600_000))) return 'reply';
+          for (let i = rows.length - 1; i >= 0; i--) {
+            const row = rows[i];
+            if (fromPerson(row)) return 'reply';
+            if (row.fromUser === false && row.provenance === 'agent') return undefined;
+          }
+        } catch { /* @silent-fallback-ok: an unreadable history keeps sound on and the reply still goes out */ }
+        return 'unknown';
+      };
+      const requestedQuiet = metadata?.quiet === true;
+      let quietIgnored = requestedQuiet ? quietReason() : undefined;
+      const silent = requestedQuiet && !quietIgnored;
       const sendOptions = {
+        ...(silent ? { silent: true } : {}),
         envelope: conversationNotice ?? (originProducer?.producerKind !== 'server-automation' && !(originProducer?.sessionId && ctx.state.getSession(originProducer.sessionId)?.jobSlug) && !isProxy && !isSystemTemplate && !isInboundStatus && !notificationJobSession && !metadataJobSlug && senderClass !== 'script'
           && (messageKind === undefined || messageKind === 'reply')
           ? verifiedReplyEnvelope('telegram-reply-route')
@@ -26140,8 +26173,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // lease holder, the kind metadata must survive the hop so the
         // HOLDER's gate/audit see accurate context. Direct sends ignore it.
         kindMetadata:
-          messageKind || senderClass || advisoryAck || toneAdvisoryAck || toneAdvisoryComplied || senderAnswers || answers || originProducer?.producerId === 'reply-delivery-notice'
+          silent || messageKind || senderClass || advisoryAck || toneAdvisoryAck || toneAdvisoryComplied || senderAnswers || answers || originProducer?.producerId === 'reply-delivery-notice'
             ? {
+                ...(silent ? { quiet: true } : {}),
                 // A message another machine sends for this one takes its answers along. An empty list: the named ones do not fit, so none.
                 ...(answers ?? senderAnswers ? { answers: answers ?? senderAnswers } : {}),
                 ...(originProducer?.producerId === 'reply-delivery-notice' ? { noticeClass: 'reply-delivery-notice' } : {}),
@@ -26174,13 +26208,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           if (!originOwnsContent && !allowDuplicate) outboundContentDedup.releaseReservation(topicId, text);
           return;
         }
-        sendResult = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicId, questionText, { ...sendOptions, gateSkippedForRelay: false }));
+        if (silent) quietIgnored = quietReason();
+        sendResult = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topicId, questionText, {
+          ...sendOptions, ...(silent && quietIgnored ? { silent: false, kindMetadata: { ...sendOptions.kindMetadata, quiet: false } } : {}),
+          gateSkippedForRelay: false }));
       }
       if (sendResult.recorded) {
         if (!originOwnsContent && !allowDuplicate) outboundContentDedup.releaseReservation(topicId, text);
         res.json({ ok: true, topicId, ...sendResult });
         return;
       }
+      if (silent && sendResult.quietIgnored) quietIgnored = sendResult.quietIgnored;
+      quietDelivery = silent && !quietIgnored;
       // Record the content fingerprint AFTER a successful send so an identical
       // re-send within the window is suppressed — but a FAILED send (which
       // throws before here) is never recorded, so its legitimate retry isn't lost.
@@ -26292,6 +26331,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // S11 §5: the server stamps purposeReplyOf on the stored record of this outgoing reply (metadata only; after the send).
       stampPurposeReply('telegram-reply', `telegram:${topicId}`, ctx.telegram?.getSessionForTopic?.(topicId) ?? null, sendResult?.messageId, req.body?.purposeReplyOf ?? metadata?.purposeReplyOf);
       res.json({ ok: true, topicId, messageId: sendResult?.messageId, destinationStoreConfirmed, ...(messageLink ? { messageLink } : {}),
+        ...(quietIgnored ? { quietIgnored } : {}),
         ...(answers && sendResult?.answers?.length ? { answers: sendResult.answers } : answers ? { answers: [], answersNote: 'the machine that sent this message put no answer buttons on it; the owner answers by typing' }
           : named && !Array.isArray(named) ? { answers: [], answersNote: named.error } : hasAskSection(text) && !cardButtons ? { answers: [] } : {}) });
     } catch (err) {

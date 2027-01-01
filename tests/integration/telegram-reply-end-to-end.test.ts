@@ -49,12 +49,13 @@ async function runRelay(opts: {
   cwd: string;
   topicId: string;
   message: string;
+  quiet?: boolean;
   env?: NodeJS.ProcessEnv;
 }): Promise<{ exit: number; stderr: string }> {
   return new Promise((resolve) => {
     const child = spawn(
       'bash',
-      [path.join(projectDir, '.claude', 'scripts', 'telegram-reply.sh'), opts.topicId, opts.message],
+      [path.join(projectDir, '.claude', 'scripts', 'telegram-reply.sh'), ...(opts.quiet ? ['--quiet'] : []), opts.topicId, opts.message],
       {
         cwd: opts.cwd,
         env: {
@@ -144,6 +145,24 @@ afterAll(() => {
 });
 
 describe('telegram-reply.sh ↔ /events/delivery-failed end-to-end', () => {
+  it('keeps the quiet flag on the waiting row after a refusal before delivery', async () => {
+    const server = await buildServer({ agentId: 'orchard', authToken: 'fixture', replyStatus: 503, replyBody: '{}' });
+    fs.writeFileSync(path.join(projectDir, '.instar', 'config.json'),
+      JSON.stringify({ port: server.port, projectName: 'orchard', authToken: 'fixture' }));
+    try {
+      const result = await runRelay({ cwd: projectDir, topicId: '42', message: 'The seedlings grew.', quiet: true,
+        env: { INSTAR_AGENT_HOME: projectDir, INSTAR_ORIGIN_TOKEN: '', INSTAR_SESSION_NAME: '', INSTAR_SENDER_CLASS: 'llm-session' } });
+      expect(result.exit).toBe(1);
+      const file = path.join(projectDir, '.instar', 'state', 'pending-relay.orchard.sqlite');
+      expect(fs.existsSync(file)).toBe(true);
+      const db = new Database(file, { readonly: true });
+      try {
+        const row = db.prepare("SELECT message_metadata FROM entries WHERE state = 'queued'").get() as { message_metadata: string };
+        expect(JSON.parse(row.message_metadata)).toMatchObject({ quiet: true, senderClass: 'llm-session' });
+      } finally { db.close(); }
+    } finally { await server.close(); }
+  }, 30_000);
+
   it('on a 503 the script enqueues SQLite + posts to /events/delivery-failed with full auth', async () => {
     const server = await buildServer({
       agentId: 'echo',
