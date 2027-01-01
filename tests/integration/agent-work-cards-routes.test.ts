@@ -14,6 +14,7 @@ import { AgentServer } from '../../src/server/AgentServer.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { createBoundPolicyPort } from '../../src/core/trustJourney/boundBoardPolicyPort.js';
 import { FeedbackManager } from '../../src/core/FeedbackManager.js';
+import { cardJson } from '../../src/core/workBoardViews.js';
 import { WorkBoardRuntime, type WorkBoardRuntimeSeams } from '../../src/core/WorkBoardRuntime.js';
 import { workCardRecordStoreSchema, requestCardId, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import type { TelegramRow } from '../../src/core/WorkBoardRequestGate.js';
@@ -332,7 +333,11 @@ describe('agent work cards over HTTP', () => {
     gate.sweep();
     const get = (key: string) => request(app).get('/work-board/cards/' + key).set(auth()).expect(200);
     expect((await get(id)).body.card).toMatchObject({ joinedInto: first.body.cardId,
-      needLine: 'Joined with the other card of the same request', archives: [] });
+      needLine: 'This card was joined with another card for the same request.', archives: [] });
+    const member = cardJson(rt.svc, rt.svc.view(id)!, { isOwner: false, isAgent: false, personKey: 'reader' }, key => key);
+    expect(member).toMatchObject({ joined: true, needLine: 'This card was joined with another card for the same request.' });
+    expect(member).not.toHaveProperty('joinedInto');
+    expect(JSON.stringify(member)).not.toContain(first.body.cardId);
     expect((await get(first.body.cardId)).body.card.joinedCards).toEqual([id]);
     expect(rt.svc.recordsOf(id)).toEqual(before);
     const list = await request(app).get('/work-board').set(auth()).expect(200);

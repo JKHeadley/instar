@@ -217,6 +217,18 @@ describe('rows', () => {
 });
 
 describe('Done paging and links', () => {
+  it('links only to a distinct valid destination on a joined card', async () => {
+    const { joinedCard } = await import('../../dashboard/console/work-model.js');
+    const old = { id: 'wc_aaaaaaaaaaaaaaaa', status: 'archived' };
+    const target = 'wc_bbbbbbbbbbbbbbbb';
+    expect(joinedCard(old)).toBeNull();
+    expect(joinedCard({ ...old, joinedInto: target }).href).toBe('#/work/board?card=' + target);
+    for (const joinedInto of [undefined, old.id, target + '&card=' + old.id]) {
+      expect(joinedCard({ ...old, joined: true, joinedInto, needLine: 'This card was joined with another card for the same request.' }))
+        .toEqual({ line: 'This card was joined with another card for the same request.', href: null });
+    }
+  });
+
   it('20 newest, then 50 a page', () => {
     expect(donePaging(10, 0)).toMatchObject({ next: null, prev: null });
     expect(donePaging(130, 0).next).toEqual({ href: '#/work/board?donePage=1', text: 'Show all' });

@@ -197,11 +197,12 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
 
   };
   // Internal references (§3): the agent and the owner read them; a member's view omits ids of cards they cannot read.
+  if (v.joinedInto) {
+    out.joined = true;
+    out.needLine = 'This card was joined with another card for the same request.';
+    if (ownerish) out.joinedInto = v.joinedInto;
+  }
   if (ownerish) {
-    if (v.joinedInto) {
-      out.joinedInto = v.joinedInto;
-      out.needLine = 'Joined with the other card of the same request';
-    }
     if (v.joinedCards) out.joinedCards = v.joinedCards;
     out.source = c.source; out.projectKey = c.projectKey; out.refs = c.refs;
     // The project's name rides with its key, to the same viewers only (a member never learns a private project's name, §4.4).

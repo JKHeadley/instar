@@ -18,7 +18,7 @@ import { conversationHref } from './projects-model.js';
 import { workDiscoveryPanel } from './work-discovery.js';
 import {
   LANES, actionLabel, readBoard, readMyBoard, notStartedTag, headline, pickupLine, behindLine, machineWords, isOff, cardRow, cardActions, phoneOnlyLine, nativeCardRequest, phoneOutcome, PHONE_WORDS, tapBody, tapCovers, pinExplain,
-  cardSourceLink, cardProjectLink, refusalWords, donePageFrom, cardFromQuery, cardsInQuery, donePaging, evidenceByItem, linkLines, principalWords,
+  cardSourceLink, cardProjectLink, refusalWords, donePageFrom, joinedCard, cardFromQuery, cardsInQuery, donePaging, evidenceByItem, linkLines, principalWords,
   byWords, approvalWords, tapWords, capacityWords, whenWords, POLICIES, SETTING_FIELDS, settingValue, settingsPatch, policyPinExplain,
   damagedCardLink, cardBrief, CHECK_LOOK, statusChip, waitingWords, tileAsk, neutralProjectAnswer, closesProject, closeWords, closedByYes, yesOutcome, YES_CLOSE, rankActions, chatLines, messagesPathOf,
   OUTWARD_WORDS, ASK_KIND_WORDS, ASK_KIND_MAX, askKindOf, stopAskingLine, askAgainLine, CLOSE_WORDS, CLOSE_TITLES, CLOSE_NOTE_MAX, closeoutLine, turnOf, coversWords, chiefOfStaffCard, CHIEF_OF_STAFF_WORDS,
@@ -649,6 +649,12 @@ function openCard(card, refresh) {
     sheet({ title: String(card.title || 'Removed') },
       note(card.removed.note || 'The text is hidden from every read.'),
       el('p', { class: 'card-line', text: `Removed by ${byWords(card.removed.by)}, ${when(card.removed.at)}.` }));
+    return;
+  }
+  const joined = joinedCard(card);
+  if (joined) {
+    sheet({ title: 'Work' }, el('p', { class: 'wc-body', text: joined.line }),
+      joined.href ? viewLink(joined.href, 'Open the combined card') : null);
     return;
   }
   const brief = cardBrief(card);

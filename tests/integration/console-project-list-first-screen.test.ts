@@ -29,6 +29,11 @@ const projects = Array.from({ length: 49 }, (_, i) => {
 const lanes = (waiting: unknown[]) => ({ lanes: ['waiting-on-you', 'with-agent', 'waiting-on-others', 'done', 'archived'].map((lane) => ({ lane, cards: lane === 'waiting-on-you' ? waiting : [], total: 0, more: 0 })), waitingOnYou: waiting.length });
 const REQUEST = { id: 'wc_0123456789abcdef', title: 'Choose the colour of the fence', lane: 'waiting-on-you', status: 'waiting-on-person', needLine: 'Green or white?' };
 
+const OLD = 'wc_aaaaaaaaaaaaaaaa';
+const RESTRICTED = 'wc_bbbbbbbbbbbbbbbb';
+const JOINED = { title: 'Earlier fence plan', status: 'archived', lane: 'archived', joined: true,
+  needLine: 'This card was joined with another card for the same request.' };
+
 const RUNNING = [1, 2, 3, 4, 5].map((n) => ({ id: `s${n}`, name: `task-${n}`, tmuxSession: `task-${n}`, status: 'running', startedAt: '2026-01-01T10:00:00.000Z', machineId: n % 2 ? 'm1' : 'm2', machineNickname: n % 2 ? 'Desk' : 'Shelf' }));
 const ask = (title: string, why: string) => ({ title, why, tone: 'attn', source: 'plans', action: { kind: 'href', href: '#/work/board' } });
 const LONG_ASK = 'Which of the three papers should we use for the garden plan, the thick white one, the grey one that is cheaper but takes a week longer, or the green one that everybody liked last time but that fades in the sun?';
@@ -63,6 +68,8 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
       const file = path.join(DASHBOARD, p.replace(/^\/dashboard\//, ''), p.endsWith('/') ? 'index.html' : '');
       if (p.startsWith('/dashboard/') && file.startsWith(DASHBOARD) && fs.existsSync(file) && fs.statSync(file).isFile()) return send(200, TYPES[file.split('.').pop() || ''] || 'text/plain', fs.readFileSync(file));
       const answers: Record<string, unknown> = {
+        ['/work-board/cards/' + OLD]: { card: { ...JOINED, id: OLD, joinedInto: REQUEST.id } },
+        ['/work-board/cards/' + RESTRICTED]: { card: { ...JOINED, id: RESTRICTED } },
         '/health': { project: { name: 'demo' } }, '/sessions': { sessions: [] }, '/pool': { enabled: false, machines: [] }, '/work-board': lanes(waiting),
         '/work/projects': { schemaVersion: 1, projects: longCondition ? [{ ...projects[0],
           done: { total: 1, met: 1, items: [{ id: 'private-check', text: 'A'.repeat(180), state: 'pass' }] } }] : projects, notInProject: [], sources: [], complete: true, couldNotCheck: [] },
@@ -100,6 +107,41 @@ describe.skipIf(!HAS_CHROME)('the project list on a phone, in a real browser', (
     const card = doc.querySelector('[data-card]');
     return { nav, rows, card: card ? card.getBoundingClientRect().bottom : null, sideways: doc.documentElement.scrollWidth > 390, lines: rows[2].height > rows[0].height + 10 };
   })()`);
+
+  it('opens the combined card from an old link and hides a private destination at both widths', async () => {
+    for (const width of [390, 1280]) {
+      for (const id of [OLD, RESTRICTED]) {
+        waiting = id === OLD ? [REQUEST] : [];
+        const result = await browser.runInPage<any>(`(async () => {
+          localStorage.setItem('instar_token', 'made-up');
+          const f = document.createElement('iframe');
+          f.style.cssText = 'border:0;width:${width}px;height:844px';
+          f.src = '/dashboard/console/#/work/board?card=${id}';
+          document.body.replaceChildren(f);
+          const until = Date.now() + 15000;
+          const sheet = () => f.contentDocument?.querySelector('.sheet');
+          while (!sheet() && Date.now() < until) await new Promise(r => setTimeout(r, 20));
+          const body = sheet()?.querySelector('.sheet-body');
+          if (!body) return null;
+          const links = [...body.querySelectorAll('a')];
+          const result = { text: body.innerText.trim(), controls: body.querySelectorAll('button, input, textarea').length,
+            links: links.map(a => a.getAttribute('href')), fits: body.scrollWidth <= body.clientWidth + 1,
+            opened: false };
+          if (links.length === 1 && links[0].getAttribute('href') === '#/work/board?card=${REQUEST.id}') {
+            links[0].click();
+            while (Date.now() < until) {
+              if (sheet()?.getAttribute('aria-label') === ${JSON.stringify(REQUEST.title)}) { result.opened = true; break; }
+              await new Promise(r => setTimeout(r, 20));
+            }
+          }
+          return result;
+        })()`);
+        expect(result).toMatchObject({ controls: 0, fits: true, opened: id === OLD,
+          links: id === OLD ? ['#/work/board?card=' + REQUEST.id] : [] });
+        expect(result.text.replace(/\s+/g, ' ')).toBe(JOINED.needLine + (id === OLD ? ' Open the combined card' : ''));
+      }
+    }
+  }, 90_000);
 
   it('wraps the linked condition inside a phone without exposing the check key', async () => {
     longCondition = true;

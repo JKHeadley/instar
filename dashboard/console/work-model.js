@@ -609,6 +609,16 @@ export function donePageFrom(query) {
     return Number.isFinite(n) && n > 0 ? n : 0;
   } catch { return 0; }
 }
+export function joinedCard(card) {
+  const id = card?.joinedInto;
+  if (card?.joined !== true && !id) return null;
+  // Earlier servers sent the destination alone with a short label.
+  const line = (card.joined === true && str(card.needLine)) || 'This card was joined with another card for the same request.';
+  const href = typeof id === 'string' && id !== card.id && /^wc_[0-9a-f]{16}$/.test(id)
+    ? `#/work/board?card=${id}` : null;
+  return { line, href };
+}
+
 export function cardFromQuery(query) {
   const named = cardsInQuery(query);
   return named.length === 1 && /^wc_[0-9a-f]{16}$/.test(named[0]) ? named[0] : null;
