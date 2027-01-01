@@ -8,21 +8,31 @@
 import { describe, expect, it } from 'vitest';
 import { RULES, SETUP_RECIPES } from '../../src/recommended/recipes.js';
 
-const AGREEMENT_RULE = /Their yes to this service is not a yes to the provider's terms\. Before you tick, click or sign anything that accepts terms of service, an agreement or a contract, stop and ask them/;
+const AGREEMENT_RULE = /Their yes to this service is not a yes to the provider's terms\. Read the current terms before accepting, including by submitting a form\./;
 
 describe('a provider agreement waits for the person', () => {
   it('there is at least one recipe to check', () => {
     expect(SETUP_RECIPES.length).toBeGreaterThan(0);
   });
 
-  it('every recipe stops and asks before accepting terms, saying what stands out', () => {
+  it('every recipe asks before accepting terms unless the person\'s own standing instruction covers them', () => {
     for (const recipe of SETUP_RECIPES) {
       const brief = recipe.brief({ port: 1 });
       expect(brief, recipe.id).toMatch(AGREEMENT_RULE);
-      expect(brief, recipe.id).toContain('binding arbitration');
-      expect(brief, recipe.id).toContain('auto-renewal');
-      expect(brief, recipe.id).toContain('ask for a yes or no');
-      expect(brief, recipe.id).toContain('Only their yes in this conversation lets you accept');
+      for (const part of [
+        // Valid: the person's own words, for this service, still in force.
+        'if you can verify their own written instruction covering this account and service (a general one covers all of them), and it still applies',
+        // Taken back or narrowed later.
+        'Check for later limits or withdrawal',
+        // Missing, or somebody else's.
+        'If it is missing, unclear or outside scope, explain what stands out, link the terms and wait for their explicit yes here',
+        'binding arbitration',
+        'auto-renewal',
+        // A price is asked about even with a standing instruction.
+        'A standing instruction never approves a charge, a separate contract, new permissions or an untrue statement. Ask separately about the first three',
+        // Accepted, then the setup failed: the person still hears of it.
+        'If you relied on standing permission, tell them in the next setup result, even if setup failed',
+      ]) expect(brief, recipe.id).toContain(part);
       // A "not now" uses the existing hold, not a new path.
       expect(brief, recipe.id).toContain('If they say not now, hold as below');
       expect(brief, recipe.id).toContain(`/recommended-services/${recipe.service}/hold`);
