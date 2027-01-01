@@ -75,6 +75,9 @@ export function resolveFailoverThresholdMs(mm?: MultiMachineConfig): number {
   return minutes * 60_000;
 }
 
+/** How long the lead lasts without a renewal when nothing is set: a standby that is busy for a minute or two costs nobody the lead. */
+const DEFAULT_LEASE_TTL_MS = 180_000;
+
 /**
  * Resolve all seamlessness knobs to concrete values. Auto-derives
  * `standbyPullIntervalMs` (failoverThresholdMs/4) and the tail/lease-linked
@@ -83,20 +86,21 @@ export function resolveFailoverThresholdMs(mm?: MultiMachineConfig): number {
 export function resolveSeamlessnessConfig(mm?: MultiMachineConfig): ResolvedSeamlessnessConfig {
   const failoverThresholdMs = resolveFailoverThresholdMs(mm);
   const ingressHeartbeatMs = mm?.ingressHeartbeatMs ?? 30_000;
-  const leaseTtlMs = mm?.leaseTtlMs ?? 2 * ingressHeartbeatMs;
+  // The git pull and the wait for a late tail follow the heartbeat, as before the longer default lease.
+  const pacingMs = mm?.leaseTtlMs ?? 2 * ingressHeartbeatMs;
+  // Half the failover threshold at most: the old holder must have stepped down before a peer may call it dead.
+  const leaseTtlMs =
+    mm?.leaseTtlMs ?? Math.max(2 * ingressHeartbeatMs, Math.min(DEFAULT_LEASE_TTL_MS, Math.floor(failoverThresholdMs / 2)));
   const liveTailMaxStalenessMs = mm?.liveTailMaxStalenessMs ?? 5_000;
 
   return {
     ingressHeartbeatMs,
     registrySyncDebounceMs: mm?.registrySyncDebounceMs ?? 10_000,
     // Auto-derive to satisfy BOTH bounds at once: < failoverThresholdMs/3 AND
-    // < leaseTtlMs. At default ratios failoverThresholdMs (15min) ≫ leaseTtlMs
-    // (60s), so the binding bound is leaseTtlMs — the spec's bare /4 heuristic
-    // would violate the leaseTtl invariant it also mandates. We pick safely
-    // under both: min(failoverThresholdMs/4, leaseTtlMs/2).
+    // < leaseTtlMs: min(failoverThresholdMs/4, half of two heartbeats or of a lease that was set).
     standbyPullIntervalMs:
       mm?.standbyPullIntervalMs ??
-      Math.min(Math.floor(failoverThresholdMs / 4), Math.floor(leaseTtlMs / 2)),
+      Math.min(Math.floor(failoverThresholdMs / 4), Math.floor(pacingMs / 2)),
     // Cross-Machine Coherence active lease-pull cadence. Default 5s — matches
     // MultiMachineCoordinator.DEFAULT_LEASE_PULL_INTERVAL_MS (the coordinator
     // reads the raw knob; this resolution governs startup validation).
@@ -106,7 +110,7 @@ export function resolveSeamlessnessConfig(mm?: MultiMachineConfig): ResolvedSeam
     liveTailTransport: mm?.liveTailTransport ?? 'tunnel',
     liveTailMaxStalenessMs,
     liveTailPushRateMs: mm?.liveTailPushRateMs ?? liveTailMaxStalenessMs,
-    liveTailOutOfOrderTimeoutMs: mm?.liveTailOutOfOrderTimeoutMs ?? leaseTtlMs,
+    liveTailOutOfOrderTimeoutMs: mm?.liveTailOutOfOrderTimeoutMs ?? pacingMs,
     liveTailMaxBytesPerTopic: mm?.liveTailMaxBytesPerTopic ?? 256 * 1024,
     handoffAckTimeoutMs: mm?.handoffAckTimeoutMs ?? 5_000,
     minHandoffIntervalMs: mm?.minHandoffIntervalMs ?? 60_000,
