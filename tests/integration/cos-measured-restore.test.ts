@@ -20,7 +20,7 @@ import { CoherenceJournal } from '../../src/core/CoherenceJournal.js';
 import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
 import { ReplicatedRecordEmitter } from '../../src/core/ReplicatedRecordEmitter.js';
 import { HybridLogicalClock } from '../../src/core/HybridLogicalClock.js';
-import { CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY, buildBindingPut, buildCheckEvent, buildLifecycleEvent, buildOwnerWordEvent, foldBindingState, doneItemCheckRef, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY, buildBindingPut, buildIntent, buildOutcome, buildCheckEvent, buildLifecycleEvent, buildOwnerWordEvent, foldBindingState, doneItemCheckRef, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, type ChiefOfStaffLoopDeps, type EvidenceBundle } from '../../src/core/ChiefOfStaffLoop.js';
 import { telegramNoticeReceipt } from '../../src/core/ChiefOfStaffMeasuredItems.js';
 import { composeProjects } from '../../src/server/workProjectsRoutes.js';
@@ -146,6 +146,28 @@ async function rig(doneDefinition: Array<Record<string, unknown>>, momentum = fa
 const det = { id: 'pr', kind: 'deterministic', text: 'PR merged' };
 const b = { id: 'b', kind: 'judgment', text: ITEM };
 const own = { id: 'c', kind: 'judgment', text: OWN };
+
+describe('a park the program made', () => {
+  it('is ended by the project\'s own session or the Chief\'s with a reason, by nobody else, and a stranger cannot tell whether the project exists', async () => {
+    for (const session of ['mps_project', 'mps_chief']) {
+      const t = await rig([det, b]);
+      for (let s = 1; s <= 3; s++) {
+        const key = `${CK}:1:${s}`; const at = new Date(T0 - (4 - s) * 60_000).toISOString();
+        t.put(key, buildIntent({ conversationKey: CK, action: 'restart-run', leaseEpoch: 1, sequence: s, claimedAt: at, machine: 'm1', holderSignature: 's' }));
+        for (const transition of ['executing', 'started'] as const) t.put(`${key}:outcome:${transition}`, buildOutcome({ intentKey: key, transition, writer: 'ownership-machine', machine: 'm1', at, ...(transition === 'started' ? { runId: `r${s}` } : {}) }));
+      }
+      const parked = () => { t.w.now += 60_000; return t.loop.projectsSummary()[0]!.parked; };
+      const end = (by: string, body: object, key = CK) => request(t.off).post(`/chief-of-staff/projects/${encodeURIComponent(key)}/unpark`).set('Authorization', `Bearer ${by}`).send(body);
+      expect(parked()).toBe(true);
+      for (const [by, key] of [['mps_reviewer', CK], ['mps_reviewer', 'telegram:999'], [AUTH, CK]]) await end(by, { reason: 'New plan.' }, key).expect(403, { error: 'project-or-chief-session-required' });
+      await end(session, {}).expect(400);
+      expect(parked()).toBe(true);
+      await end(session, { reason: 'New plan.' }).expect(201, { ok: true });
+      expect(parked()).toBe(false);
+      await end(session, { reason: 'New plan.' }).expect(409, { error: 'not-parked' });
+    }
+  });
+});
 
 describe('the owner answers "Yes, close the project" on the project\'s own card', () => {
   const YES = 'Yes, close the project'; const HOUR = 3_600_000; const id = waitCardId(CK);

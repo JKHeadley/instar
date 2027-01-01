@@ -201,6 +201,10 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect(preview.body.items[0].disposition).toBe('already-tracked');
       expect(loadUnion()).toHaveLength(1);
 
+      // Ending a park: the full key names no session, and the answer is the same whether or not the project exists.
+      for (const key of [CK, 'telegram:999']) await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(key)}/unpark`).set({ ...auth(), 'X-Instar-Request': '1' })
+        .send({ reason: 'New plan.' }).expect(403, { error: 'project-or-chief-session-required' });
+      expect(loadUnion()).toHaveLength(1);
       const d = await request(server.getApp()).get(`/chief-of-staff/projects/${encodeURIComponent(CK)}`).set(auth());
       expect(d.status).toBe(200); expect(d.body.conversationKey).toBe(CK); expect(Array.isArray(d.body.checks)).toBe(true); expect(Array.isArray(d.body.intents)).toBe(true);
       // Owner pause (spec cos-owner-pause-record): the read carries pausedBy and the unknown-event count; the ask route is
@@ -367,7 +371,7 @@ describe('Chief of Staff E2E (feature is alive)', () => {
     } finally { await server.stop(); }
   });
 
-  it('keeps only the genuinely parked project on Needs you during a brief gap in Momentum coverage', async () => {
+  it('tells only the genuinely parked project apart during a brief gap in Momentum coverage, and asks the owner about none', async () => {
     const { stateDir } = mkConfig();
     const root = path.join(stateDir, 'state', 'coherence-journal');
     fs.mkdirSync(path.join(root, 'peers'), { recursive: true });
@@ -400,30 +404,24 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       seq: i + 1, kind: 'project-momentum-record', machine: 'm1',
       data: { ...record, conversationKey: key, recordKey: 'entry' + i, hlc: hlc(i), op: 'put', origin: 'm1' },
     }) + '\n').join(''));
-    let restartProjects: string[] | null = null;
     const loop = new ChiefOfStaffLoop({
       now: () => Date.now(), machineId: 'm1', enabled: () => true, holdsLease: () => true,
-      config: () => ({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS, maxRestartsWithoutProgress: 1, restartProjects }),
+      config: () => ({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS, maxRestartsWithoutProgress: 1 }),
       dashboardMomentumPacing: () => ({}), journal: { readDashboard: () => reader.read(true) },
     } as unknown as ConstructorParameters<typeof ChiefOfStaffLoop>[0]);
     const parked = async () => {
       const { projects } = await loop.dashboardSnapshot();
-      return chiefOfStaffNeedRows({ ok: true, data: { lease: { live: true }, projects } }, Date.now())
-        .map((row: { key: string }) => row.key).filter((id: string) => id.includes('parked')).sort();
+      expect(chiefOfStaffNeedRows({ ok: true, data: { lease: { live: true }, projects } }, Date.now())).toEqual([]);
+      return projects.filter(p => p.parked).map(p => p.conversationKey).sort();
     };
-    const visible = ['need:cos:parked:' + other];
+    const visible = [other];
     expect(await parked()).toEqual(visible);
     fs.appendFileSync(file, 'incomplete\n');
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 9 * 60_000);
     try {
       expect(await parked()).toEqual(visible);
       clock.mockReturnValue(now + 11 * 60_000);
-      expect(await parked()).toEqual(['need:cos:parked:' + key, ...visible]);
-      // The owner list drops a project the agent may not start again at the next read; the answer still says parked.
-      restartProjects = [other];
-      clock.mockReturnValue(now + 12 * 60_000);
-      expect(await parked()).toEqual(visible);
-      expect((await loop.dashboardSnapshot()).projects.map((p: { parked: boolean }) => p.parked)).toEqual([true, true]);
+      expect(await parked()).toEqual([key, ...visible]);
     } finally { clock.mockRestore(); }
   });
 

@@ -745,7 +745,7 @@ describe('ChiefOfStaffLoop — verdicts → actions (lease live)', () => {
     w.now += 20 * 60_000; await l.tick();
     expect(w.claims).toHaveLength(3);
   });
-  it('a parked project is never restarted; the note offers Unpark; an owner tap unparks', async () => {
+  it('a parked project is never restarted and the note asks nothing; an owner tap still unparks', async () => {
     const w = live({ judge: { verdict: 'stalled', citedIds: ['run'], reason: 'q' } });
     // Three prior attempts without progress: write intents + started outcomes by hand.
     const { buildIntent, buildOutcome } = await import('../../src/core/ChiefOfStaffStore.js');
@@ -755,7 +755,7 @@ describe('ChiefOfStaffLoop — verdicts → actions (lease live)', () => {
       w.j.emit('m_a')(`${CK}:1:${s}:outcome:started`, buildOutcome({ intentKey: `${CK}:1:${s}`, transition: 'started', writer: 'ownership-machine', machine: 'm_a', at: new Date(T0).toISOString(), runId: `r${s}` }));
     }
     const l = loop(w); await l.tick();
-    expect(w.claims).toEqual([]); expect(w.notes.join('\n')).toMatch(/parked after 3 restarts/);
+    expect(w.claims).toEqual([]); expect(w.notes.join('\n')).not.toMatch(/park/i);
     expect(await l.ownerTap(`cos:unpark:${CK}`, 'owner-tap')).toBe('ok');
     expect(w.j.entries.some((e) => e.data.recordType === 'binding-lifecycle' && e.data.event === 'unpark' && e.data.by === 'owner-tap')).toBe(true);
   });
@@ -889,41 +889,50 @@ describe('ChiefOfStaffLoop — PR 4 surfaces', () => {
 });
 
 describe('ChiefOfStaffLoop — durable note state (CMT-1416)', () => {
-  it('a parked project reaches the note from the FOLD even when a fresh loop instance has nothing in memory', async () => {
-    const w = world({ hour: 8 }); bind(w); renew(w, T0 - H);
+  /** Three restarts without work: the program parks the project. */
+  const park = (w: World) => {
     for (let s = 1; s <= 3; s++) {
       w.j.emit('m_a')(`${CK}:1:${s}`, buildIntent({ conversationKey: CK, action: 'restart-run', leaseEpoch: 1, sequence: s, claimedAt: new Date(T0 - (4 - s) * H).toISOString(), machine: 'm_a', holderSignature: 's' }));
       w.j.emit('m_a')(`${CK}:1:${s}:outcome:executing`, buildOutcome({ intentKey: `${CK}:1:${s}`, transition: 'executing', writer: 'ownership-machine', machine: 'm_a', at: new Date(T0).toISOString() }));
       w.j.emit('m_a')(`${CK}:1:${s}:outcome:started`, buildOutcome({ intentKey: `${CK}:1:${s}`, transition: 'started', writer: 'ownership-machine', machine: 'm_a', at: new Date(T0).toISOString(), runId: `r${s}` }));
     }
-    w.judge = { verdict: 'stalled', citedIds: ['run'], reason: 'quiet' };
-    await loop(w).tick(); // a brand-new instance: no pendingNote from the tick that parked it
-    expect(w.notes).toHaveLength(1); expect(w.notes[0]).toContain('parked'); expect(w.notes[0]).toContain('Unpark');
+  };
+  it('a park asks the owner nothing, in the note or on the list, whether or not the agent may restart the project; a real question stays', async () => {
+    for (const restartProjects of [['telegram:1'], [CK], null]) {
+      for (const verdict of ['stalled', 'waiting-on-user'] as const) {
+        const w = world({ hour: 8 }); bind(w); renew(w, T0 - H); park(w);
+        w.judge = { verdict, citedIds: ['run'], reason: 'quiet' };
+        const l = loop(w, { restartProjects }); await l.tick();
+        expect(w.claims).toEqual([]); expect(w.notes.join('\n')).not.toMatch(/park/i);
+        const [row] = l.projectsSummary();
+        expect(row!.parked).toBe(true); // Project Momentum brakes on this one
+        const needs = (project: object) => chiefOfStaffNeedRows({ ok: true, data: { lease: { live: true }, projects: [project] } }, T0).map((r: { key: string }) => r.key);
+        const asked = verdict === 'waiting-on-user' ? ['need:cos:waiting:' + CK] : [];
+        expect(needs(row!)).toEqual(asked);
+        expect(needs({ ...row, breakerTripped: true })).toEqual(asked);
+        expect(w.notes.join('\n').includes('waiting on you')).toBe(asked.length === 1);
+      }
+    }
   });
-  it('a project outside restartProjects is not offered as parked in the note or on the owner list; the summary keeps the fact', async () => {
-    for (const [restartProjects, asked, resumed] of [[['telegram:1'], false, false], [[CK], true, false], [null, true, false], [['telegram:1'], true, true]] as const) {
-      const w = world({ hour: 8 }); bind(w); renew(w, T0 - H);
-      if (resumed) for (const [i, event] of (['owner-pause', 'owner-resume'] as const).entries()) {
-        const binding = boundProjects(w.j.entries)[0]!.binding.bindingHlc!;
-        w.j.emit('m_a')(`lc:${event}`, buildOwnerPauseEvent(CK, event, binding, { who: 'Owner', at: new Date(T0 - (6 - i) * H).toISOString(), quote: event, messageRef: 'telegram:1:' + i }, String(i).repeat(16)));
-      }
-      for (let s = 1; s <= 3; s++) {
-        w.j.emit('m_a')(`${CK}:1:${s}`, buildIntent({ conversationKey: CK, action: 'restart-run', leaseEpoch: 1, sequence: s, claimedAt: new Date(T0 - (4 - s) * H).toISOString(), machine: 'm_a', holderSignature: 's' }));
-        w.j.emit('m_a')(`${CK}:1:${s}:outcome:executing`, buildOutcome({ intentKey: `${CK}:1:${s}`, transition: 'executing', writer: 'ownership-machine', machine: 'm_a', at: new Date(T0).toISOString() }));
-        w.j.emit('m_a')(`${CK}:1:${s}:outcome:started`, buildOutcome({ intentKey: `${CK}:1:${s}`, transition: 'started', writer: 'ownership-machine', machine: 'm_a', at: new Date(T0).toISOString(), runId: `r${s}` }));
-      }
-      w.judge = { verdict: 'stalled', citedIds: ['run'], reason: 'quiet' };
-      const l = loop(w, { restartProjects: restartProjects ? [...restartProjects] : null }); await l.tick();
-      expect(w.claims).toEqual([]); expect(/Unpark/.test(w.notes.join('\n'))).toBe(asked);
-      const [row] = l.projectsSummary();
-      expect(row!.parked).toBe(true); // Project Momentum brakes on this one
-      const needs = (project: object) => chiefOfStaffNeedRows({ ok: true, data: { lease: { live: true }, projects: [project] } }, T0).map((r: { key: string }) => r.key);
-      expect(needs(row!)).toEqual(asked ? ['need:cos:parked:' + CK] : []);
-      expect(needs({ ...row, breakerTripped: true })).toEqual(asked ? ['need:cos:breaker:' + CK] : []);
-      // A question that really waits for the owner is asked either way.
-      expect(needs({ ...row, parked: false, lastVerdict: 'waiting-on-user' })).toEqual(['need:cos:waiting:' + CK]);
-      if (!asked) expect(needs({ ...row, lastVerdict: 'waiting-on-user' })).toEqual(['need:cos:waiting:' + CK]);
-      expect(l.projectsOverview()![0]!.parked).toBe(asked);
+  it('the project or the Chief ends a park with a reason; an owner pause and a project that is not parked refuse', async () => {
+    for (const by of ['project-session', 'chief-of-staff-session'] as const) {
+      const w = world(); bind(w); const l = loop(w);
+      const unpark = (m: object) => (l as unknown as { agentUnpark?: (m: object) => Promise<unknown> }).agentUnpark?.(m);
+      const end = (reason: unknown) => unpark({ conversationKey: CK, by, reason });
+      expect(await end('New plan.')).toMatchObject({ status: 409, error: 'not-parked' });
+      park(w);
+      for (const reason of [undefined, '  ', 'x'.repeat(301)]) expect(await end(reason)).toMatchObject({ status: 400 });
+      expect(await unpark({ conversationKey: 'telegram:5', by, reason: 'New plan.' })).toMatchObject({ status: 404 });
+      const binding = boundProjects(w.j.entries)[0]!.binding.bindingHlc!;
+      const owner = (event: 'owner-pause' | 'owner-resume', id: string) => w.j.emit('m_a')(`lc:${id}`, buildOwnerPauseEvent(CK, event, binding, { who: 'Owner', at: new Date(w.now).toISOString(), quote: event, messageRef: 'telegram:1:2' }, id.repeat(16)));
+      owner('owner-pause', '1');
+      const before = w.j.entries.length;
+      expect(await end('New plan.')).toMatchObject({ status: 409, error: 'paused' });
+      expect(w.j.entries).toHaveLength(before); expect(l.projectsSummary()[0]!.pausedBy).not.toBeNull();
+      owner('owner-resume', '2');
+      expect(await end(' New \n plan. ')).toEqual({ ok: true });
+      expect(w.j.entries.at(-1)!.data).toMatchObject({ event: 'agent-unpark', by, reason: 'New plan.' });
+      expect(l.projectsSummary()[0]).toMatchObject({ parked: false, restartsWithoutProgress: 0 });
     }
   });
   it('the note cadence is read from `note` records: a note another instance sent this cadence suppresses a second one', async () => {
@@ -1103,26 +1112,23 @@ describe('ChiefOfStaffLoop — confirm-done hardening (PR 5)', () => {
 });
 
 describe('ChiefOfStaffLoop — note dedupe keeps every class (PR 5 review #1)', () => {
-  it('a project parked (derived) and another refuted twice (transient) both reach the note; the Confirm-done pair collapses to one line', async () => {
+  it('a project waiting on the owner (derived) and another refuted twice (transient) both reach the note', async () => {
     const w = world({ hour: 8 }); renew(w, T0 - H);
-    // A: parked via three started restarts without progress.
+    // A: its newest check waits on the owner.
     const bindAs = (key: string, goal: string) => w.j.emit('m_a')(`binding:${key}`, buildBindingPut({ conversationKey: key, goal, checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: new Date(T0 - H).toISOString() } as never));
     bindAs('telegram:1', 'Project A');
-    for (let s = 1; s <= 3; s++) {
-      w.j.emit('m_a')(`telegram:1:1:${s}`, buildIntent({ conversationKey: 'telegram:1', action: 'restart-run', leaseEpoch: 1, sequence: s, claimedAt: new Date(T0 - (4 - s) * H).toISOString(), machine: 'm_a', holderSignature: 's' }));
-      w.j.emit('m_a')(`telegram:1:1:${s}:outcome:executing`, buildOutcome({ intentKey: `telegram:1:1:${s}`, transition: 'executing', writer: 'ownership-machine', machine: 'm_a', at: new Date(T0).toISOString() }));
-      w.j.emit('m_a')(`telegram:1:1:${s}:outcome:started`, buildOutcome({ intentKey: `telegram:1:1:${s}`, transition: 'started', writer: 'ownership-machine', machine: 'm_a', at: new Date(T0).toISOString(), runId: `r${s}` }));
-    }
+    const waits = () => w.j.emit('m_a')(`check:telegram:1:${w.now}`, buildCheckEvent({ conversationKey: 'telegram:1', verdict: 'waiting-on-user', evidenceHash: 'a'.repeat(64), evidenceIds: [], progressSeen: false, machine: 'm_a', at: new Date(w.now).toISOString() }));
+    waits();
     // B: claims done with a failing deterministic item, twice (second refutation ⇒ transient needs-you line).
     bindAs('telegram:2', 'Project B');
     w.judge = { verdict: 'claims-done', citedIds: ['run'], reason: 'says done' };
     const l = loop(w);
     await l.tick();
     w.now += H; w.bundle = { netDiffLines: 7 }; l.markDirty('telegram:2'); await l.tick(); // second refutation ⇒ a transient needs-you line, held for the next note
-    w.now += 24 * H; await l.tick(); // the next note: derived (A parked) AND transient (B refuted twice) both present
+    w.now += 24 * H; await l.tick(); // the next note: derived (A waits) AND transient (B refuted twice) both present
     expect(l.status().lastError).toBeNull();
     const note = w.notes.join('\n');
-    expect(note).toContain('Project A is parked');
+    expect(note).toContain('Project A is waiting on you');
     expect(note).toContain('Project B says it is done but these checks still fail');
   });
 });

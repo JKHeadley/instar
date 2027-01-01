@@ -92,12 +92,14 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
     // 15: the first ordinary check after an inspection restores its own progress baseline.
     // The dashboard shares one configuration between the status and the local timing calculation.
     // 17: the status view reads the local check cadence, inspections included.
-    expect(folds).toBe(17);
+    // 18: taking a parked project back reads first that it is still parked, through the same helper.
+    expect(folds).toBe(18);
+    expect(src).toContain('foldProjectCheckState(union, p.conversationKey, this.stateCfg(this.d.config(), p, p.conversationKey), new Date(now), p.binding)');
     expect(src).toContain('foldProjectCheckState(local, p.conversationKey, { ...config, includeInspections: true }, now, p.binding, own)');
     expect(src).toContain('const config = this.stateCfg(cfg, p, p.conversationKey, enrollment);');
     expect(src).toContain('foldProjectCheckState(union, p.conversationKey, { ...config, includeInspections: true }, now, p.binding, shared)');
     expect(src).toContain('foldProjectCheckState(local, p.conversationKey, config, now, p.binding, own)');
-    expect((src.match(/foldProjectCheckState\([^;]*this\.stateCfg\(cfg, /g) ?? []).length).toBe(folds - 3);
+    expect((src.match(/foldProjectCheckState\([^;]*this\.stateCfg\(cfg, /g) ?? []).length).toBe(folds - 4);
   });
   it('the config migration carries the new pacing keys (clamped in code)', () => {
     const src = read('src/core/PostUpdateMigrator.ts');

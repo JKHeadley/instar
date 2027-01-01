@@ -16,7 +16,7 @@ import {
   ownerNeedsCompletionRecordKey,
   confirmsOwnerNeedsDecision,
   buildLinkedProgressEvent, linkedProgressRecordKey, foldLinkedProgress, boundProgressEvidenceIds, LINKED_PROGRESS_WRITER, COS_LIFECYCLE_EVENTS, unknownLifecycleEvents,
-  buildOwnerItemCheckEvent, doneItemCheckRef, ownerGoOnTime,
+  buildOwnerItemCheckEvent, buildMeasureEvent, buildOwnerPauseEvent, doneItemCheckRef, ownerGoOnTime,
   type UnionEntry,
 } from '../../src/core/ChiefOfStaffStore.js';
 import { JOURNAL_KINDS, DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
@@ -202,6 +202,22 @@ describe('ChiefOfStaffStore — foldBindingState', () => {
     const ownerUnpark = entry(buildLifecycleEvent(CK, 'unpark', hlc(100), 'owner-tap', iso(T0 + H)), hlc(400));
     expect(foldBindingState([binding, ownerUnpark]).get(CK)!.lastUnparkAt).toBe(iso(T0 + H));
   });
+  it('an agent ends a park only with a reason, and never an owner pause', () => {
+    const unpark = (by: string, fields: object, at = T0 + H, h = 400) => entry(buildMeasureEvent(CK, 'agent-unpark' as never, hlc(100), { by, at: iso(at), ...fields }), hlc(h));
+    for (const by of ['project-session', 'chief-of-staff-session']) expect(foldBindingState([binding, unpark(by, { reason: 'The garden plan changed.' })]).get(CK)!.agentUnparkAt).toBe(iso(T0 + H));
+    const valid = (data: object) => chiefOfStaffRecordStoreSchema.validate({ recordType: 'binding-lifecycle', conversationKey: CK, bindingHlc: hlc(100), at: iso(T0), event: 'agent-unpark', ...data }, ctx());
+    for (const by of ['owner-tap', 'chief-of-staff', 'someone']) expect(valid({ by, reason: 'x' })).toBeNull();
+    // A copy an older build cut down is kept, so its stream goes on, and ends nothing.
+    expect(valid({ by: 'project-session' })).toMatchObject({ event: 'agent-unpark' });
+    expect(foldBindingState([binding, unpark('project-session', {})]).get(CK)!.agentUnparkAt).toBeUndefined();
+    const rec = { who: 'Owner', at: iso(T0), quote: 'pause it', messageRef: 'telegram:1:2' };
+    const pause = entry(buildOwnerPauseEvent(CK, 'owner-pause', hlc(100), rec, 'a'.repeat(16)), hlc(300));
+    expect(foldBindingState([binding, pause, unpark('chief-of-staff-session', { reason: 'Go on.' })]).get(CK)!.pausedBy).toMatchObject({ quote: 'pause it' });
+    // A stop on record that no longer says who wrote it counts as the owner's.
+    const bare = entry(buildOwnerPauseEvent(CK, 'owner-pause', hlc(100), rec, 'a'.repeat(16)), hlc(300));
+    bare.data = { recordType: 'binding-lifecycle', conversationKey: CK, recordKey: 'bare', hlc: hlc(300), bindingHlc: hlc(100), event: 'owner-word-pause', by: 'owner-message', at: iso(T0) };
+    expect(foldBindingState([binding, bare, unpark('chief-of-staff-session', { reason: 'Go on.' })]).get(CK)!.pausedBy).toMatchObject({ who: 'owner' });
+  });
   it('a draft binding (no owner confirm) is not confirmed', () => {
     const draft = entry(buildBindingPut({ ...bindingInput, confirmedBy: undefined, confirmedAt: undefined }), hlc(100));
     expect(foldBindingState([draft]).get(CK)!.confirmed).toBe(false);
@@ -356,16 +372,40 @@ describe('ChiefOfStaffStore — foldProjectCheckState (brakes)', () => {
     const st = foldProjectCheckState([...attempt(1, 1 * H), ...attempt(2, 2 * H), ...attempt(3, 3 * H)], CK, cfg, now);
     expect(st.parked).toBe(true); expect(st.breakerTripped).toBe(false);
   });
-  it('the breaker trips on more than 5 attempts in 7 days EVEN WITH progress between them, and only an owner unpark clears it', () => {
+  it('a landed change after the newest attempt ends a park, one before it does not, and the next attempt without work parks again', () => {
+    const bs = foldBindingState([entry(buildBindingPut(bindingInput), hlc(1))]).get(CK)!;
+    const momentum = { ...enrolled, stalledRetries: false }; // followed by Momentum, not to be restarted
+    const tries = [1, 2, 3].flatMap((i) => attempt(i, i * H));
+    const landed = (at: number) => entry(buildLinkedProgressEvent(CK, hlc(1), { changeKey: 'c'.repeat(64), firstObservedAt: iso(T0 + at), attemptKey: null }, iso(T0 + at)), hlc(at));
+    const parked = (recs: UnionEntry[], limits = {}) => { const s = foldProjectCheckState(recs, CK, { ...momentum, ...limits }, new Date(T0 + 6 * H), bs); return [s.parked, s.breakerTripped]; };
+    expect(parked([...tries, check(3.5 * H, false)])).toEqual([true, false]); // no sign: it stays
+    expect(parked([...tries, landed(2.5 * H)])).toEqual([true, false]);
+    expect(parked([...tries, landed(4 * H)])).toEqual([false, false]);
+    expect(parked([...tries, landed(4 * H)], { breakerRestartsPerWeek: 2 })).toEqual([false, false]);
+    expect(parked([...tries, landed(4 * H), ...attempt(4, 5 * H)], { breakerRestartsPerWeek: 2 })).toEqual([true, true]);
+  });
+  it('the breaker trips on more than 5 attempts in 7 days EVEN WITH progress between them; progress after the last one or an unpark ends it', () => {
     const recs: UnionEntry[] = [];
-    for (let i = 1; i <= 6; i++) { recs.push(...attempt(i, i * 24 * H), check(i * 24 * H + 60_000, true)); }
+    for (let i = 1; i <= 6; i++) { recs.push(...attempt(i, i * 24 * H), ...(i < 6 ? [check(i * 24 * H + 60_000, true)] : [])); }
     const tripped = foldProjectCheckState(recs, CK, cfg, new Date(T0 + 7 * 24 * H));
-    expect(tripped.breakerTripped).toBe(true); expect(tripped.parked).toBe(true); expect(tripped.restartsWithoutProgress).toBe(0);
+    expect(tripped.breakerTripped).toBe(true); expect(tripped.parked).toBe(true); expect(tripped.restartsWithoutProgress).toBe(1);
+    expect(foldProjectCheckState([...recs, check(6 * 24 * H + 60_000, true)], CK, cfg, new Date(T0 + 7 * 24 * H))).toMatchObject({ parked: false, breakerTripped: false });
     const binding = entry(buildBindingPut(bindingInput), hlc(1));
     const unpark = entry(buildLifecycleEvent(CK, 'unpark', hlc(1), 'owner-tap', iso(T0 + 6 * 24 * H + 2 * H)), hlc(6 * 24 * H + 2 * H));
     const bs = foldBindingState([binding, unpark]).get(CK)!;
     const cleared = foldProjectCheckState([...recs, binding, unpark], CK, cfg, new Date(T0 + 7 * 24 * H), bs);
     expect(cleared.breakerTripped).toBe(false); expect(cleared.parked).toBe(false);
+  });
+  it('past the weekly limit each sign of work from an agent allows one more attempt, never a new count', () => {
+    const recs: UnionEntry[] = [1, 2, 3, 4, 5, 6].flatMap((i) => [...attempt(i, i * 24 * H), ...(i < 6 ? [check(i * 24 * H + 60_000, true)] : [])]);
+    const binding = entry(buildBindingPut(bindingInput), hlc(1));
+    const sign = (h: number) => entry(buildMeasureEvent(CK, 'agent-unpark' as never, hlc(1), { by: 'project-session', at: iso(T0 + h), reason: 'The project reported.' }), hlc(h));
+    const state = (day: number, ...more: UnionEntry[]) => foldProjectCheckState([...recs, binding, ...more], CK, cfg, new Date(T0 + day * 24 * H), foldBindingState([binding, ...more]).get(CK)!);
+    const first = sign(6 * 24 * H + H);
+    expect(state(6.5, first)).toMatchObject({ parked: false, breakerTripped: false });
+    const next = attempt(7, 7 * 24 * H - H);
+    expect(state(7, first, ...next)).toMatchObject({ parked: true, breakerTripped: true });
+    expect(state(7, first, ...next, sign(7 * 24 * H - 60_000))).toMatchObject({ parked: false, breakerTripped: false });
   });
   it('attempts older than 7 days fall out of the breaker window', () => {
     const recs: UnionEntry[] = [];

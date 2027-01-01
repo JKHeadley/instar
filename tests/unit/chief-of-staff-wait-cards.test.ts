@@ -418,20 +418,18 @@ describe('Chief of Staff wait cards — close and reopen', () => {
 });
 
 describe('Chief of Staff wait cards — park, confirm while waiting, repair', () => {
-  it('park, then unpark, then wait: the card reopens with a new wait', () => {
+  it('a park leaves the card of a real question open, before and after the unpark', () => {
     const t = rig();
     t.check('waiting-on-user'); t.sync();
     const wc = new ChiefOfStaffWaitCards({ enabled: () => true, board: () => t.svc });
     const parked = (union: typeof t.cos) => new Map([[CK, { ...foldProjectCheckState(union, CK, { checkCadenceHours: 24, maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5 }, new Date(t.now())), parked: true }]]);
     t.check('waiting-on-user', 'still waiting while parked');
-    expect(wc.sync({ union: t.cos, projects: [t.project], states: parked(t.cos) }).closed).toEqual([waitCardId(CK)]);
-    const doneHash = t.card()!.card.materialHash;
+    expect(wc.sync({ union: t.cos, projects: [t.project], states: parked(t.cos) }).closed).toEqual([]);
+    expect(t.card()!.card.done).toBe(false);
     t.add(buildLifecycleEvent(CK, 'unpark', t.bindingHlc, 'owner-tap' as never, new Date(t.now()).toISOString()));
     t.check('waiting-on-user', 'after the unpark');
-    const r = t.sync();
-    expect(r.reopened).toEqual([waitCardId(CK)]);
+    t.sync();
     expect(t.card()!.card.done).toBe(false);
-    expect(t.card()!.card.materialHash).not.toBe(doneHash);
   });
   it('a card finished while the same wait continues is not rewritten on each later check', () => {
     const t = rig();
@@ -477,15 +475,6 @@ describe('Chief of Staff wait cards — fence and a person\'s word', () => {
     expect(t.svc.claimDone({ kind: 'agent' }, id)).toMatchObject({ ok: false, error: 'server-owned-card' });
     expect(t.svc.addEvidence({ kind: 'agent' }, id, { itemId: WAIT_CARD_ITEM, text: 'x' })).toMatchObject({ ok: false, error: 'server-owned-card' });
     expect(t.svc.tap(OWNER, id, { action: 'archive' }).ok).toBe(true);
-  });
-  it('a parked project closes its wait card (its own Needs-you row asks to unpark)', () => {
-    const t = rig();
-    t.check('waiting-on-user'); t.sync();
-    const st = new Map([[CK, { ...foldProjectCheckState(t.cos, CK, { checkCadenceHours: 24, maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5 }, new Date(t.now())), parked: true }]]);
-    t.check('waiting-on-user', 'still waiting');
-    const wc = new ChiefOfStaffWaitCards({ enabled: () => true, board: () => t.svc });
-    const r = wc.sync({ union: t.cos, projects: [t.project], states: st });
-    expect(r.closed).toEqual([waitCardId(CK)]);
   });
 });
 
