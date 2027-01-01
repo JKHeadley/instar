@@ -1,0 +1,87 @@
+{
+  "ts": "2027-01-01T13:36:11.526Z",
+  "slug": "group-marks-that-stay-and-a-fair-count",
+  "headCommit": "1740e1f39b2fb03f05bfe8e7b84cfde7d8e63b65",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SecretSync.ts matches SecretDrop / never-on-disk invariant"
+  ],
+  "belowFloor": true,
+  "files": 1,
+  "loc": 25,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SecretSync.ts"
+    ],
+    "addedLines": 25,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d69ed82cfd1e0fcf0d364a555da04a1b8d935581dea5a99f0d52688074ac233e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No timer or job is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One correction of a receiving side and one repair of a test. The first touches the exchange of saved sign-ins between the computers of one agent, which is the secret store: a received batch can do less than before, no entry is read, printed or sent in a new way, and nothing that was refused is now allowed. The second changes no product code. No message goes to a person.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T13-35-44-551Z-group-marks-that-stay-and-a-fair-count-958e3385.json",
+      "hash": "df0fe83d67a1973aafce0a5fab03506f01b58acd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-marks-that-stay-and-a-fair-count.md",
+      "hash": "835f1516f9e61ceaf12136da476961d0e742f542",
+      "stagedHash": "835f1516f9e61ceaf12136da476961d0e742f542"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 82
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SecretSync.ts",
+        "added": 25,
+        "deleted": 0,
+        "baseBlob": "94f249b048a9965a81f592c916873af7e87189ab",
+        "stagedBlob": "20b50a35312c976ffe547163d3e25d0ec00c6ec6"
+      }
+    ]
+  }
+}

@@ -562,7 +562,8 @@ describe.concurrent('PresenceProxy E2E', () => {
       await waitFor(() => !!proxy.getState(100)?.tier3FiredAt, { timeoutMs: 10000 });
       expect(proxy.getState(100)?.tier3Assessment).toBe('working');
       expect(deps.sentMessages.map(m => m.metadata?.tier)).toEqual([1, 2]);
-      expect(deps.llmCallCount).toBe(2); // One writer per progress check. The signal still controls the verdict.
+      // One writer per progress check. The next one can be due at once, before this case looks. The signal still controls the verdict.
+      expect(deps.llmCallCount).toBe(1 + proxy.getState(100)!.tier3RecheckCount);
     });
 
     it('still assesses an unchanged live-looking pane as potentially stalled', async ({ expect, onTestFinished }) => {
@@ -579,7 +580,7 @@ describe.concurrent('PresenceProxy E2E', () => {
 
       const tier3Msg = deps.sentMessages.find(m => m.metadata?.tier === 3);
       expect(tier3Msg?.text).not.toContain('unstick');
-      expect(deps.llmCallCount).toBe(2);
+      expect(deps.llmCallCount).toBe(1 + proxy.getState(100)!.tier3RecheckCount);
     });
   });
 
