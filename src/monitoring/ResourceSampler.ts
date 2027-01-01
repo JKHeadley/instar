@@ -16,13 +16,15 @@
  *     OS call and DB write is guarded; a failed tick just records nothing and the
  *     next tick retries.
  *   - It never gates, throttles, or reaches back into any runtime flow. It only
- *     reads `ps`/`process.*` and writes the ledger.
+ *     reads process statistics and records samples and internal health events.
  *   - The timer is unref()'d so it can never keep the process alive on its own,
  *     and backs off while the agent is idle (no running sessions) to keep the
  *     idle CPU floor low (Responsible Resource Usage).
  *
  * Spec: docs/specs/per-agent-resource-ledger.md.
  */
+import { totalmem } from 'node:os';
+import { DegradationReporter } from './DegradationReporter.js';
 import { execFile } from 'node:child_process';
 import type { ResourceLedger, ResourceSampleInput } from './ResourceLedger.js';
 
@@ -41,6 +43,7 @@ export interface ResourceSamplerOptions {
   cpuUsageFn?: (previous?: NodeJS.CpuUsage) => NodeJS.CpuUsage;
   /** Test seam: read this process's memory. Defaults to process.memoryUsage. */
   memoryUsageFn?: () => NodeJS.MemoryUsage;
+  totalMemoryFn?: () => number;
   /** Test seam: monotonic clock (ms). Defaults to Date.now. */
   now?: () => number;
   /** Test seam: sample a batch of OS pids. Defaults to a batched `ps` call. */
@@ -63,6 +66,9 @@ export class ResourceSampler {
   ) => Promise<Map<number, { cpuPercent: number; rssBytes: number }>>;
   private readonly onError: (err: unknown) => void;
 
+  private readonly totalMemory: () => number;
+  private firstHigh: { ts: number; heap: number | null } | null = null;
+  private memoryAlertOpen: boolean | undefined;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
   private started = false;
@@ -73,6 +79,7 @@ export class ResourceSampler {
   private lastCpuAtMs: number | null = null;
 
   constructor(opts: ResourceSamplerOptions) {
+    this.totalMemory = opts.totalMemoryFn ?? totalmem;
     this.ledger = opts.ledger;
     this.getSessionPids = opts.getSessionPids;
     this.intervalMs = opts.intervalMs && opts.intervalMs > 0 ? opts.intervalMs : 60_000;
@@ -125,6 +132,45 @@ export class ResourceSampler {
     this.timer = t;
   }
 
+  private observeMemory(ts: number, rss: number, heap: number | null): void {
+    let total = 0;
+    try { total = this.totalMemory(); } catch (err) {
+      // An unavailable host reading breaks the streak but cannot prove recovery.
+      this.onError(err);
+    }
+    const feature = 'ResourceSampler.serverMemory';
+    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(rss) || rss <= 0) {
+      this.firstHigh = null;
+      return;
+    }
+    // Recover an open finding once per boot, only after a usable reading.
+    this.memoryAlertOpen ??= !!DegradationReporter.getInstance().openInternalEvent(feature);
+    const limit = Math.min(8 * 1024 ** 3, total / 3);
+    if (rss <= limit) {
+      this.firstHigh = null;
+      if (this.memoryAlertOpen) DegradationReporter.getInstance().resolveFeature(feature);
+      this.memoryAlertOpen = false;
+      return;
+    }
+    if (!this.firstHigh) {
+      this.firstHigh = { ts, heap };
+      return;
+    }
+    if (this.memoryAlertOpen) return;
+    const first = this.firstHigh;
+    const growth = heap != null && first.heap != null && heap > first.heap
+      ? ` The JavaScript heap grew by ${heap - first.heap} bytes.` : '';
+    const reporter = DegradationReporter.getInstance();
+    reporter.report({
+      feature, internalOnly: true, recordOnly: true,
+      primary: 'Server memory stays within its usual range.',
+      fallback: 'The agent continues to sample memory.',
+      reason: `Server memory is ${rss} bytes and has exceeded ${Math.floor(limit)} bytes since ${new Date(first.ts).toISOString()}.${growth}`,
+      impact: 'Other programs may run short of memory.',
+    });
+    this.memoryAlertOpen = true;
+  }
+
   /** Run one sampling pass. Public for tests. Never throws. */
   async tick(): Promise<void> {
     if (this.running) {
@@ -148,6 +194,11 @@ export class ResourceSampler {
         ownHeap = mem.heapUsed;
       } catch {
         /* memoryUsage failed — record zero rather than skip the whole tick */
+      }
+      try {
+        this.observeMemory(ts, ownRss, ownHeap);
+      } catch (err) {
+        this.onError(err);
       }
       let aggCpu = ownCpuPercent;
       let aggRss = ownRss;
