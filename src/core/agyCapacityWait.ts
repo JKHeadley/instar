@@ -21,6 +21,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFileSync } from './hostSemaphoreCore.js';
 import { SessionCapacityRefusedError } from './sessionCapacityRefusedError.js';
+import { isEngineGuardHooksRefusedError } from './engineGuardHooks.js';
+import { AGY_WORK_HOME_NOT_SIGNED_IN } from '../providers/adapters/antigravity-cli/config.js';
 import type { AgyConversationTarget } from './AgyTopicSessions.js';
 
 /** Interactive: all Antigravity accounts refused, no fallback — hold in the capacity wait. */
@@ -60,6 +62,20 @@ export class AgyJobWalledError extends Error {
     );
     this.name = 'AgyJobWalledError';
   }
+}
+
+/**
+ * Why an Antigravity job was refused BEFORE any process started, or null for every other error.
+ * Only these are safe to answer with a start on another engine: nothing has run yet.
+ */
+export function agyRefusalBeforeStart(err: unknown): string | null {
+  if (!(err instanceof Error)) return null;
+  const code = (err as Error & { code?: string }).code;
+  if (err instanceof AgyJobWalledError) return `${err.code}: ${err.reasons}`.slice(0, 200);
+  if (code === AGY_WORK_HOME_NOT_SIGNED_IN) return code;
+  if (isEngineGuardHooksRefusedError(err)) return 'antigravity-guard-hook-refused';
+  if (err.message.startsWith('No binary path available')) return 'antigravity-binary-missing';
+  return null;
 }
 
 /** "3:40 PM", or "Tue 3:40 PM" when the reset is not today (machine local time). */

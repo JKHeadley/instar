@@ -15,7 +15,7 @@ review-completed-at: "2026-12-02T07:28:19.176Z"
 review-report: "docs/specs/reports/antigravity-ai-pro-lane-convergence.md"
 approved: true
 approved-by: "echo (agent), 2026-12-01 23:30 PST, after reading the convergence report; Approval Only Where Required: the spec amends neither the constitution nor a CODEOWNERS path; scope from Justin 19:57/20:50/20:53/21:02/21:05 in topic 145625"
-related-work-review-sha256: 75fcc3dab95caf13d04e5b2c0a988ececc4278716f492446e3d4cd911e6509a3
+related-work-review-sha256: ec9454fa71ed63c008d59af277bb496dd9c4a7636929ed08d1ae7375bd894b41
 cross-model-review: "codex-cli:gpt-6.2-astra"
 ---
 
@@ -201,7 +201,8 @@ autonomous Instar work" (`docs/specs/gemini-payg-metered-lane.md`, rule 2, and l
 |---|---|---|
 | `agy` 1.5.21 installs from the Homebrew cask, signed "Developer ID Application: Google LLC (EQHXZ8M8AV)"; the cask wrapper sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` | VERIFIED | `codesign -dv`, cask wrapper, 2026-12-01 |
 | First launch of a freshly installed (quarantined) binary blocks at `_dyld_start` on a GUI Gatekeeper dialog, with zero output, until "Open" is clicked; afterwards launches normally | VERIFIED | process sample + screenshot, 2026-12-01 |
-| With `HOME=<dir>` the login is written to `<dir>/.gemini/antigravity-cli/antigravity-oauth-token` (mode 0600, 586 bytes) and `<dir>/Library/Application Support/antigravity/credential-user-scope`; no Keychain item is created | VERIFIED (macOS) | file listing + `security find-generic-password`, 2026-12-01 |
+| With `HOME=<dir>` the login is written to `<dir>/.gemini/antigravity-cli/antigravity-oauth-token` (mode 0600, 586 bytes) and `<dir>/Library/Application Support/antigravity/credential-user-scope`; no Keychain item was created in that probe. `agy` tries the Keychain by default (seen 2026-12-22), then falls back to the file. Instar does not force this; on the Studio the start file named in `antigravityCliPath` forces file storage | VERIFIED (macOS) | file listing + `security find-generic-password`, 2026-12-01 |
+| ACP, the editor protocol Google names as a supported way in, is a candidate second route beside `agy -p` | CANDIDATE, not tested | note after a video, 2026-12-10 |
 | Sign-in flow: "Google OAuth" → browser consent as the chosen account → `antigravity.google/oauth-callback` shows a one-time code → pasted into the CLI | VERIFIED | this session |
 | `agy models` lists 20 models incl. `gemini-4-neon-{low,medium,high,xhigh}`, `gemini-4-hydrogen-*`, `gemini-4-carbon-*`, `claude-opus-5-5-*`, `claude-sonnet-5-5-*`; it is a model-list call and spends no quota | VERIFIED | this session |
 | `agy -p ... --output-format json` returns `{conversation_id,status,response,structured_output?,duration_seconds,num_turns,usage{...}}`; `stream-json` emits `init`, `step_update` (×N), `result` | VERIFIED (SUCCESS case) | this session |
@@ -741,6 +742,13 @@ and the run record, completion audit, supervision tier and catch-up policy are t
 own. A job that cannot run on Antigravity (§3.2, §6.4) falls back under the §6.4 rule; the run
 is labelled with the framework that actually ran and the reason is booked. With no fallback
 engine, the job follows its own `catchUpPolicy` (D8).
+
+**A job that names Antigravity by hand** (added 2027-01-01, after this spec's review)
+follows `job-model-routing.md` §5.2a: refused before the start, it runs once on its usual
+engine and model instead of under the §6.4 rule. For such a job the full answer is kept
+before the run's private folder is removed, unless the result was discarded. For every
+job, an empty answer, a denied action or output that cannot be read is booked as a
+failure, even when `agy` exits with 0.
 
 ### 4.3 Review lane
 
@@ -1397,8 +1405,8 @@ Claude, Codex or Gemini CLI never returns an Antigravity row, and a unit test as
 On an agent whose only engine is Antigravity, a full wall means no AI-answering session until a
 reset: a recorded limit (§1a). The wall behaves at parity with a Claude or Codex wall (D103).
 
-- **Floor unmet, respawn deferred.** The wall is booked as the reachability floor unmet, with
-  the session respawn **deferred**: no respawn loop against a wall. The bounded heartbeat is
+- **Floor unmet, respawn waits.** The wall is booked as the reachability floor unmet, with
+  the session respawn **waiting for the lift**: no respawn loop against a wall. The bounded heartbeat is
   the early-lift check: the CLI `/usage` cadence and `resetsAt` (§6.4).
 - **What still answers:** the deterministic floor, meaning the lifeline process,
   `ColdStartFallbackReply` and the deterministic lifeline commands, which include wall status,
@@ -1591,7 +1599,7 @@ the owner's own Antigravity tools. That is the owner's decision (FD-11).
 | Canary missing, inconclusive or failed | §4.3 | review uses the next door; a missing record retried on the next reader tick with room; inconclusive or fail retried daily and after a version change (D65); repair queue on fail |
 | Canary shows the external fetch open | §4.3 item (e) | review uses the next door, no payload sent to `agy`; re-tested at record expiry or a version change (D80) |
 | Review leaves runtime state in the tool-less home (any exit, including a crash or kill) | the cleanup on every exit path, plus the boot and daily sweep (§3.1, D73, D86) | conversation `.db`, `brain/<uuid>` and `implicit/` entries removed; `history.jsonl` trimmed; orphaned `review-work/*` removed |
-| Every account walled on an Antigravity-only agent | §6.4 wall; capacity wait | floor unmet with respawn deferred; early-lift check as the heartbeat; deterministic lifeline floor answers; held messages replayed on lift (§6.4a, D92, D93) |
+| Every account walled on an Antigravity-only agent | §6.4 wall; capacity wait | floor unmet, respawn waits for the lift; early-lift check as the heartbeat; deterministic lifeline floor answers; held messages replayed on lift (§6.4a, D92, D93) |
 | Override unverified, balance above 0 (or never read) | §3.2 no-spend floor (D117–D120) | account refused in every lane, other accounts or engines serve; the verification runs at the next reader-confirmed wall under the standing grant, else one Face ID owner card; Needs-you says why the account is off |
 | Instruction file found when recording the tool-less manifest | §3.2 config gate (D84) | not recorded; drift to the repair queue |
 | Internal key free-tier verification lapsed | §5.3 daily (lease holder) and 429-triggered re-check | deterministic floor; re-verify through the repair queue |
@@ -2170,7 +2178,7 @@ lines of rounds 8–11 (P8–P25) are applied in the sections they name; the fin
 | Rollback holds never edit tracked or replicated stores (§9) | invariant | basis: irreversible-consequence; evidence: an edit syncs to peers on the new release and changes their engines (I7-1, I7-2) |
 | Gating calls are never shed; a 429-refused gating call swaps or fails closed (§5.3) | invariant | basis: irreversible-consequence; evidence: a message or action let past a skipped gate cannot be recalled (D96, D104) |
 | The outbound gate is always built; with no provider it runs advisory, B15 still blocking (§5.3) | invariant | basis: external-constraint; evidence: operator ruling 2026-09-17, delivery outranks gate strictness; the no-provider state is permanent (D95, D107) |
-| Full-wall reachability: floor unmet with respawn deferred, lifeline floor answers, deterministic notice funnel, one engine offer, no credit option (§6.4a) | invariant | basis: external-constraint; evidence: clause 6 bars `agy` as the internal model, D8 bars Claude unless enabled, D60 consent covers internal checks only (§1a, D93, D103) |
+| Full-wall reachability: floor unmet, respawn waits for the lift, lifeline floor answers, deterministic notice funnel, one engine offer, no credit option (§6.4a) | invariant | basis: external-constraint; evidence: clause 6 bars `agy` as the internal model, D8 bars Claude unless enabled, D60 consent covers internal checks only (§1a, D93, D103) |
 | Placement and admission (§6.4) | judgment-candidate | floor: known evidence first, the wall, reservations, the D115/D123 share, stale-peer margins, suspect readings unknown, the flapping brake; arbiter: the agent, from §6.5 figures |
 | Reserve 20 %/15 %, time-scaled, one agent-wide value, 50 % clamp (§6.4) | judgment-candidate | floor: never admitted past the wall; lane `session` may use the reserve; arbiter: the agent, with a logged reason (D97 trigger) |
 | Reservation estimates: seeds, then the 75th percentile (§6.4) | judgment-candidate | floor: the wall; arbiter: the agent |
