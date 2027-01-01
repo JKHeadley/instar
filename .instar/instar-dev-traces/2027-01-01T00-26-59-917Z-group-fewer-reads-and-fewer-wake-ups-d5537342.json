@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-fewer-reads-and-fewer-wake-ups",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T00:26:59.917Z",
+  "artifactPath": "upgrades/side-effects/group-fewer-reads-and-fewer-wake-ups.md",
+  "artifactSha256": "876081b9e3b1f6a2a7bc2431773c15fe14a931213230658b7e6c0315e63aac6e",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/types.ts",
+    "src/monitoring/OrphanedWorkSentinel.ts",
+    "src/monitoring/agentWorktreeEvaluationJob.ts",
+    "src/monitoring/contextLayers/LayerStore.ts",
+    "src/monitoring/contextLayers/chunkLookup.ts",
+    "src/monitoring/orphanedWorkGit.ts",
+    "src/server/routes.ts",
+    "tests/e2e/orphaned-work-lifecycle.test.ts",
+    "tests/e2e/project-roster-inventory-alive.test.ts",
+    "tests/integration/orphaned-work-routes.test.ts",
+    "tests/unit/context-layer-chunks.test.ts",
+    "tests/unit/orphanedWorkGit.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two small corrections. One answers a second question from a memory the store already has, and the file on the disk decides when it is read again. The other lets an existing setting choose a local list alone; it is off by default. No access token is read, nothing is deleted, and nobody gets a new authority.",
+  "eli16Path": "upgrades/side-effects/fewer-reads-and-fewer-wake-ups.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-fewer-reads-and-fewer-wake-ups.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "027f8dab08073e249f041ddf1367a5f9ff7f519615e1ef05d5116f7fc2b0ef7f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T00:27:00.629Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One memory and one choice."
+  }
+}

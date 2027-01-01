@@ -1,0 +1,141 @@
+{
+  "ts": "2027-01-01T00:27:22.765Z",
+  "slug": "group-fewer-reads-and-fewer-wake-ups",
+  "headCommit": "501c618b6c2da46ff46caf5c0636ae060563330e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 199,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/types.ts",
+      "src/monitoring/OrphanedWorkSentinel.ts",
+      "src/monitoring/agentWorktreeEvaluationJob.ts",
+      "src/monitoring/contextLayers/LayerStore.ts",
+      "src/monitoring/contextLayers/chunkLookup.ts",
+      "src/monitoring/orphanedWorkGit.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 162,
+    "deletedLines": 37
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "027f8dab08073e249f041ddf1367a5f9ff7f519615e1ef05d5116f7fc2b0ef7f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One memory and one choice."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two small corrections. One answers a second question from a memory the store already has, and the file on the disk decides when it is read again. The other lets an existing setting choose a local list alone; it is off by default. No access token is read, nothing is deleted, and nobody gets a new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T00-26-59-917Z-group-fewer-reads-and-fewer-wake-ups-d5537342.json",
+      "hash": "87f1c315e41315d771783cfbf7bd08bae741ab8c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-fewer-reads-and-fewer-wake-ups.md",
+      "hash": "deddfbf831ca20c84e195f3cd088ac1f1da94634",
+      "stagedHash": "deddfbf831ca20c84e195f3cd088ac1f1da94634"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 67
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "da4c95fcd11235f504141b0ed179601a577bd63f",
+        "stagedBlob": "48548c9023bb3493a8f571162bcf818fdd83a95d"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "fc01345fa954298ce17a22581dc2ef852a670d4c",
+        "stagedBlob": "6a94ebb171feaf0da70583af5d8bb6e6e151a7c5"
+      },
+      {
+        "path": "src/monitoring/OrphanedWorkSentinel.ts",
+        "added": 27,
+        "deleted": 7,
+        "baseBlob": "97649c963d4a5242381b88bb536e0018e96646e0",
+        "stagedBlob": "de506aae4f1a42db6a2b9554b1c46530f68d6b28"
+      },
+      {
+        "path": "src/monitoring/agentWorktreeEvaluationJob.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "7b20a170ebbf7c1d6e39e0a610885c7d85ee95be",
+        "stagedBlob": "4f01b1fc798eda0e53023079559239454af8201f"
+      },
+      {
+        "path": "src/monitoring/contextLayers/LayerStore.ts",
+        "added": 26,
+        "deleted": 3,
+        "baseBlob": "1329f390df7bbe874894c8401c1fb31abe4c0e3c",
+        "stagedBlob": "4a28096bcdd17aff9bf7b655d7f67ed80a28e373"
+      },
+      {
+        "path": "src/monitoring/contextLayers/chunkLookup.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "3f08a108d2e3701d8a948e522dcb5fc299aa3d63",
+        "stagedBlob": "5486da631479c9ba5637f804fe53afcc3522d1cb"
+      },
+      {
+        "path": "src/monitoring/orphanedWorkGit.ts",
+        "added": 80,
+        "deleted": 17,
+        "baseBlob": "cfa0238f0647b2fbf4c0c77718593443fbda8b92",
+        "stagedBlob": "ef7c7b4c6e8074037a68cf6c9a777c0c88c13f9b"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "8a6968f849679e5cdb50838492124ca384b077ea",
+        "stagedBlob": "1c6f09a9b66ee61647876a71f8baf0e70f57056b"
+      }
+    ]
+  }
+}

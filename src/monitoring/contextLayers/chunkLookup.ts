@@ -103,6 +103,21 @@ export function newestClosedChunk(store: Pick<LayerStore, 'keys' | 'read'>, topi
   return null;
 }
 
+/**
+ * One answer per key for everything that is asked in the same turn. The projects read asks for a conversation's work twice
+ * per row, for its state and for its line; the next request asks anew.
+ */
+export function oncePerTurn<K, T>(find: (key: K) => T): (key: K) => T {
+  const seen = new Map<K, T>();
+  return (key) => {
+    if (seen.has(key)) return seen.get(key)!;
+    const found = find(key);
+    if (!seen.size) queueMicrotask(() => seen.clear());
+    seen.set(key, found);
+    return found;
+  };
+}
+
 /** One record (a chunk key, or a C2 range id), with its spans' states; null when absent. */
 export function readChunk(store: LayerStore, archive: TranscriptArchive, topicKey: string, key: string): { record: StoredRecord; summary: ChunkListItem; truncated: boolean } | null {
   const rec = store.read(topicKey, 'chunk', key) ?? store.read(topicKey, 'c2', key);

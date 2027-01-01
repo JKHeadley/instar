@@ -49,7 +49,7 @@ import { FollowMeCompletionWatcher, type FollowMeCompletionSnapshot } from '../c
 import { recordPostCompact } from '../monitoring/PostCompactStore.js';
 import { pressTargetRefusal, pressTopicKey } from '../monitoring/syntheticPress.js';
 import { collectAgentLiveSecrets } from '../monitoring/contextLayers/liveSecrets.js';
-import { listChunks, newestClosedChunk, readChunk, isSafeChunkTopic, isSafeChunkKey } from '../monitoring/contextLayers/chunkLookup.js';
+import { listChunks, newestClosedChunk, oncePerTurn, readChunk, isSafeChunkTopic, isSafeChunkKey } from '../monitoring/contextLayers/chunkLookup.js';
 import { userCorpusView } from '../monitoring/contextLayers/userCorpus.js';
 import { anchorLedgerView } from '../monitoring/contextLayers/anchorLedger.js';
 import { standingPacketView } from '../monitoring/contextLayers/standingPacket.js';
@@ -3902,8 +3902,8 @@ export function createRoutes(ctx: RouteContext): Router {
       },
     }),
     // What each conversation last worked on, and what it is on now.
-    newestSummary: (id) => { const store = ownersLayers(id); return store && newestClosedChunk(store, String(id)); },
-    currentWork: (id) => ownersLayers(id)?.read(String(id), 'h1', 'current') ?? null,
+    newestSummary: oncePerTurn((id: number) => { const store = ownersLayers(id); return store && newestClosedChunk(store, String(id)); }),
+    currentWork: oncePerTurn((id: number) => ownersLayers(id)?.read(String(id), 'h1', 'current') ?? null),
     // Every card, no lane cut: a card past the board page's cut must still appear under its project.
     boardFor: (req) => (workBoardReadAs ? workBoardReadAs(req, { full: true }) : { status: 503, body: { error: 'work-board-starting' } }),
     bearerOk: (req) => bearerMatches(req, ctx.config.authToken),
