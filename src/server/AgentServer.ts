@@ -190,7 +190,6 @@ import type { TelegraphService } from '../publishing/TelegraphService.js';
 import type { PrivateViewer } from '../publishing/PrivateViewer.js';
 import type { TunnelManager } from '../tunnel/TunnelManager.js';
 import type { EvolutionManager } from '../core/EvolutionManager.js';
-import { UndatedActionResurfacer, resolveUndatedActionStateAuthority } from '../monitoring/UndatedActionResurfacer.js';
 import type { SessionWatchdog } from '../monitoring/SessionWatchdog.js';
 import type { StallTriageNurse } from '../monitoring/StallTriageNurse.js';
 import type { MultiMachineCoordinator } from '../core/MultiMachineCoordinator.js';
@@ -1176,7 +1175,6 @@ export class AgentServer {
   private usagePuller: import('../monitoring/UsagePoolPuller.js').UsagePoolPuller | null = null;
   private usageRouteDeps: import('./usageRoutes.js').UsageRouteDeps | null = null;
   private featureMetricsLedger: FeatureMetricsLedger | null = null;
-  private undatedActionResurfacer: UndatedActionResurfacer | null = null;
   private blockerLifecycleService: BlockerLifecycleService | null = null;
   /** Benchmark-Divergence Detector analyzer (benchmark-divergence-detector FD8) — null when the ledger failed. */
   private benchmarkDivergenceAnalyzer: BenchmarkDivergenceAnalyzer | null = null;
@@ -4688,67 +4686,6 @@ export class AgentServer {
       this.meteredLaneRuntime = null;
     }
 
-    // Close-the-Loop action reach: the dated overdue checker cannot see pending
-    // high/critical actions without dueBy. Construct the complementary bounded
-    // resurfacer against the REAL EvolutionManager + Attention queue after the
-    // metrics ledger, so even the immediate dry-run pass is observable. The
-    // development agent is the soak surface; fleet agents stay dark.
-    const undatedCfg = options.config.evolutionActions?.undatedResurfacer;
-    if (
-      options.evolution &&
-      options.telegram &&
-      options.config.stateDir &&
-      resolveDevAgentGate(undatedCfg?.enabled, options.config)
-    ) {
-      try {
-        this.undatedActionResurfacer = new UndatedActionResurfacer(
-          {
-            enabled: true,
-            dryRun: undatedCfg?.dryRun !== false,
-            runIntervalMs: undatedCfg?.runIntervalMs,
-            cooldownMs: undatedCfg?.cooldownMs,
-            maxHighAgeMs: undatedCfg?.maxHighAgeMs,
-            maxRaises: undatedCfg?.maxRaises,
-            dispositionThreshold: undatedCfg?.dispositionThreshold,
-            maxLedgerBytes: undatedCfg?.maxLedgerBytes,
-          },
-          {
-            stateDir: options.config.stateDir,
-            listActions: () => options.evolution!.listActions(),
-            emitAttention: (item) => options.telegram!.createAttentionItem(item),
-            holdsLease: () => options.coordinator?.enabled ? options.coordinator.holdsLease() : true,
-            stateAuthority: () => {
-              if (!options.coordinator?.enabled) {
-                return {
-                  mode: 'single-machine' as const,
-                  selfMachineId: options.meshSelfId ?? 'single-machine',
-                  ownerMachineId: options.meshSelfId ?? 'single-machine',
-                  ownsState: true,
-                  agreement: 'single-machine' as const,
-                };
-              }
-              const selfMachineId = options.meshSelfId ?? 'unknown';
-              const pool = options.machinePoolRegistry?.getCapacities() ?? [];
-              return resolveUndatedActionStateAuthority(
-                selfMachineId,
-                undatedCfg?.stateOwnerMachineId,
-                pool.map((machine) => ({
-                  machineId: machine.machineId,
-                  online: machine.online,
-                  proposedOwnerMachineId: machine.seamlessnessFlags?.undatedActionStateOwnerMachineId,
-                })),
-              );
-            },
-            recordMetric: (outcome, verdictId) => this.featureMetricsLedger?.recordEvent('undated-action-resurfacer', outcome, verdictId),
-          },
-        );
-        this.undatedActionResurfacer.start();
-      } catch (err) { // @silent-fallback-ok: warning + null make the authenticated status route return an honest unavailable posture.
-        console.warn('[instar] undated-action-resurfacer init failed (non-fatal):', err);
-        this.undatedActionResurfacer = null;
-      }
-    }
-
     // The tracker owns state. This service only observes acknowledged post-commit events.
     const ledgerEnabled = options.config.monitoring?.blockerLifecycleLedger?.enabled ?? true;
     if (options.commitmentTracker && options.config.stateDir && ledgerEnabled) {
@@ -7352,7 +7289,6 @@ export class AgentServer {
       systemDocumentLink: (id: string) => this.systemDocumentLink(id),
       tunnel: options.tunnel ?? null,
       evolution: options.evolution ?? null,
-      undatedActionResurfacer: this.undatedActionResurfacer,
       watchdog: options.watchdog ?? null,
       triageNurse: options.triageNurse ?? null,
       topicMemory: options.topicMemory ?? null,
@@ -10872,6 +10808,7 @@ export class AgentServer {
         },
         devicesOf: (personKey) => (pairing?.devices.list() ?? []).filter((d) => d.status === 'active' && (d.userId ?? 'owner') === personKey).map((d) => ({ deviceId: d.id, appBuild: (d as { appBuild?: string }).appBuild ?? null })),
         sessions,
+        evolution: options.evolution ?? undefined,
         chiefOfStaffSession: () => { const t = cosTopic(); return t ? sessionForKey(`telegram:${t}`) : null; },
         chiefOfStaffChat: () => { const t = cosTopic(); return t ? `telegram:${t}` : null; },
       });
@@ -11744,8 +11681,6 @@ export class AgentServer {
       catch (error) { console.warn('[subscription-login-ledger] clean stop failed:', error); }
       this.subscriptionLoginLedger = null;
     }
-    try { this.undatedActionResurfacer?.stop(); } catch { /* @silent-fallback-ok: shutdown continues after a timer-cleanup fault */ }
-    this.undatedActionResurfacer = null;
     if (this.claimObservationHousekeeperTimer) {
       clearInterval(this.claimObservationHousekeeperTimer);
       this.claimObservationHousekeeperTimer = null;
