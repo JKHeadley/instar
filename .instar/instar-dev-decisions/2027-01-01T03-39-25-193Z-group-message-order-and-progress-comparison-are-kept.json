@@ -1,0 +1,141 @@
+{
+  "ts": "2027-01-01T03:39:25.193Z",
+  "slug": "group-message-order-and-progress-comparison-are-kept",
+  "headCommit": "7f816cf3aaebcdd05ab3df7faa213771f32c4d28",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 77,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChiefOfStaffStore.ts",
+      "src/core/ForwardedTopicContext.ts",
+      "src/core/WrittenProjectChoice.ts",
+      "src/core/topicMessageOrder.ts",
+      "src/memory/TopicMemory.ts",
+      "src/monitoring/contextLayers/chunkBuilder.ts",
+      "src/monitoring/contextLayers/h3Builder.ts",
+      "src/monitoring/contextLayers/layerCaptureWiring.ts"
+    ],
+    "addedLines": 56,
+    "deletedLines": 21
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9db74555ef755533b696819e6201156d98c3a77e9a1d24dc7091a1261fd23eca",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Two places that read existing records choose the right one."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two small corrections of reading. One decides which of two messages of a conversation came later, the other which earlier attempt the progress of a project is compared with. Both only read records that exist already. No secret store is touched, no message is sent or deleted, and nobody gets a new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T03-39-03-881Z-group-message-order-and-progress-comparison-are-kept-264192c0.json",
+      "hash": "c3e774f1fbb4d8122749114de50bfacb6fecc30a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-message-order-and-progress-comparison-are-kept.md",
+      "hash": "b6481be602e21f50e1931f613b6ad7564474282f",
+      "stagedHash": "b6481be602e21f50e1931f613b6ad7564474282f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 87
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "c0cc668e8c8006e88c6d63e7a9bfe8ea309746b6",
+        "stagedBlob": "20eb319f263061c64a0e3c3d61cedd656b91261d"
+      },
+      {
+        "path": "src/core/ForwardedTopicContext.ts",
+        "added": 8,
+        "deleted": 5,
+        "baseBlob": "49aa18a8207b048531b855f195224e0cdd1bc485",
+        "stagedBlob": "ed2033d740ef86a464feece435ca3c18f893a760"
+      },
+      {
+        "path": "src/core/WrittenProjectChoice.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "998be4defb893bdb317fab4337589e480b01773d",
+        "stagedBlob": "8bfbd3175e16afd504e495816a86dc8a2d21f076"
+      },
+      {
+        "path": "src/core/topicMessageOrder.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "75fd70542e0db90a3ff19da22ef68fc0da05f092"
+      },
+      {
+        "path": "src/memory/TopicMemory.ts",
+        "added": 13,
+        "deleted": 3,
+        "baseBlob": "e416c6b15a124543eec916760738fdb46d1b2dc6",
+        "stagedBlob": "15a2fbd748ba4d32c0f8787915884145d2e8199a"
+      },
+      {
+        "path": "src/monitoring/contextLayers/chunkBuilder.ts",
+        "added": 6,
+        "deleted": 7,
+        "baseBlob": "d28c670d74062ea7b097c277f3638c8fad9a901d",
+        "stagedBlob": "efa01cdcbd850e503e50d7f31df4543586e4c1ac"
+      },
+      {
+        "path": "src/monitoring/contextLayers/h3Builder.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "99d99980845f2ade03863c07213f2d49b4eda20d",
+        "stagedBlob": "67e33ff14b2ab2da970f84b3cfbe93c9510b082d"
+      },
+      {
+        "path": "src/monitoring/contextLayers/layerCaptureWiring.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "5fc790cf4b95f049b94f44ba0e90c002e182d270",
+        "stagedBlob": "effa07d53402ba814823b59182615c7f3ff34104"
+      }
+    ]
+  }
+}

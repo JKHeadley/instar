@@ -98,6 +98,13 @@ describe('selectH3Inputs — the bounded selection (§6.5)', () => {
     expect(sel.substantive).toBe(7);
   });
 
+  it('the last message is the last in the story, not the one with the highest number', () => {
+    const s = store();
+    chunk(s, 1, { ids: [10, 4_600_000_000_000_000] }); // the second was typed in the app
+    chunk(s, 2, { ids: [20, 30] });
+    expect(selectH3Inputs(s, T).lastMessageId).toBe(30);
+  });
+
   it('under a tight budget, older ranges are read through C2 and the oldest are left out — never the open chunks, and it says so in-band', () => {
     const s = store();
     for (let i = 1; i <= 9; i++) chunk(s, i, { rangeId: `r-${Math.floor((i - 1) / 3) * 3 + 1}-${Math.floor((i - 1) / 3) * 3 + 3}`, words: 200 });
@@ -126,6 +133,25 @@ describe('selectH3Inputs — the bounded selection (§6.5)', () => {
     expect(r.disclosure).toContain('left out over the');
     expect(r.disclosure).toContain('input ceiling');
     expect(r.tokens).toBeLessThanOrEqual(r.budgetTokens);
+  });
+
+  it('a Telegram phase boundary excludes an earlier app chunk', () => {
+    const s = store();
+    chunk(s, 1, { rangeId: 'r-1-2', ids: [2 ** 52] });
+    chunk(s, 2, { rangeId: 'r-1-2', ids: [20] });
+    range(s, 1, 2);
+    const floor = (id: number) => selectH3Inputs(s, T, { phaseBoundaryMessageId: id }).floor.map((b) => b.key);
+    expect(floor(20)).toEqual(['s2']);
+    expect(floor(21)).toEqual(['s1']); // Unknown boundary keeps the numeric fallback.
+  });
+
+  it('an app phase boundary includes later Telegram chunks', () => {
+    const s = store();
+    chunk(s, 1, { rangeId: 'r-1-2', ids: [2 ** 52] });
+    chunk(s, 2, { rangeId: 'r-1-2', ids: [20] });
+    range(s, 1, 2);
+    const sel = selectH3Inputs(s, T, { phaseBoundaryMessageId: 2 ** 52 });
+    expect(sel.floor.map((b) => b.key)).toEqual(['s1', 's2']);
   });
 
   it('chunks referenced by the current phase are floor even inside a range; with no phase they are not', () => {
