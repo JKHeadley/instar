@@ -18,7 +18,9 @@ describe('security preflight scheduler wiring', () => {
     expect(await r.scheduler.triggerJob('security-review', 'fixture')).toBe('triggered');
     await r.untilEvent('security_review_preflight'); expect(capture).toHaveBeenCalledTimes(1); expect(r.packets()).toHaveLength(1);
     const p = r.packets()[0]; expect(verifyPacketSource(p.sources[3])!.toString()).toBe(r.sessions._lastSpawnArgs!.prompt);
-    expect(r.sessions._lastSpawnArgs!.prompt).toBe(expected); expect(p.binding.sessionId).toBe(r.sessions._sessions[1].id);
+    // The record of the previous run is the only part that may differ between two runs of one job.
+    const withoutRecord = (text: string) => text.replace(/\[CONTINUITY FROM PREVIOUS EXECUTION\][\s\S]*?\[END CONTINUITY\]\n\n/, '');
+    expect(withoutRecord(r.sessions._lastSpawnArgs!.prompt)).toBe(withoutRecord(expected)); expect(p.binding.sessionId).toBe(r.sessions._sessions[1].id);
     expect(r.sessions._lastSpawnArgs!.model).toBe('opus'); expect(r.sessions._spawnCount).toBe(2);
   });
   it('an unavailable source leaves normal review pending and reports no private content', async () => {

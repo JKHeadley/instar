@@ -19,6 +19,7 @@ describe('the saved next time after the check before a job', () => {
   afterEach(() => {
     scheduler?.stop();
     project.cleanup();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -34,7 +35,7 @@ describe('the saved next time after the check before a job', () => {
     };
     project.state.saveJobState(saved);
     scheduler = new JobScheduler({
-      jobsFile: createSampleJobsFile(project.stateDir, [job]), enabled: true, maxParallelJobs: 1, gateRetries: 1, gateRetryDelayMs: 0,
+      port: 4321, jobsFile: createSampleJobsFile(project.stateDir, [job]), enabled: true, maxParallelJobs: 1, gateRetries: 1, gateRetryDelayMs: 0,
       quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 },
     }, createMockSessionManager() as never, project.state, project.stateDir);
     scheduler.start();
@@ -93,5 +94,61 @@ describe('the saved next time after the check before a job', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(project.state, 'saveJobState').mockImplementation(() => { throw new Error('made-up disk error'); });
     expect(await scheduler.triggerJob(SLUG, 'test')).toBe('skipped');
+  }, 20_000);
+
+  const local = 'http://localhost:4321/pond';
+  it.each([
+    ['unauthorized', local, 401], ['forbidden', local, 403], ['absent', local, 404],
+    ['internal error', local, 500], ['recovered', local, 200], ['starting', local, 503], ['busy', local, 503],
+    ['not JSON', local, 503], ['no reply', local, 0], ['timeout', local, -1],
+    ['health', 'http://localhost:4321/health?full=1', 503],
+    ['two addresses', local + ' ' + local, 503], ['another server', 'http://example.invalid/pond', 503],
+    ['another port', 'http://localhost:4322/pond', 503],
+  ])('a broken check still counts toward an alarm for %s', async (fault, address, status) => {
+    const probe = vi.fn(async () => {
+      if (Number(status) <= 0) throw new Error(String(fault));
+      const headers = new Headers({ 'content-type': 'application/json' });
+      if (fault === 'busy') headers.set('Retry-After', '10');
+      if (fault === 'starting') headers.set('x-instar-boot-state', 'starting');
+      return new Response(fault === 'not JSON' ? 'unavailable' : '{}', { status: Number(status), headers });
+    });
+    const saved = start(`: ${address}; exit 22`);
+    vi.stubGlobal('fetch', probe);
+    const alarm = vi.spyOn(scheduler as any, 'raiseContinuityAlert').mockImplementation(() => {});
+    project.state.set('job-silence-' + SLUG, { count: 2 });
+    await runCheck();
+    expect(alarm).toHaveBeenCalledOnce();
+    expect(now()).toEqual(saved);
+    expect(project.state.get('job-silence-' + SLUG)).toMatchObject({ count: 3 });
+    if (address !== local) expect(probe).not.toHaveBeenCalled();
+  }, 20_000);
+
+  it('records a switched-off part once after the last gate attempt', async () => {
+    const saved = start(': http://127.0.0.1:$INSTAR_PORT/pond; echo busy >&2; exit 22', {
+      lastResult: 'failure', consecutiveFailures: 1, lastError: 'Earlier problem',
+    });
+    const probe = vi.fn(async () => Response.json({ error: 'off' }, { status: 503 }));
+    vi.stubGlobal('fetch', probe);
+    project.state.set('job-silence-' + SLUG, { count: 2 });
+    await scheduler.triggerJob(SLUG, 'test');
+    expect(probe).toHaveBeenCalledOnce();
+    expect(project.state.get('job-silence-' + SLUG)).toBeFalsy();
+    expect(now()).toEqual({ ...saved, nextScheduled: regular() });
+    expect(now().pendingRetry).toBeUndefined();
+    expect(scheduler.getSkipLedger().getSkips({ slug: SLUG })).toMatchObject([{ reason: 'part-off', noWork: true }]);
+    scheduler.getJobs()[0].gate = 'exit 1';
+    await runCheck();
+    expect(now()).toEqual({ ...saved, nextScheduled: regular() });
+  }, 20_000);
+
+  it('does not invent a time or a result when the part is off before the first run', async () => {
+    start(': http://localhost:4321/pond; exit 22', {
+      firstSeenAt: new Date().toISOString(), lastRun: undefined, lastResult: undefined, nextScheduled: undefined, lastHandoff: undefined,
+    });
+    const before = now();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status: 503 })));
+    await runCheck();
+    expect(now()).toEqual(before);
+    expect(now().nextScheduled).toBeUndefined();
   }, 20_000);
 });

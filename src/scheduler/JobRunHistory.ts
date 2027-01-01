@@ -779,6 +779,19 @@ export class JobRunHistory {
     this.appendLine(updated);
   }
 
+  /** The prompt needs the last finished job, even if only an older run left notes. */
+  lastFinishedRun(slug: string): JobRun | undefined {
+    const { rows } = this.select({ slug, excludeSideRuns: true }, 1, run => run.result !== 'pending');
+    // Equal start times keep file order. On a tie take the later entry.
+    let last: JobRun | undefined;
+    for (const row of rows) {
+      const end = row.completedAt ?? row.startedAt;
+      if (!last || end > (last.completedAt ?? last.startedAt)
+        || (end === (last.completedAt ?? last.startedAt) && row.startedAt >= last.startedAt)) last = row;
+    }
+    return last;
+  }
+
   /**
    * Get the most recent handoff notes for a job slug.
    * Returns notes from the last completed execution that left handoff data, or
@@ -795,7 +808,7 @@ export class JobRunHistory {
     // Reverse so we check most recently appended first
     for (let i = deduped.length - 1; i >= 0; i--) {
       const run = deduped[i];
-      if (run.slug === slug && typeof run.handoffNotes === 'string' && run.result !== 'pending') {
+      if (run.slug === slug && !isSideRun(run) && typeof run.handoffNotes === 'string' && run.result !== 'pending') {
         return noteOf(run);
       }
     }
@@ -857,7 +870,7 @@ export class JobRunHistory {
       job.runs.delete(row.runId);
       job.runs.set(row.runId, row);
       if (job.runs.size > 4 * OLD_ROWS_PER_JOB) job.runs = new Map([...job.runs.values()].sort(newestFirst).slice(0, OLD_ROWS_PER_JOB).map((r) => [r.runId, r]));
-      if (typeof row.handoffNotes === 'string' && row.result !== 'pending' && (!job.note || row.startedAt >= job.note.startedAt)) job.note = row;
+      if (typeof row.handoffNotes === 'string' && !isSideRun(row) && row.result !== 'pending' && (!job.note || row.startedAt >= job.note.startedAt)) job.note = row;
     });
     if (!ok) return null;
     this.old = {
