@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-owner-choice-for-selected-pictures",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T02:40:34.484Z",
+  "artifactPath": "upgrades/side-effects/group-owner-choice-for-selected-pictures.md",
+  "artifactSha256": "3cec4244169569d8007756d044f7a3419e39ec13b5f2dfc1eb8a576c70d594c7",
+  "coveredFiles": [
+    "dashboard/console/work.js",
+    "src/core/AppConversationStore.ts",
+    "src/core/AppMediaReplicator.ts",
+    "src/core/AppMediaStore.ts",
+    "src/core/MobileChatRequests.ts",
+    "src/core/WorkBoardService.ts",
+    "src/core/workBoardViews.ts",
+    "src/server/mobileMediaRoutes.ts",
+    "src/server/mobilePermissionsRoutes.ts",
+    "src/server/namedPicturePurge.ts",
+    "src/server/routes.ts",
+    "src/server/workBoardRoutes.ts",
+    "tests/e2e/app-media-cross-machine-alive.test.ts",
+    "tests/integration/work-board-routes.test.ts",
+    "tests/unit/agy-internal-key-ask.test.ts",
+    "tests/unit/app-media-store.test.ts",
+    "tests/unit/work-board-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The existing phone signature and work card provide the decision and its durable record.",
+  "eli16Path": "upgrades/side-effects/owner-choice-for-selected-pictures.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-owner-choice-for-selected-pictures.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7935dde2be5977b8edf4e7feacc663419a0f1f7b13b28fedbd93a1c526533b8d",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2027-01-01T02:40:35.334Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

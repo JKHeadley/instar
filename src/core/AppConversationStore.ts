@@ -1080,6 +1080,41 @@ export class AppConversationStore {
     if (cur.liveRefs > 0 && nextLive === 0) this.db.prepare('UPDATE media_totals SET liveBytes = MAX(0, liveBytes - ?) WHERE id = 1').run(cur.size);
   }
 
+  /** A removal that arrived before its attachment left no blob count on older stores.
+   * Rejoin the accepted purge event and the original attachment before the normal sweep.
+   * A bare index marker cannot authorize a deletion. Never change an existing count. */
+  restorePurgedBlobCounts(): void {
+    const missing = this.db.prepare(`
+      SELECT r.canonicalKey, r.attachmentId, r.messageId, r.sha256, r.size
+      FROM media_refs r JOIN media_purged p ON p.attachmentId = r.attachmentId
+      WHERE r.purged = 1 AND NOT EXISTS (SELECT 1 FROM media_blobs b WHERE b.sha256 = r.sha256)
+        AND NOT EXISTS (SELECT 1 FROM media_refs u WHERE u.sha256 = r.sha256 AND u.purged = 0)
+    `).all() as Array<{ canonicalKey: string; attachmentId: string; messageId: string; sha256: string; size: number }>;
+    if (!missing.length) return;
+    const approved = new Map<string, Set<string>>();
+    for (const row of missing) {
+      const key = row.canonicalKey;
+      let ids = approved.get(key);
+      if (!ids) {
+        ids = new Set<string>();
+        const events = this.db.prepare("SELECT eventId FROM events WHERE canonicalKey = ? AND kind = 'purge'").all(key) as Array<{ eventId: string }>;
+        for (const { eventId } of events) {
+          const ev = this.getEvent(key, eventId);
+          if (ev?.kind === 'purge' && ev.eventId === eventId && canonicalConversationKey(ev.conversationKey) === key) {
+            for (const id of ev.attachmentIds) ids.add(id);
+          }
+        }
+        approved.set(key, ids);
+      }
+      if (!ids.has(row.attachmentId)) continue;
+      const attachments = this.getMediaAttachments(key, row.messageId);
+      if (!attachments?.some(a => a.attachmentId === row.attachmentId && a.sha256 === row.sha256 && a.size === row.size)) continue;
+      this.db.prepare(`INSERT OR IGNORE INTO media_blobs (sha256, size)
+        SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM media_refs WHERE sha256 = ? AND purged = 0)`)
+        .run(row.sha256, row.size, row.sha256);
+    }
+  }
+
   private indexMediaRefs(canonicalKey: string, ev: MediaMessageEvent | PlatformMediaEvent): void {
     const tombstoned = this.isTombstoned(canonicalKey);
     for (const a of ev.attachments) {

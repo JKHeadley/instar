@@ -156,6 +156,7 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     askKind: phoneOnly ? null : svc.askKindOffer(v),
     // `alsoOn` names another card, maybe of a conversation this viewer may not read: only for the owner and the agent.
     stopAsking: c.stopAsking ? { about: c.stopAsking.about, by: byJson(c.stopAsking.by, name), at: c.stopAsking.at, tapId: c.stopAsking.tapId, alsoOn: viewer.isOwner || viewer.isAgent ? svc.stopAskingElsewhere(c.stopAsking.about, c.cardId) : null } : null,
+    ...(c.openQuestion?.decision?.kind === 'remove-named-pictures' ? { pictureDecision: true } : {}),
     question: c.openQuestion ? { id: c.openQuestion.id, text: c.openQuestion.text, options: c.openQuestion.options ?? null } : null,
     questions: c.questions.map((q) => ({ id: q.id, text: q.text, options: q.options ?? null, state: q.state, reason: q.reason ?? null, answer: q.answer ?? null, replacedBy: q.replacedBy ?? null, at: q.at })),
     evidence: c.evidence.map((e) => ({ id: e.id, itemId: e.itemId, text: e.text, attachmentIds: e.attachmentIds ?? [], counts: e.counts, at: e.at, by: byJson(e.by, name) })),
@@ -238,7 +239,7 @@ export function boardJson(svc: WorkBoardService, viewer: Viewer, mayRead: (conve
   for (const id of svc.cardIds()) {
     const v = svc.view(id); if (!v || !v.card.created) continue;
     if (v.joinedInto) continue;
-    if (!viewer.isAgent && !viewer.isOwner && !mayRead(v.card.conversationKey)) continue; // not visible: the card does not exist for them
+    if (!viewer.isAgent && !viewer.isOwner && (v.card.questions.some(q => q.decision?.kind === 'remove-named-pictures') || !mayRead(v.card.conversationKey))) continue; // not visible: the card does not exist for them
     const internal = isAgentInternalCard(v.card);
     if (opts.agentCardsOnly ? !internal : internal) continue;
     const extra = opts.extraFor?.(v);

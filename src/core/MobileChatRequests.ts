@@ -242,7 +242,8 @@ export class MobileChatRequestStore {
 
   private prune(): void {
     const t = this.now();
-    for (const [k, r] of this.records) if (r.keepUntil < t && !this.active.has(k)) this.records.delete(k);
+    // Owner decisions are durable receipts, including an interrupted choice still awaiting recovery.
+    for (const [k, r] of this.records) if (!r.extra?.pictureReceipt && r.keepUntil < t && !this.active.has(k)) this.records.delete(k);
   }
 
   private persist(): void {

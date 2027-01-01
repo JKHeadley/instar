@@ -672,6 +672,24 @@ export class AppMediaReplicator {
     }
   }
 
+  /** A missing inventory is not evidence that a peer holds no selected picture. */
+  pictureHolders(hashes: readonly string[], machines: unknown, laptop: string | null): string[] | null {
+    if (!this.transport || !Array.isArray(machines)) return null;
+    const peers = this.transport.peers();
+    const expected = [this.d.selfId(), ...peers.map(p => p.machineId)].sort();
+    if (expected.length !== machines.length || expected.some((id, i) => id !== machines[i] || !/^[a-zA-Z0-9_.-]{1,80}$/.test(id))) return null;
+    const holders = new Set<string>();
+    if (hashes.some(hash => this.d.media.locateBlob(hash))) holders.add(this.d.selfId());
+    for (const peer of peers) {
+      // The separately disclosed laptop may be offline. Its copies are conditional, never counted.
+      if (peer.machineId === laptop) continue;
+      const inv = this.peerInventories.get(peer.machineId);
+      if (!inv || this.now() - inv.at > INVENTORY_FRESH_MS) return null;
+      if (hashes.some(hash => inv.set.has(hash))) holders.add(peer.machineId);
+    }
+    return holders.size ? [...holders].sort() : null;
+  }
+
   /**
    * Held, unpurged blobs no peer inventory younger than 2 hours lists. One fresh inventory that
    * lists a blob proves its second copy, whichever other peers are silent. `count: null` (never 0)

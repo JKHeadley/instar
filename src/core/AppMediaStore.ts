@@ -613,6 +613,7 @@ export class AppMediaStore {
    * of purged attachments removed. Safe to repeat; runs after a purge or tombstone and hourly.
    */
   applyReferences(): void {
+    this.opts.store.restorePurgedBlobCounts();
     for (const r of this.opts.store.mediaPurgedRefs()) this.removeSessionCopies(r.messageId, r.idx);
     for (const dir of [this.blobsDir, this.deletedDir]) {
       for (const sha of this.listBlobs(dir)) {

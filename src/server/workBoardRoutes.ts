@@ -27,6 +27,7 @@
  */
 
 import type { Router, Request, Response } from 'express';
+import { preparePictureTap, requestPictures } from './namedPicturePurge.js';
 import { finishPlaceQuestion } from '../core/backupPlaceQuestion.js';
 import type { WorkBoardService, WorkPrincipal, WorkBoardSettings, CardView, PeerReadiness } from '../core/WorkBoardService.js';
 import { validateSettingsPatch, transcriptLineFor, lineIdFor } from '../core/WorkBoardService.js';
@@ -62,6 +63,9 @@ export function bindingNamesConversation(placeKey: string | null | undefined, co
 }
 
 export interface WorkBoardRouteDeps {
+  pictureRequester?: (req: Request) => boolean;
+  pictureLink?: (cardId: string) => string | null;
+  pictureStore?: () => import('../core/AppConversationService.js').AppConversationService | null | undefined;
   enabled: () => boolean;
   svc: () => WorkBoardService | null;
   controller: () => WorkBoardPickupController | null;
@@ -169,6 +173,22 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
     return svc;
   };
 
+  // Mounted ahead of the legacy device-only route. Only a proposal is created here.
+  router.post('/mobile/media/purge', (req, res, next) => {
+    if (!Object.hasOwn(req.body ?? {}, 'attachmentIds')) return next();
+    res.set('Cache-Control', 'no-store');
+    if (deps.caller(req).kind !== 'bearer' || !deps.pictureRequester?.(req)) { res.status(403).json({ error: 'agent-request-required' }); return; }
+    const svc = gate(res); if (!svc) return;
+    const app = deps.pictureStore?.();
+    if (!app) { res.status(503).json({ error: 'media-unavailable' }); return; }
+    const r = requestPictures(svc, app, req.body);
+    if ('cardId' in r.body) {
+      const url = deps.pictureLink?.(r.body.cardId) ?? null;
+      res.status(r.status).json({ ...r.body, url }); return;
+    }
+    res.status(r.status).json(r.body);
+  });
+
   /**
    * B25 hold for agent writes. Returns true when the write may proceed; on a hold it
    * has written the 422 (or a retryable 503 when the judge could not answer). A
@@ -236,7 +256,7 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
   };
 
   /** Visible to this viewer? The owner and the agent see every card; others need read access to its conversation. */
-  const visible = (c: ResolvedCaller, viewer: Viewer, v: CardView): boolean => viewer.isAgent || viewer.isOwner || (c.kind === 'device' && c.mayRead(v.card.conversationKey));
+  const visible = (c: ResolvedCaller, viewer: Viewer, v: CardView): boolean => viewer.isAgent || viewer.isOwner || (!v.card.questions.some(q => q.decision?.kind === 'remove-named-pictures') && c.kind === 'device' && c.mayRead(v.card.conversationKey));
 
   const writeLine = async (svc: WorkBoardService, cardId: string, recordId: string, type: WorkRecordType, data: Record<string, unknown>, ctx: { materialChanged?: string[]; voidedApproval?: boolean } = {}) => {
     const v = svc.view(cardId); if (!v || v.card.redacted) return;
@@ -711,7 +731,7 @@ export async function afterCardCreate(deps: Pick<WorkBoardRouteDeps, 'ensureConv
  * redact), a poke to the pickup controller. Shared by the console route (PIN) and the phone route
  * (presence signature, mounted in mobilePermissionsRoutes behind the write gate).
  */
-export async function performOwnerTap(deps: Pick<WorkBoardRouteDeps, 'displayName' | 'when' | 'appendLine' | 'removeConversation' | 'controller' | 'ownerPersonKey' | 'log' | 'phoneOnlyCard'>, svc: WorkBoardService, cardId: string, body: Record<string, unknown>, p: WorkPrincipal): Promise<{ status: number; body: Record<string, unknown> }> {
+export async function performOwnerTap(deps: Pick<WorkBoardRouteDeps, 'displayName' | 'when' | 'appendLine' | 'removeConversation' | 'controller' | 'ownerPersonKey' | 'log' | 'phoneOnlyCard' | 'pictureStore'>, svc: WorkBoardService, cardId: string, body: Record<string, unknown>, p: WorkPrincipal, evidence?: { deviceId: string; message: string; signature: string }): Promise<{ status: number; body: Record<string, unknown> }> {
   // A tap that PERMITS something must name the title the person saw (its hash): the title is what
   // they read on screen, and an answer, a release or a Try again is bound to nothing else that shows it.
   if (!isRestrictingTap(String(body.action)) && !(typeof body.titleHash === 'string' && /^[0-9a-f]{64}$/.test(body.titleHash))) {
@@ -728,7 +748,10 @@ export async function performOwnerTap(deps: Pick<WorkBoardRouteDeps, 'displayNam
   if (spends && missingForPhone(spends) === 'spending') {
     return { status: 409, body: { error: 'details-missing', message: 'This card spends money but does not name the action, the amount and the recipient. The agent has to add them before you can approve it here.' } };
   }
-  const r = svc.tap(p, cardId, body);
+  const current = svc.view(cardId)?.card;
+  const apply = current && preparePictureTap(current, body, p, deps.pictureStore?.(), evidence);
+  if (apply && 'status' in apply) return apply;
+  const r = svc.tap(p, cardId, body, apply?.commit);
   if (!r.ok) return { status: r.status, body: { error: r.error, ...(r.detail ?? {}) } };
   if (body.action === 'approve') finishPlaceQuestion(svc, cardId);
   if (r.recordId) {

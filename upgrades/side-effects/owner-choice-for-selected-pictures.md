@@ -1,0 +1,33 @@
+# Let the owner decide about selected pictures on a paired phone: side effects
+
+**Change class:** correction — corrects: observed: A request about particular pictures could not be safely expressed as a request about a whole conversation. A restored copy could also escape cleanup when the removal record arrived first. — surface: picture selection on a phone
+
+Tier 1. Runtime file: src/server/namedPicturePurge.ts, src/server/mobileMediaRoutes.ts, src/server/mobilePermissionsRoutes.ts, src/server/routes.ts, src/server/workBoardRoutes.ts, src/core/AppConversationStore.ts, src/core/AppMediaStore.ts, src/core/AppMediaReplicator.ts, src/core/MobileChatRequests.ts, src/core/WorkBoardService.ts, src/core/workBoardViews.ts and dashboard/console/work.js. Test file: tests/e2e/app-media-cross-machine-alive.test.ts, tests/integration/work-board-routes.test.ts, tests/unit/agy-internal-key-ask.test.ts, tests/unit/app-media-store.test.ts, tests/unit/work-board-wiring.test.ts.
+
+- **Harm removed.** A request about particular pictures could not be safely expressed as a request about a whole conversation. A restored copy could also escape cleanup when the removal record arrived first.
+- **Smallest change.** Record a question about the selected attachments and their disclosed copies. Use the existing signed owner decision and preserve the result for recovery.
+- **Left out on purpose.** The cleanup can recover a missing count only when the original attachment and its matching removal event survive. An outside backup holder must independently verify the inventory, origin, versions and authority before taking action. A choice does not prove that every copy has been removed.
+- **Over-block and under-block.** Keeping the pictures records an empty selection even if an inventory has aged. Deletion still needs a fresh matching selection. Expired requests and changes to the disclosed computer list prevent deletion.
+- **Failure.** If the issuer stops after recording the choice, recovery uses only the recorded selection. The question may still look open after a crash. The recorded decision prevents an opposite answer.
+- **Does the server wait?** The request stores a question and returns without waiting for a phone to answer. Offline computers catch up separately.
+- **Layer and authority.** An agent may ask. Only the owner can sign the exact question on an enrolled phone. A decision is bound to the issuer, scope and expiry. The first accepted choice settles the request across phones. No code review or test grants permission for real removal. See docs/signal-vs-authority.md.
+- **Multi-machine posture.** The proposal identifies the registered computers and the issuer. The requester identifies each computer. The server does not identify hardware by itself. The inventory check covers the computers registered at decision time. A replicated removal can precede a restored picture.
+- **External surfaces.** The Work page offers “Choose on your phone”. The phone offers “Delete them” and “Keep them”. The request shows the scope before the owner chooses.
+- **Rollback.** If a computer is set to keep stored files, a confirmed removal hides the attachment in the conversation but leaves its original file on that computer. Working copies can still be cleared. When that setting is off, the computer can permanently delete the original as soon as it processes the removal. At startup and every hour it also checks for leftover files. To recover a missing count it must find the original attachment and an accepted removal in the same conversation. A file that another message still uses stays. Separately, the usual cleanup can delete an unused file seven days after first finding it without a reference, active upload or pending delivery. Turning file retention off can make an overdue file eligible at the next check. Deleted files cannot be brought back. Stop creating new requests before reverting. Preserve signed decisions and reconcile outstanding work before using an older reader. Reverting cannot restore deleted data.
+- LIVE: Before any real removal, confirm on each computer that it runs a version with this repair. Version 1.3.2991 is not enough. Check the running storage setting on each computer before and after the update. A missing health reading cannot confirm retention. Install this change on its own and check the first cleanup on each computer. To be looked at after the installation: a trial of one hour with invented pictures on isolated agents. Use an enrolled test owner and a real presence check. Check recovery, shared copies and the order in which files arrive before any real request. Before a real request, verify on the receiving phone that both choices remain visible when a long question opens. The earlier phone layout required scrolling to find the choices. The running setting changes at the next server start. If retention is on, a confirmed removal records the choice and the original stays until cleanup runs with retention off. Check what else is due before restarting. Verify actual file removal on each computer before reporting it.
+
+## Seen before
+
+A request about particular pictures could not be safely expressed as a request about a whole conversation. A restored copy could also escape cleanup when the removal record arrived first.
+
+## Constitution check
+
+One completed run on the record on 31 December 2026 at 16:08 Pacific, 113 standards, 3 possible points, all answered here:
+
+- **Only a paired phone can answer (Boundaries Come From Governance, Not Self-Declaration):** this change narrows nothing. Removing pictures for good already needs the owner's signature on a paired phone today, and that route stays as it is. New is only that an agent can put the question for particular pictures. An owner without a paired phone keeps the pictures, because an unanswered question removes nothing.
+- **Seven days without use (Judgment Within Floors):** the seven days stand in the program today and this change does not touch them. They count only for a file that no message, upload or delivery names. The text mentions them so that nobody takes the one cleanup for the other. Each computer can be told to keep every stored file, and then neither cleanup deletes an original.
+- **Raw times and a line under the button (No Deferrals):** the repair is not put off to some day. It is written, two sessions have read it, and it is ordered with a date as the next change behind this one. Until it is installed no real question of this kind is put to the owner.
+
+## Framework generality
+
+The server checks signed owner decisions in the same way regardless of the engine that prepared the request.

@@ -3686,6 +3686,14 @@ export function createRoutes(ctx: RouteContext): Router {
   const pageGate = createPageGate(ctx);
   let workBoardProjectTitles: { at: number; titles: Map<string, string> } | null = null;
   const workBoardRouteDeps: WorkBoardRouteDeps = {
+    pictureStore: () => ctx.appConversations,
+    pictureRequester: req => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
+    pictureLink: cardId => {
+      const origin = askConsoleOrigin();
+      if ('pending' in origin || origin.localOnly) return null;
+      const link = workCardLink(origin.origin, cardId);
+      return link.ok ? link.url : null;
+    },
     // Read live, so turning the feature off takes effect without a restart; the boot value is the fallback.
     enabled: () => {
       const boot = (ctx.config as { workBoard?: { enabled?: boolean } }).workBoard?.enabled;
@@ -48982,12 +48990,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // The owner's project taps (docs/specs/work-door-project-rows.md §3.3–3.5): the write gate proved the owner's phone and Face ID.
       ...(ctx.chiefOfStaffLoop ? { projects: projectTapPort(ctx.chiefOfStaffLoop, (req, key) => _projectsRoute.rowFor(req, key)) } : {}),
       // A tap on a work card (work-board-asks §4): the write gate proved the owner's phone and Face ID.
-      workCardTap: async (cardId, tap, proof) => {
+      workCardTap: async (cardId, tap, proof, evidence) => {
         const svc = workBoardRouteDeps.enabled() ? workBoardRouteDeps.svc() : null;
         if (!svc) return { status: 503, body: { error: 'work-board-disabled' } };
         const owner = workBoardOwnerKey();
         if (!owner) return { status: 409, body: { error: 'no-team-owner' } };
-        return performOwnerTap(workBoardRouteDeps, svc, cardId, tap as unknown as Record<string, unknown>, { kind: 'person', personKey: owner, proof, isOwner: true });
+        return performOwnerTap(workBoardRouteDeps, svc, cardId, tap as unknown as Record<string, unknown>, { kind: 'person', personKey: owner, proof, isOwner: true }, evidence);
       },
       // An everyday act without Face ID (everydayPhoneTap.ts): the stored card and what every other machine runs decide.
       everyday: {

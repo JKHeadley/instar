@@ -111,7 +111,7 @@ async function boot(id: string, peer: string, telegramSink?: { injected: string[
   return { server, stateDir };
 }
 
-async function pairAndSendPhoto(server: AgentServer, photo: Buffer): Promise<string> {
+async function pairAndSendPhoto(server: AgentServer, photo: Buffer) {
   const app = server.getApp();
   server.mobilePairing!.deps.fetchFn = (async (url: string) => {
     const u = new URL(url);
@@ -145,7 +145,13 @@ async function pairAndSendPhoto(server: AgentServer, photo: Buffer): Promise<str
   }
   const sent = await send('POST', `/mobile/chat/app/${key}`, { text: 'From the beach', requestId: rid(), attachments: [{ uploadId: start.body.uploadId, ...d }] });
   expect(sent.status).toBe(200);
-  return key;
+  const ids = server.appConversations!.store.mediaAttachmentIds(key);
+  expect(ids).toHaveLength(1);
+  // A pairing signature is insufficient even for a valid request and known set.
+  const refused = await send('POST', '/mobile/media/purge', { conversationKeys: [key], attachmentIds: ids, requestId: rid() });
+  expect(refused.status).toBe(403);
+  expect(server.appConversations!.store.mediaAttachmentIds(key)).toEqual(ids);
+  return { key, deviceId, send, ids };
 }
 
 describe('copying app media between machines — production wiring', () => {
@@ -160,7 +166,7 @@ describe('copying app media between machines — production wiring', () => {
     expect((await auth(request(appB).get('/health'))).body.appMedia).toMatchObject({ unrecoverableBlobs: 0, singleCopyBlobs: null });
 
     const photo = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), crypto.randomBytes(1024 * 1024 + 700)]);
-    const key = await pairAndSendPhoto(a.server, photo);
+    const { key, deviceId, send, ids } = await pairAndSendPhoto(a.server, photo);
     b.server.appConversations!.ingestReplicated(a.server.appConversations!.store.syncEvents(key, null, 100).events);
 
     const svcB = b.server.appConversations!;
@@ -180,6 +186,20 @@ describe('copying app media between machines — production wiring', () => {
     expect(pool.status).toBe(200);
     expect(pool.body.appMediaPool.machines.map((m: { machineId: string }) => m.machineId).sort()).toEqual(['A', 'B']);
     expect(pool.body.appMediaPool.failed).toEqual([]);
+
+    // A deleted conversation is eligible for a legacy purge. A partial proposal must never widen to it.
+    const service = a.server.appConversations!;
+    service.applyDelete(deviceId, rid(), key);
+    expect(service.store.mediaAttachmentIds(key)).toEqual(ids);
+    for (const extra of [{ machines: ['A', 'B'] }, { laptop: { machine: 'B', agent: 'Helper' } }, { laterDriveCopies: false }]) {
+      const r = await send('POST', '/mobile/media/purge', { conversationKeys: [key], requestId: rid(), ...extra });
+      expect(r.status, JSON.stringify(extra)).toBe(403);
+      expect(service.store.mediaAttachmentIds(key)).toEqual(ids);
+      expect(service.media.locateBlob(sha(photo))).not.toBeNull();
+    }
+    const legacy = await send('POST', '/mobile/media/purge', { conversationKeys: [key], requestId: rid() });
+    expect(legacy.status).toBe(200);
+    expect(service.store.mediaAttachmentIds(key)).toEqual([]);
   }, 60_000);
 
   it('is alive for a Telegram photo (native-conversation-base §3c): B injects at once with the copying line, then one "now available"; a photo then a text keep their order', async () => {

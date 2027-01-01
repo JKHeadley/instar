@@ -24,7 +24,7 @@ import {
   normalizeRequestText, isAgentInternalCard, agentArchiveBar, AGENT_WRITER_BINDING_MAX, boundPolicyAt, cohortDigestOf, BOUND_KEY_PREFIX, voidedConsumptions, isPlainStrictBase, BOUND_COHORT_MAX, type BoundInForce,
   MATERIAL_FIELDS, WORK_BOARD_STORE_KEY, CLOSE_AS, SCHEMA_MAX, GATE_ONLY_FIELDS, MAX_REFS, NOTE_EVENT_PREFIX,
   type UnionEntry, type FoldRecord, type CardFold, type EvidenceState, type CardStatus, type Lane, type PickupState, type TapAction,
-  type WorkRecordType, type SystemRecordType, type By, type ApprovalPolicy, type DoneWhenItem, type CardLink, type Carrier, type Principal, type CardRef, type HoldLiftReason, type QuestionWriter,
+  type WorkRecordType, type SystemRecordType, type By, type ApprovalPolicy, type DoneWhenItem, type CardLink, type Carrier, type Principal, type CardRef, type HoldLiftReason, type QuestionWriter, type CardDecision,
   type PersonWriteBy, isAskKind, ASK_KIND_MIN, ASK_KIND_MAX, ASK_KIND_ACTS, type StopAskingState,
 } from './WorkCardStore.js';
 
@@ -1088,6 +1088,7 @@ export class WorkBoardService {
     if (p.kind === 'person' && !p.isOwner) return refuse(403, 'owner-required');
     const g = this.guardCard(p, cardId); if ('ok' in g) return g;
     const card = g.v.card;
+    if (card.questions.some(q => q.decision?.kind === 'remove-named-pictures')) return refuse(409, 'fixed-picture-disclosure');
     const own = this.ownershipRefusal(p, input, card); if (own) return own;
     const gateOnly = this.gateOnlyRefusal(p, input); if (gateOnly) return gateOnly;
     const changed: Record<string, unknown> = {};
@@ -1127,13 +1128,14 @@ export class WorkBoardService {
    * inside the append itself. Every other caller's writer is stamped here from the principal; a body never sets it.
    */
   setWaitingOn(p: WorkPrincipal, cardId: string, input: { principal?: unknown; question?: unknown; supersedes?: unknown; reason?: unknown },
-    opts: { projectSession?: { conversationKey: string; waitRef: string; leaseEpoch: number }; recordKey?: string; fence?: () => string | null } = {}): Result<{ questionId: string; seq?: number; overSoftBudget?: { waiting: number; softOpenCards: number } }> {
+    opts: { decision?: CardDecision; projectSession?: { conversationKey: string; waitRef: string; leaseEpoch: number }; recordKey?: string; fence?: () => string | null } = {}): Result<{ questionId: string; seq?: number; overSoftBudget?: { waiting: number; softOpenCards: number } }> {
     if (p.kind === 'person') return refuse(403, 'agent-only');
     const server = p.kind === 'agent' && p.server === true;
-    if ((opts.projectSession || opts.recordKey !== undefined || opts.fence) && !server) return refuse(400, 'record-key-not-allowed');
+    if ((opts.decision || opts.projectSession || opts.recordKey !== undefined || opts.fence) && !server) return refuse(400, 'record-key-not-allowed');
     const g = this.guardCard(p, cardId); if ('ok' in g) return g;
     const card = g.v.card;
     if (this.serverOwnedBlocks(p, card)) return refuse(409, 'server-owned-card');
+    if (card.questions.some(q => q.decision?.kind === 'remove-named-pictures')) return refuse(409, 'fixed-picture-disclosure');
     const principal = this.resolveOwnerAlias(input.principal) as Principal | undefined;
     if (!principal) return refuse(400, 'principal-required');
     if (typeof principal === 'object') {
@@ -1149,7 +1151,7 @@ export class WorkBoardService {
     const t = this.checkText(fields); if (t) return t;
     const writer: QuestionWriter = opts.projectSession ? { via: 'project-session', conversationKey: opts.projectSession.conversationKey }
       : p.kind === 'session' ? { via: 'session', conversationKey: p.binding ?? p.conversationKey } : { via: 'bearer' };
-    const stamped = { ...fields, writer, ...(opts.projectSession ? { waitRef: opts.projectSession.waitRef, leaseEpoch: opts.projectSession.leaseEpoch } : {}) };
+    const stamped = { ...fields, writer, ...(opts.decision ? { decision: opts.decision } : {}), ...(opts.projectSession ? { waitRef: opts.projectSession.waitRef, leaseEpoch: opts.projectSession.leaseEpoch } : {}) };
     if (opts.recordKey !== undefined && (!isRecordId(opts.recordKey) || !opts.recordKey.startsWith(`wc:${cardId}:q:`))) return refuse(400, 'bad-record-key');
     const w = this.write('waiting-on', cardId, { ...stamped, by: this.byOf(p), at: new Date(this.deps.now()).toISOString() }, opts.recordKey, opts.fence);
     if (!w.ok) return w;
@@ -1232,7 +1234,7 @@ export class WorkBoardService {
    * `stale-card` (or `question-replaced`) when what they bind to is not current; restricting
    * taps are always accepted, except a second close while one stands. The fold applies the same test and is the authority.
    */
-  tap(p: WorkPrincipal, cardId: string, input: { action?: unknown; materialHash?: unknown; questionId?: unknown; answer?: unknown; claimId?: unknown; retryOf?: unknown; names?: unknown; titleHash?: unknown; closeAs?: unknown; note?: unknown; stopAskingAbout?: unknown; askKindShown?: unknown }): Result<{ recordId: string }> {
+  tap(p: WorkPrincipal, cardId: string, input: { action?: unknown; materialHash?: unknown; questionId?: unknown; answer?: unknown; claimId?: unknown; retryOf?: unknown; names?: unknown; titleHash?: unknown; closeAs?: unknown; note?: unknown; stopAskingAbout?: unknown; askKindShown?: unknown }, reserveChoice?: () => string | null): Result<{ recordId: string }> {
     if (p.kind !== 'person') return refuse(403, 'person-required');
     if (!p.isOwner) return refuse(403, 'owner-required', { message: 'In this phase only the team owner taps.' });
     if (!isCardId(cardId)) return refuse(404, 'not-found');
@@ -1333,6 +1335,9 @@ export class WorkBoardService {
       if (!restricting && input.titleHash !== sha256Hex(card.title)) return stale();
       fields.titleHash = input.titleHash;
     }
+    // The verified owner choice is the commit point. Its journal recovers even if the board write is interrupted.
+    const refused = reserveChoice?.();
+    if (refused) return refuse(409, refused);
     const w = this.write('tap', cardId, { ...fields, by: this.byOf(p), at: new Date(this.deps.now()).toISOString() });
     if (!w.ok) return w;
     return { ok: true, recordId: w.recordId };
