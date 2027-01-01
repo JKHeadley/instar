@@ -19,6 +19,7 @@ import { SessionWatchdog } from '../../src/monitoring/SessionWatchdog.js';
 import {
   commandsLeftSentence, endNotedCommands, noteCommands, noteFromRows, rememberCommands, type ProcessRow,
 } from '../../src/core/stoppedCommands.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
 afterEach(() => { Object.defineProperty(process, 'platform', platform); });
@@ -158,21 +159,26 @@ describe('with real programs of this test', () => {
       setInterval(() => {}, 1000);`], { stdio: 'ignore' });
     await vi.waitFor(() => { command = Number(fs.readFileSync(pidFile, 'utf8')); expect(command).toBeGreaterThan(1); }, { timeout: 20_000 });
     const tmux = path.join(dir, 'tmux');
-    fs.writeFileSync(tmux, `#!/bin/sh\n[ "$1" = list-panes ] && echo "${pane.pid} ${process.ppid}"\n[ "$1" = kill-session ] && kill -9 ${pane.pid}\nexit 0\n`, { mode: 0o755 });
-    return tmux;
+    writeStandInScript(tmux, `#!/bin/sh\n[ "$1" = list-panes ] && echo "${pane.pid} ${process.ppid}"\n[ "$1" = kill-session ] && kill -9 ${pane.pid}\nexit 0\n`);
+    // No note means that the machine did not answer within the limit, so the test asks again until it has.
+    const note = await vi.waitFor(() => {
+      const read = noteCommands(tmux, 'demo', 'demo-id');
+      if (!read) throw new Error('the process table could not be read yet');
+      return read;
+    }, { timeout: 20_000 });
+    return { tmux, note };
   }
 
   it('reads the tree from the pane and ends the command that outlives it', async () => {
-    const tmux = await start();
-    const note = noteCommands(tmux, 'demo', 'demo-id');
-    expect([...note!.noted.keys()]).toEqual([pane!.pid, command]);
+    const { note } = await start();
+    expect([...note.noted.keys()]).toEqual([pane!.pid, command]);
     pane!.kill('SIGKILL');
     expect(await endNotedCommands(note)).toEqual({ state: 'ended' });
     expect(alive(command)).toBe(false);
   }, 60_000);
 
   it.each([[true, false], [false, true]])('killSession with endCommands=%s: the command lives on: %s', async (endCommands, livesOn) => {
-    const tmuxPath = await start();
+    const { tmux: tmuxPath } = await start();
     fs.mkdirSync(path.join(dir!, 'state'));
     const state = new StateManager(path.join(dir!, 'state'));
     state.saveSession({ id: 'demo-id', name: 'demo', status: 'running', tmuxSession: 'demo', startedAt: '2030-01-01T00:00:00.000Z' });

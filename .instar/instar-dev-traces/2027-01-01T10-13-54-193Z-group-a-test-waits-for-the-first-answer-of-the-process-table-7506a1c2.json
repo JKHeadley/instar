@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-a-test-waits-for-the-first-answer-of-the-process-table",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T10:13:54.193Z",
+  "artifactPath": "upgrades/side-effects/group-a-test-waits-for-the-first-answer-of-the-process-table.md",
+  "artifactSha256": "e4a66d59b296d5bd49126d653f88d0176b43e37f333d4286f9b93c714153faa1",
+  "coveredFiles": [
+    "tests/unit/stopped-commands.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file and no product code; a revert undoes it completely.",
+  "eli16Path": "upgrades/side-effects/a-test-waits-for-the-first-answer-of-the-process-table.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-test-waits-for-the-first-answer-of-the-process-table.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5a1e6748e2a6aec488c5525a4392376922b24e9af363b8c86ac2d10d6eb36d83",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T10:13:54.297Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none. No restart, repeat, notice or message is added to the product"
+  }
+}
