@@ -3,6 +3,9 @@
  * Outcome, not movement: a merged PR alone is never done; a judge that over-claims falls back; a stuck request is
  * routed to its owner session once per episode. Real store, intake and reads; GitHub, npm and the model are faked.
  */
+import { LiveConfig } from '../../src/config/LiveConfig.js';
+import { buildCommitmentsSyncPage, CommitmentReplicaStore, mergeCommitmentViews } from '../../src/core/CommitmentsSync.js';
+import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -55,6 +58,7 @@ beforeEach(() => {
   }, () => now);
   const seams: ReviewSeams & { mayJudgeOld: () => boolean } = {
     store, intake, keys, reads, ask, now: () => now, holdsLease: () => true, enabled: () => true, repo: 'JKHeadley/instar',
+    appEventId: (key, id) => key === 'gallery' && id === 'photo' ? 'event-a' : undefined,
     commitments: () => ({ rows: promised, fresh: true }), projects: () => projectList, sessionFor: (ck) => (ck === 'telegram:42' ? 'echo-devices' : ck === 'telegram:43' ? 'echo-cos' : null),
     cardCarrier: () => null, cardState: () => null, chiefOfStaffSession: () => 'echo-cos', chiefOfStaffChat: () => chiefChat,
     sendHandoff: async (session, _s, body, ep) => { sent.push({ session, body, ep }); return accept; },
@@ -325,6 +329,53 @@ describe('IntentReview — a question is done when it is answered in the convers
     expect(judged[0]).toContain('The repair is asked for too');
     expect(judged[0]).toContain('Nor is the agent\'s own "yes" enough when the person asks to confirm that something is repaired, finished or works');
     expect(only().state).toBe('done');
+  });
+
+  it('joins an app message by its conversation and event without guessing from another provider', async () => {
+    await say(3, 'Print the photograph');
+    const fold = store.fold(false);
+    const receipt = fold.receipts[0]!;
+    receipt.provider = 'app';
+    receipt.conversationKey = 'app:gallery';
+    receipt.nativeId = 'event-a';
+    const app = { ...linkedPromise(), sourceConversationKey: 'gallery', sourceMessageId: undefined, answersMessages: ['photo'] };
+    promised = [app, { ...app, id: 'other', sourceConversationKey: 'other' }, { ...app, id: 'guess', answersMessages: [], askedMessageId: 'event-a', sourceConversationKey: 'app:gallery' } as CommitmentView];
+    expect(review.linkCommitments(fold).byRequest.get(only().id)?.map(p => p.id)).toEqual([app.id]);
+  });
+
+  it('keeps an answered question open when a promise is linked afterwards', async () => {
+    const { check } = await answered();
+    promised = [{ ...linkedPromise(), sourceMessageId: undefined, answersMessages: ['1'] }];
+    await check();
+    expect(only().link.commitment).toBe('m1/CMT-seat');
+    expect(only().state).not.toBe('done');
+    expect(review.handoffBody([], store.fold(false))).toContain('answersMessageId');
+    expect((await review.run('full')).ok).toBe(true);
+    expect(review.stuck(store.fold(false), true).some(item => item.why.includes('not recorded'))).toBe(false);
+  });
+
+  it('shows one remote promise once on each request after a later link crosses machines', async () => {
+    await say(3, 'Crop the garden photo');
+    await say(6, 'Rotate the bridge photo');
+    const tracker = new CommitmentTracker({ stateDir: dir, originMachineId: 'm2', liveConfig: new LiveConfig(dir) });
+    try {
+      const c = tracker.record({ type: 'one-time-action', topicId: 42, sourceMessageId: '3',
+        userRequest: 'Prepare the prints', agentResponse: 'I will prepare both prints' });
+      const peer = new CommitmentReplicaStore({ stateDir: dir });
+      const pull = () => peer.applyPage('m2', buildCommitmentsSyncPage(peer.cursorFor('m2'), {
+        ownMachineId: 'm2', advert: tracker.getReplicationAdvert()!, records: tracker.getAll(),
+      }));
+      pull();
+      await tracker.mutate(c.id, x => ({ ...x, answersMessages: ['6', '3'] }));
+      pull();
+      const rows = mergeCommitmentViews({ ownMachineId: 'm1', own: [], replicas: peer.allReplicas() });
+      promised = rows as CommitmentView[];
+      const fold = store.fold(false);
+      const links = review.linkCommitments(fold);
+      expect([...fold.requests.keys()].map(id => links.byRequest.get(id)?.map(p => p.id))).toEqual([[c.id], [c.id]]);
+      for (const req of fold.requests.values()) await review.evaluate(req, fold, links, true);
+      expect([...store.fold(false).requests.values()].map(r => r.link.commitment)).toEqual(['m2/' + c.id, 'm2/' + c.id]);
+    } finally { tracker.stop(); }
   });
 
   it('keeps a request open while its linked commitment is pending', async () => {

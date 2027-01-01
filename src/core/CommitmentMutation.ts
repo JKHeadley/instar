@@ -34,7 +34,7 @@ import { parseAutoExpiryHold } from './AutoExpiryLedger.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import type { WorkBoardRequestGate } from './WorkBoardRequestGate.js';
+import { conversationKeyOf, telegramTopicOf, type WorkBoardRequestGate } from './WorkBoardRequestGate.js';
 import type { Commitment, CommitmentTracker } from '../monitoring/CommitmentTracker.js';
 
 export const DEFAULT_OPKEY_TTL_DAYS = 7;
@@ -108,7 +108,58 @@ export function promiseTimeChange(
   } };
 }
 
-type DeliveryGate = Pick<WorkBoardRequestGate, 'onDeliver'>;
+type DeliveryGate = Pick<WorkBoardRequestGate, 'onDeliver'> & Partial<Pick<WorkBoardRequestGate, 'verifySource'>>;
+
+export function invalidAnswerPatch(args: Record<string, unknown>): string | undefined {
+  if (Object.keys(args).length !== 1) return 'Send answersMessageId on its own.';
+  const id = args.answersMessageId;
+  if (typeof id !== 'string' || !id || id.trim() !== id || id.length > 200) {
+    return 'Send answersMessageId as a nonempty message identifier of at most 200 characters.';
+  }
+}
+
+// Returning an unchanged draft would still write a new version. Abort the write on a retry or refusal.
+class NoAnswerWrite extends Error {
+  constructor(readonly row: Commitment, readonly refusal?: string) { super(refusal); }
+}
+
+export async function linkAnswer(
+  tracker: CommitmentTracker, existing: Commitment, args: Record<string, unknown>, gate?: DeliveryGate | null,
+): Promise<{ row: Commitment; refusal?: string; invalid?: boolean }> {
+  const invalid = invalidAnswerPatch(args);
+  if (invalid) return { row: existing, refusal: invalid, invalid: true };
+  const id = args.answersMessageId as string;
+  try {
+    const row = await tracker.mutate(existing.id, (current) => {
+      if (current.status !== 'pending') throw new NoAnswerWrite(current, 'Only an open promise can answer another message.');
+      const conversation = conversationKeyOf(current);
+      if (!conversation || !gate?.verifySource) throw new NoAnswerWrite(current, 'The owner cannot check messages in this conversation.');
+      if (telegramTopicOf(conversation) !== null && String(Number(id)) !== id) {
+        throw new NoAnswerWrite(current, 'Use the exact message number from this conversation.');
+      }
+      let source: ReturnType<WorkBoardRequestGate['verifySource']>;
+      try {
+        source = gate.verifySource(conversation, id);
+      } catch {
+        // @silent-fallback-ok: an unreadable source is an explicit refusal and nothing is written.
+        throw new NoAnswerWrite(current, 'The owner could not read the message in this conversation.');
+      }
+      if (!source.sourceVerified) throw new NoAnswerWrite(current, 'The message could not be verified in this conversation (' + source.sourceUnverifiedReason + ').');
+      if (current.requesterPersonKey !== undefined && current.requesterPersonKey !== source.requesterPersonKey) {
+        throw new NoAnswerWrite(current, 'The message belongs to a different person.');
+      }
+      const ids = current.answersMessages ?? [];
+      if (ids.includes(id)) throw new NoAnswerWrite(current);
+      if (ids.length >= 10) throw new NoAnswerWrite(current, 'This promise already answers ten messages.');
+      return { ...current, requesterPersonKey: source.requesterPersonKey, answersMessages: [...ids, id] };
+    });
+    return { row };
+  } catch (err) {
+    // @silent-fallback-ok: return only deliberate no-write results, propagate storage failures.
+    if (err instanceof NoAnswerWrite) return { row: err.row, refusal: err.refusal };
+    throw err;
+  }
+}
 
 /** Local and forwarded deliveries both touch the board on the owner only. */
 export function deliveryCard(gate: DeliveryGate | null | undefined, row: Commitment, origin: string,
@@ -176,6 +227,12 @@ export async function applyOwnerMutation(
         : { verdict: 'invalid-transition', status: existing.status };
     }
     case 'patch-beacon': {
+      if (payload.args && 'answersMessageId' in payload.args) {
+        const { row, refusal } = await linkAnswer(tracker, existing, payload.args, gate);
+        // A verified retry is satisfied. Reserve idempotent-noop for owners that ignored this field.
+        return refusal ? { verdict: 'invalid-transition', status: row.status, reason: refusal }
+          : { verdict: 'applied', status: row.status, ...(stale ? { staleObservation: true } : {}) };
+      }
       const allowed = new Set(['beaconEnabled', 'cadenceMs', 'nextUpdateDueAt', 'softDeadlineAt', 'hardDeadlineAt']);
       const times = promiseTimeChange(existing, payload.args ?? {});
       if ('refusal' in times) return { verdict: 'invalid-transition', status: existing.status, reason: times.refusal };

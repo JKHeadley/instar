@@ -388,6 +388,56 @@ describe('agent work cards over HTTP', () => {
     expect(tracker.get(id)!.resolvedAt).toBe(original);
   });
 
+  it('checks the author and conversation at the owner and never applies part of a refused link', async () => {
+    const { id } = await sampleDelivery('61');
+    const own = { text: 'Label the blue sample', fromUser: true, forwarded: false, telegramUserId: 777 };
+    telegramRows.set('42:62', own);
+    telegramRows.set('42:63', { ...own, fromUser: false });
+    telegramRows.set('43:64', own);
+    telegramRows.set('42:65', { ...own, telegramUserId: 888 });
+    const forward = (args: Record<string, unknown>, gate = rt.gate) => applyOwnerMutation(tracker, {
+      id, origin: 'm1', callerMachineId: 'm2', requestedAt: new Date().toISOString(), opKey: JSON.stringify(args),
+      op: 'patch-beacon', args,
+    }, gate);
+    const original = tracker.get(id);
+    const args = { answersMessageId: '62' };
+    for (const bad of [{ ...args, priority: 'low' }, ...['63', '64', '65', '66'].map(answersMessageId => ({ answersMessageId }))]) {
+      expect(await forward(bad)).toMatchObject({ verdict: 'invalid-transition', reason: expect.any(String) });
+    }
+    expect(await forward(args, null)).toMatchObject({ verdict: 'invalid-transition', reason: expect.any(String) });
+    expect(tracker.get(id)).toEqual(original);
+    expect((await forward(args)).verdict).toBe('applied');
+    const linked = tracker.get(id);
+    expect(linked).toMatchObject({ sourceMessageId: '61', answersMessages: ['62'] });
+    expect((await forward(args)).verdict).toBe('applied');
+    expect(tracker.get(id)).toEqual(linked);
+    const closing = tracker.mutate(id, c => ({ ...c, status: 'delivered' }));
+    const racing = forward({ answersMessageId: '61' });
+    const finished = await closing;
+    expect((await racing).verdict).toBe('invalid-transition');
+    expect((await request(app).patch('/commitments/' + id).set(auth()).send(args)).status).toBe(409);
+    expect(tracker.get(id)).toEqual(finished);
+  });
+
+  it('serializes competing message links without losing one or admitting an eleventh', async () => {
+    const { id } = await sampleDelivery('70');
+    const ids = Array.from({ length: 11 }, (_, i) => String(i + 71));
+    for (const mid of ids) telegramRows.set('42:' + mid, { text: 'Label sample ' + mid, fromUser: true, forwarded: false, telegramUserId: 777 });
+    const patch = (answersMessageId: string) => request(app).patch('/commitments/' + id).set(auth()).send({ answersMessageId });
+    const initial = tracker.get(id);
+    const mixed = await request(app).patch('/commitments/' + id).set(auth()).send({ answersMessageId: ids[0], priority: 'high' });
+    expect(mixed.status).toBe(400);
+    expect(tracker.get(id)).toEqual(initial);
+    const results = await Promise.all(ids.map(patch));
+    expect(results.filter(r => r.status === 409)).toHaveLength(1);
+    const accepted = ids.filter((_, i) => results[i].status === 200);
+    expect(accepted).toHaveLength(10);
+    const full = tracker.get(id);
+    expect(new Set(full?.answersMessages)).toEqual(new Set(accepted));
+    expect((await patch(accepted[0]!)).status).toBe(200);
+    expect(tracker.get(id)).toEqual(full);
+  });
+
   it('keeps the item and message proof on the owning machine', async () => {
     const { id, view } = await sampleDelivery('32');
     const forward = (opKey: string) => applyOwnerMutation(tracker, {
