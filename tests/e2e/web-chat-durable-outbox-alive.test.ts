@@ -1,4 +1,5 @@
 /** Real Chrome + production native server: no synthetic queue, signer or HTTP route. */
+import { CODEX_CLI_FRAMEWORK } from '../../src/core/frameworkFacts.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -94,7 +95,7 @@ async function boot() {
       targetRequests.push({ method: req.method!, url: req.url! });
     }
   });
-  return { server, config, origin, effects, targetRequests };
+  return { server, config, origin, effects, targetRequests, manager, state };
 }
 type Fixture = Awaited<ReturnType<typeof boot>>;
 
@@ -186,6 +187,51 @@ async function settle(browser: ChromeCdpReloginBrowser) {
 }
 
 describe('durable web outbox — real Chrome and production native HTTP lifecycle', () => {
+  it('shows a live app turn then clears it on expiry, navigation and sign-out', async () => {
+    const fixture = await boot();
+    const { browser } = await open(fixture);
+    const key = await conversation(browser);
+    const svc = fixture.server.appConversations!;
+    svc.sessionFor = k => k === key ? 'shell' : null;
+    fixture.state.findSessionByTmux = name => name === 'shell'
+      ? { id: 'turn', name, tmuxSession: name, status: 'running', framework: CODEX_CLI_FRAMEWORK,
+          startedAt: new Date().toISOString() } as ReturnType<typeof fixture.state.findSessionByTmux> : undefined;
+    fixture.manager.checkSessionWorkState = async () => 'working';
+    const result = await browser.runInPage<any>(`(async()=>{
+      localStorage.setItem('instar_token',${JSON.stringify(TOKEN)});
+      const {renderChats}=await import('/dashboard/console/chats.js');
+      const root=document.createElement('main');document.body.append(root);
+      const query='c='+encodeURIComponent(${JSON.stringify('app:' + key)});
+      history.replaceState(null,'','#/work/chats?'+query);
+      const page=renderChats(root,{isCurrent:()=>true});
+      const deadline=performance.now()+8000;
+      while(!page.view?.historyReady && performance.now()<deadline) await new Promise(r=>setTimeout(r,30));
+      const line=root.querySelector('.chat-working');
+      if(!line || line.hidden) {page.dispose();return {shown:false}}
+      const view=page.view;
+      page.releaseLeadership();
+      const display=()=>page.showWorking(view,performance.timeOrigin+performance.now(),{v:1,freshForMs:40});
+      display();
+      await new Promise(r=>setTimeout(r,90));
+      const expired=line.hidden;
+      display();
+      page.onQuery('c='+encodeURIComponent('app:'+crypto.randomUUID()));
+      const changed=line.hidden;
+      const next=page.view;
+      page.showWorking(next,performance.timeOrigin+performance.now(),{v:1,freshForMs:5000});
+      const nextShown=!next.working.hidden;
+      const call=page.device.call;
+      page.device.call=async()=>({ok:false,status:401});
+      page.handle401=async()=>'gone';
+      await page.call('GET','/mobile/conversations');
+      const signedOut=nextShown && next.working.hidden;
+      page.device.call=call;
+      page.dispose();
+      return {shown:true,expired,changed,signedOut};
+    })()`);
+    expect(result).toEqual({ shown: true, expired: true, changed: true, signedOut: true });
+  }, 60000);
+
   it('opens a previously read conversation before browser status answers and hides it at known expiry', async () => {
     const fixture = await boot();
     const { browser } = await open(fixture);

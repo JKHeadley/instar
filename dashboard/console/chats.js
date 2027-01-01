@@ -193,6 +193,7 @@ class ChatsPage {
     this.stopChatLinks?.();
     this.requestHost?.querySelectorAll('.chat-request-path').forEach(n => n.remove());
     this.live = false;
+    if (this.view) this.showWorking(this.view);
     if (this.view?.attachmentSheet) closeSheet();
     this.outboxUnsubscribe?.();
     for (const t of this.timers) clearTimeout(t);
@@ -568,6 +569,7 @@ class ChatsPage {
       if (!this.live || method === 'GET' && opts.signal?.aborted) return { ok: false, gone: true };
       if (!isCurrent()) return { ok: false, status: 0, gone: true };
       const r = await this.device.call(method, path, opts);
+      if (this.view && [401, 403, 410].includes(r.status)) this.showWorking(this.view);
       if (method === 'GET' && opts.signal?.aborted) return { ...r, gone: true };
       if (r.status !== 401) { if (r.ok) this.retries401 = 0; return r; }
       this.saved?.end(true);
@@ -822,6 +824,7 @@ class ChatsPage {
     this.rows = more ? mergeListPages(this.rows, rows) : firstPageOnly ? mergeListPages(rows, this.rows) : mergeListPages([], rows);
     const open = this.view;
     if (open?.live && open.sessionRequest?.holder && open.sessionRequest.holder !== this.slackMachine(open.ref)) {
+      this.showWorking(open);
       open.sessionRequest = null;
       open.liveSession.hidden = true;
       setKids(open.liveSession);
@@ -1547,6 +1550,7 @@ class ChatsPage {
     this.view = null;
     if (!v) return;
     v.live = false;
+    this.showWorking(v);
     if (v.attachmentSheet) closeSheet();
     if (v.historyWaitTimer) { clearTimeout(v.historyWaitTimer); this.timers.delete(v.historyWaitTimer); }
     if (v.abort) { try { v.abort.abort(); } catch { /* done */ } }
@@ -1609,6 +1613,9 @@ class ChatsPage {
     v.historyRetry.addEventListener('click', () => this.loadFirst(v));
     v.historyNotice = el('div', { class: 'chat-history-state', role: 'status' }, v.historyWords, v.historyRetry);
     v.msgs.append(v.historyNotice);
+    v.working = el('p', { class: 'card-line chat-muted chat-working', hidden: true, text: 'Working…' });
+    v.msgs.append(v.working);
+    v.workingStart = performance.timeOrigin + performance.now();
     v.earlier = el('button', { class: 'btn-quiet chat-earlier', type: 'button', text: 'Earlier messages', hidden: true });
     v.earlier.addEventListener('click', () => { this.pauseSource(v); this.loadEarlier(v); });
     v.paused = el('p', { class: 'card-line chat-muted chat-paused', hidden: true, text: 'Live updates paused here — this conversation refreshes when you click into this window.' });
@@ -1929,14 +1936,35 @@ class ChatsPage {
     return pending;
   }
 
+  showWorking(v, started, field) {
+    if (!v.working || (started != null && started < v.workingStart)) return;
+    v.workingStart = started ?? performance.timeOrigin + performance.now();
+    clearTimeout(v.workingTimer);
+    const ms = field?.freshForMs;
+    const left = field?.v === 1 && Number.isInteger(ms) && ms > 0 && ms <= 10000
+      ? started + ms - (performance.timeOrigin + performance.now()) : 0;
+    if (v.working.hidden && !(left > 0)) return;
+    const follow = v.working.hidden && this.atChatEnd(v);
+    v.working.hidden = !(left > 0);
+    if (!v.working.hidden) {
+      if (follow) v.msgs.scrollTop = v.msgs.scrollHeight;
+      v.workingTimer = setTimeout(() => { v.working.hidden = true; }, left);
+    }
+  }
+
   async historyRequest(v, path, send) {
     const ref = refString(v.ref);
     const events = path.includes('/events?');
     const baseline = path.includes('knownRows=') ? this.quickPages.get(ref) : null;
     const ticket = !events && !this.saved?.disposed() && this.saved?.begin(this.device.record, ref);
     const historyVersion = v.historyVersion || 0;
-    const r = await send();
+    const started = performance.timeOrigin + performance.now();
+    const r = { ...await send(), workingStart: started };
     if (!this.live || !v.live || this.view !== v || r.gone) return { ...r, gone: true, ok: false };
+    if (!path.includes('before=')) {
+      if (!signInFenceMatches(this.authFence)) this.showWorking(v);
+      else this.showWorking(v, started, r.ok ? r.data?.working : null);
+    }
     if (v.ref.kind === 'slack' && r.ok && !path.includes('before=')) {
       const holder = new URLSearchParams(path.split('?')[1]).get('machine');
       const key = r.data?.conversationKey;
@@ -3596,6 +3624,7 @@ class ChatsPage {
   }
 
   async runTask(task) {
+    const started = performance.timeOrigin + performance.now();
     const listOwner = task.mode === 'list' ? this.listEl : null;
     const t0 = now();
     const sharedListRead = task.mode === 'list' && this.listRequest?.path === this.taskPath(task);
@@ -3641,7 +3670,7 @@ class ChatsPage {
       this.scheduler.recover(task.ref, now());
     }
     if (r.ok) {
-      const msg = { type: 'result', mode: task.mode, ref: task.ref, data: r.data, backoff: this.scheduler.snapshot(), union: this.union };
+      const msg = { type: 'result', mode: task.mode, ref: task.ref, workingStart: r.workingStart ?? started, working: r.data?.working, workingDevice: attachmentReader?.deviceId, data: r.data, backoff: this.scheduler.snapshot(), union: this.union };
       if (task.mode === 'list' && r.listLimit > LIST_PAGE_SIZE) {
         // Tabs opened before this update treat every "list" result as a first page.
         msg.mode = 'list-window';
@@ -3691,6 +3720,9 @@ class ChatsPage {
     }
     const v = this.view;
     if (!v || refString(v.ref) !== m.ref || !v.live) return;
+    if (Number.isFinite(m.workingStart) && m.workingDevice === this.device.record?.deviceId && signInFenceMatches(this.authFence)) {
+      this.showWorking(v, m.workingStart, m.working);
+    }
     if (m.mode === 'events') {
       if (m.data.events?.length) v.historyVersion = (v.historyVersion || 0) + 1;
       const since = v.list.find((b) => !b.id.startsWith('local:'))?.at || null;
