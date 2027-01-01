@@ -195,7 +195,8 @@ export const NEVER_SERVED_PREFIXES = [
 export function isNeverServed(relativePath: string): boolean {
   // Case-folded for the same reason as isNeverEditable (round-14 security): on
   // a case-insensitive filesystem a capitalised request reaches the same file.
-  const normalized = path.normalize(relativePath).toLowerCase();
+  // The entries are written with `/`; on Windows normalize writes `\`, so its separator is folded. Elsewhere this changes nothing.
+  const normalized = path.normalize(relativePath).split(path.sep).join('/').toLowerCase();
   return isProjectSettingsFile(normalized) || isRemoteIdentityAuthorityPath(normalized) || NEVER_SERVED_PREFIXES.some(prefix => {
     const p = prefix.toLowerCase();
     return normalized.startsWith(p) || normalized === p.replace(/\/$/, '');

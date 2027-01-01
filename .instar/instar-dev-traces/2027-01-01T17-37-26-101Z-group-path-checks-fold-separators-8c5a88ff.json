@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-path-checks-fold-separators",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T17:37:26.101Z",
+  "artifactPath": "upgrades/side-effects/group-path-checks-fold-separators.md",
+  "artifactSha256": "b98d4386025d0b9983d715edc03ad67c466526f2a1036db72a737f7433dd37ec",
+  "coveredFiles": [
+    "src/server/fileRoutes.ts",
+    "tests/e2e/files-never-serve-key-material-alive.test.ts",
+    "tests/unit/fileRoutes-never-served.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One expression in one function, with no new route, setting or stored form. A revert takes it away.",
+  "eli16Path": "upgrades/side-effects/path-checks-fold-separators.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-path-checks-fold-separators.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "30a5f2d26a1cc3e2d7bb7526ee4f44e9bcb2c31dfdb017c829de691514a9db69",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T17:37:26.389Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

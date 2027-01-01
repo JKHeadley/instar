@@ -20,7 +20,7 @@
  * proves the deny is live behind the real middleware, and that an agent
  * updating in place receives the same floor.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -115,6 +115,18 @@ describe('Files never serve key material — E2E lifecycle (feature is alive)', 
     expect(names).toContain('configuration-notes.md');
     expect(names.filter((n: string) => /^config[.-]/.test(n))).toEqual([]);
     expect((await request(app).get('/api/files/read').query({ path: '.instar/configuration-notes.md' }).set(auth())).status).toBe(200);
+  });
+
+  it('with the path rules of Windows the running server still names a protected entry as protected', async () => {
+    const sep = path.sep;
+    const windows = vi.spyOn(path, 'normalize').mockImplementation(path.win32.normalize);
+    Object.assign(path, { sep: path.win32.sep });
+    try {
+      for (const route of ['/api/files/read', '/api/files/download', '/api/files/link']) {
+        const res = await request(app).get(route).query({ path: '.instar/identity.json' }).set(auth());
+        expect([res.status, res.body.error], route).toEqual([403, 'Access to this path is not permitted']);
+      }
+    } finally { Object.assign(path, { sep }); windows.mockRestore(); }
   });
 
   it('a fresh CLAUDE.md template carries the "Never served" row (Agent Awareness)', () => {
