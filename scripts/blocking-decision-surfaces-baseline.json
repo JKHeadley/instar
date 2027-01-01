@@ -108,7 +108,7 @@
     },
     {
       "path": "src/templates/hooks/session-start.sh",
-      "sha256": "3e2baf50c470d12c9ba021ba78ce5ef92e036bff9e7e8be5209cfe1c128ddab3",
+      "sha256": "5c7e2ce5c3a38b374646ee6a5a4930379da902426d8a02d99efa9d0686cc49e2",
       "reason": "Re-reviewed 2026-12-24 (evolution fast-track block): every HTTP call still goes through ir_curl, which keeps the token and body off the curl command line -- the evolution fast-track block added here was converted to ir_curl for that reason. It is otherwise the same shape as its siblings: --max-time 5, output swallowed on timeout/parse error, and the hook still ends in exit 0, so the script makes no blocking decision."
     },
     {

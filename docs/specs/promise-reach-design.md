@@ -1,9 +1,10 @@
 ---
 title: "The promise half of Close the Loop: why it does NOT generalise from the action half"
 slug: "promise-reach-design"
+parent-principle: "Close the Loop"
 author: "echo"
 status: "creation chokepoint approved and implemented; existing-stock design remains unresolved"
-companion: "docs/specs/undated-action-resurfacer.md (the ACTION half, merged as a draft)"
+companion: "The former action reminder was retired with S2230. See the work list in the API reference."
 ---
 
 # The promise half of Close the Loop
@@ -23,7 +24,7 @@ companion: "docs/specs/undated-action-resurfacer.md (the ACTION half, merged as 
 Goal B of the 2026-07-28 session was "give Close the Loop a mechanism." Measurement showed the
 mechanism already existed and its reach was 2%, so the deliverable became a design for
 re-surfacing the invisible 98% — merged as `undated-action-resurfacer`, a draft covering
-**actions**.
+**actions**. The daily work list has since replaced that reminder.
 
 Re-reading that draft: `commitment|beacon|promise` appears in it **zero times**. It designs the
 action half only. The promise half had a measurement and no design, while Goal B was being
@@ -233,7 +234,7 @@ agent context, and the operator still hears about results rather than the agent'
 
 ### And this reaches the ACTION half too
 
-The same measurement on actions, which the merged `undated-action-resurfacer` draft covers:
+The same measurement on actions, as recorded in the retired `undated-action-resurfacer` draft, appears below.
 
 | | created (28d) | closed | net | worst case* |
 |---|---|---|---|---|
@@ -257,3 +258,7 @@ draft assumed, and this measurement should be weighed before either half is buil
 Recorded here rather than as a new action: it answers a question this document asked, and
 filing an eleventh row about a backlog measured at 0.74% closure would be the behaviour the
 measurement is about.
+
+## Related work
+
+The [action work list](../../site/src/content/docs/reference/api.md) covers overdue tasks and important tasks without a due date. The evidence needed to close a promise remains distinct.
