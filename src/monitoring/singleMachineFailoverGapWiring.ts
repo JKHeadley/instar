@@ -50,6 +50,8 @@ export interface SingleMachineFailoverGapWiringDeps {
   selfMachineId: () => string | null;
   /** What this machine says about itself. */
   ownReadiness: () => TakeoverAdvert;
+  /** See unreadableLogins.ts. */
+  lockedLoginsStopAllWork: () => boolean;
   attention: () => FailoverGapAttentionQueue | null;
   audit?: (event: string, detail: Record<string, unknown>) => void;
 }
@@ -100,6 +102,8 @@ export function makeSingleMachineFailoverGapDetector(
     dryRun: deps.dryRun,
     leads: deps.leads,
     selfName: () => deps.getCapacities().find((c) => c.machineId === deps.selfMachineId())?.nickname?.trim() || 'this computer',
+    selfAnswers: () => !deps.ownReadiness().lacks.includes('model'),
+    lockedLoginsStopAllWork: deps.lockedLoginsStopAllWork,
     readOthers: () => {
       const self = deps.selfMachineId();
       const { lacks } = deps.ownReadiness();
