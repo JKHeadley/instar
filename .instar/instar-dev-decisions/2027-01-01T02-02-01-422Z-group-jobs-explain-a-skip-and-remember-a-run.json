@@ -1,0 +1,109 @@
+{
+  "ts": "2027-01-01T02:02:01.422Z",
+  "slug": "group-jobs-explain-a-skip-and-remember-a-run",
+  "headCommit": "501c618b6c2da46ff46caf5c0636ae060563330e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 135,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/schedule-model.js",
+      "src/core/types.ts",
+      "src/scheduler/JobRunHistory.ts",
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 109,
+    "deletedLines": 26
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7552519984fce10ff11d3f229c1be64e4c37c5c1376ba9fded4c0c075aa489b0",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One request after a failed check and a few lines in a start text."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections in the scheduler. One asks the own server once more after a refused check, with the key the scheduler already uses, and never sends it elsewhere. The other adds a few lines of the existing history to the start text of a job and takes notes out of its reports. No secret store is touched, nothing is deleted, and nobody gets a new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T02-01-28-677Z-group-jobs-explain-a-skip-and-remember-a-run-e08671f0.json",
+      "hash": "3ed5da215726998d7ad6439af8661e3d5765ef6d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-jobs-explain-a-skip-and-remember-a-run.md",
+      "hash": "0ba4ceba6c9681ccb56234c3638cb31b700bc7af",
+      "stagedHash": "0ba4ceba6c9681ccb56234c3638cb31b700bc7af"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 106
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 578
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 892
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/schedule-model.js",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "c648d4de5cb8f40f5da39f9acc6b0938b7b81542",
+        "stagedBlob": "9df0e3a43d14940d65fcfa3f3571761dc8be6fe1"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "fc01345fa954298ce17a22581dc2ef852a670d4c",
+        "stagedBlob": "a6a8121e92248791e034c9ee968f2d36b02c2418"
+      },
+      {
+        "path": "src/scheduler/JobRunHistory.ts",
+        "added": 15,
+        "deleted": 2,
+        "baseBlob": "f6273b1466a8a18931ed4ec9b56699330cca1920",
+        "stagedBlob": "c81d2f9e3286a081ac690ff04608b9b35fd552c3"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 92,
+        "deleted": 24,
+        "baseBlob": "7e86622f34cba7f8c674f5bb248e467f43edfa26",
+        "stagedBlob": "31dfb515763ec397df943739d65ed7501b44e3b6"
+      }
+    ]
+  }
+}

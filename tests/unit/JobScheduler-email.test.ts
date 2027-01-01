@@ -79,6 +79,45 @@ describe('JobScheduler → email reports', () => {
     expect(telegramSends).toHaveLength(0);
   });
 
+  it('keeps a long handoff out of Telegram and the stored result while saving the note', async () => {
+    setUp([job({ telegramNotify: true, topicId: 12 })]);
+    const result = 'Survey finished.\nThe pond is clear.\nThe path is open.';
+    const note = 'Inspect the reeds.\n'.repeat(36).trim();
+    await complete('daily-report', { output: `${result}\n[HANDOFF]${note}[/HANDOFF]` });
+    expect(telegramSends).toHaveLength(1);
+    expect(telegramSends[0].text).toContain(result);
+    expect(telegramSends[0].text).not.toMatch(/HANDOFF|reeds/);
+    expect(lastRun('daily-report')).toMatchObject({ outputSummary: result, handoffNotes: note });
+  });
+
+  it('keeps a note alone out of both channels and the email retry sweep', async () => {
+    setUp([job({ deliver: ['telegram', 'email'], telegramNotify: true, topicId: 12 })]);
+    transcript.owner = '[HANDOFF]Inspect the reeds.[/HANDOFF]';
+    await complete('daily-report', { output: transcript.owner });
+    expect(telegramSends).toHaveLength(0);
+    expect(submitted).toHaveLength(0);
+    const run = lastRun('daily-report');
+    expect(run.outputSummary).toBeUndefined();
+    expect(run.handoffNotes).toBe('Inspect the reeds.');
+    expect(run.emailOutboxId).toBe('quiet');
+    expect(scheduler.reconcileEmailReports(0)).toBe(0);
+  });
+
+  it('removes every handoff from the transcript email and its topic copy', async () => {
+    setUp([job({ deliver: ['email'], telegramNotify: true })]);
+    transcript.owner = 'Pond clear.[handoff]reeds[/handoff] Path open.\n[HANDOFF]bank[/HANDOFF]';
+    await complete('daily-report', { output: 'pane tail' });
+    expect(submitted[0].ownerText).toBe('Pond clear. Path open.');
+    expect(submitted[0].topicText).not.toMatch(/handoff|reeds|bank/i);
+  });
+
+  it('checks attention in the original pane but clips the email only after removing notes', async () => {
+    setUp([job({ deliver: ['email'] })]);
+    const output = 'Survey finished.\n[HANDOFF][ATTENTION]' + 'x'.repeat(4100) + '[/HANDOFF]';
+    await complete('daily-report', { output });
+    expect(submitted[0].ownerText).toBe('Survey finished.');
+  });
+
   it('telegram and email: both', async () => {
     setUp([job({ deliver: ['telegram', 'email'], telegramNotify: true, topicId: 12 })]);
     transcript.owner = 'report';

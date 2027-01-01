@@ -110,6 +110,7 @@ function skippedRunWords(reason, when = '') {
 function lastResultWords(s) { return s.lastResult === 'skipped' ? skippedRunWords(s.lastSkipReason) : resultWord(s.lastResult); }
 
 const SKIP_WORD = {
+  'part-off': 'the part it needs is switched off',
   disabled: 'switched off', paused: 'the scheduler was paused', quota: 'usage limit', 'memory-pressure': 'low memory', capacity: 'no free session slot',
   claimed: 'another machine took it', 'machine-scope': 'not this machine', 'already-running': 'already running', 'role-guard': 'this machine was standby', 'throwaway-agent': 'test agent in a temporary folder', gate: 'the pre-flight check did not start the job', 'definition-changed': 'its settings changed while it was starting',
 };
