@@ -91,6 +91,8 @@ export interface ReviewSeams {
   /** May the full pass still ask a model about old requests today? New ones come first (default yes). */
   mayJudgeOld?: () => boolean;
   log?: (event: string, detail: Record<string, unknown>) => void;
+  /** The board counts finished passes, never their contents. */
+  passRow?: (row: { event: 'intent-review-pass'; kind: 'light' | 'full'; ok: boolean }) => void;
 }
 
 const h = (v: unknown): string => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 32);
@@ -136,6 +138,7 @@ export class IntentReview {
   }
 
   async run(kind: 'light' | 'full'): Promise<PassRecord> {
+    let ok = false;
     this.running = true; this.s.reads.releasesUnread = !this.s.reads.canReadReleases;
     const at = new Date(this.now()).toISOString();
     try {
@@ -146,6 +149,7 @@ export class IntentReview {
       const rec: PassRecord = { t: 'pass', kind, at, ok: true, summaryDocId: out.summary?.id ?? null, summaryUrl: out.summary?.url ?? null, counts: out.counts, metrics: out.metrics, ...(this.s.reads.releasesUnread ? { couldNotCheck: ['releases'] } : {}) };
       this.s.store.put(rec);
       this.s.log?.('intent-review-pass', { kind, ok: true, ...out.counts });
+      ok = rec.ok;
       return rec;
     } catch (e) {
       this.stats.failures++;
@@ -159,7 +163,11 @@ export class IntentReview {
       this.s.store.put(rec);
       this.s.log?.('intent-review-pass', { kind, ok: false });
       return rec;
-    } finally { this.running = false; }
+    } finally {
+      this.running = false;
+      try { this.s.passRow?.({ event: 'intent-review-pass', kind, ok }); }
+      catch { /* @silent-fallback-ok: a missing board sample cannot change the review result */ }
+    }
   }
 
   // ── passes ─────────────────────────────────────────────────────────────────

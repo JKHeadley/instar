@@ -19,6 +19,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 const message = (p: string, label: string): string => new RegExp(`<<<${label}\\n([\\s\\S]*?)\\n>>>${label}`).exec(p)?.[1] ?? '';
 const firstCandidate = (p: string): string | null => /<<<CANDIDATES\n(ir-[0-9a-f]+)/.exec(p)?.[1] ?? null;
 
+let reviewSeams: ReviewSeams;
 let dir: string; let now: number; let store: IntentStore; let intake: IntentIntake; let review: IntentReview;
 let stateAnswer: (p: string) => string; let compareStatus: string; let release: string; let githubDown: boolean; let prState: string; let sent: Array<{ session: string; body: string; ep: string }>; let accept: boolean;
 let ownerKey: string | null; let cosLines: string[]; let effort: Map<string, number>; let mayJudgeOld: () => boolean; let judged: string[]; let read: string[];
@@ -61,6 +62,7 @@ beforeEach(() => {
     upsertSummary: async (_t, md) => { summaries.push(md); return { id: 'doc-1', url: 'https://example.invalid/docs/doc-1' }; },
     toChiefOfStaff: async (l) => { cosLines.push(l); }, effort: () => effort, mayJudgeOld: () => mayJudgeOld(), machines: () => ['m1'], messageLink: () => null, degradation: () => {},
   };
+  reviewSeams = seams;
   review = new IntentReview(seams);
 });
 afterEach(() => { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/intent-alignment-review.test.ts' }); });
@@ -74,6 +76,41 @@ async function askAndMerge(words = 'Rename the Phones page to Devices'): Promise
   await intake.queue.drain();
   return [...store.fold(false).requests.keys()][0];
 }
+
+describe('Board samples from the existing review', () => {
+  it('records a full success once without its summary or counts', async () => {
+    const rows: unknown[] = [];
+    const pass = await new IntentReview({ ...reviewSeams, passRow: row => rows.push(row) }).run('full');
+    expect(pass.ok).toBe(true);
+    expect(summaries).toHaveLength(1);
+    expect(rows).toEqual([{ event: 'intent-review-pass', kind: 'full', ok: true }]);
+  });
+
+  it('records a failed full pass once without its error', async () => {
+    const rows: unknown[] = [];
+    const pass = await new IntentReview({ ...reviewSeams, passRow: row => rows.push(row),
+      upsertSummary: async () => { throw new Error('unavailable'); } }).run('full');
+    expect(pass.ok).toBe(false);
+    expect(rows).toEqual([{ event: 'intent-review-pass', kind: 'full', ok: false }]);
+  });
+
+  it('records a light pass without running a full review', async () => {
+    const rows: unknown[] = [];
+    const pass = await new IntentReview({ ...reviewSeams, passRow: row => rows.push(row) }).run('light');
+    expect(pass.ok).toBe(true);
+    expect(summaries).toHaveLength(0);
+    expect(rows).toEqual([{ event: 'intent-review-pass', kind: 'light', ok: true }]);
+  });
+
+  it('keeps the original result when writing the board sample fails', async () => {
+    let attempts = 0;
+    const pass = await new IntentReview({ ...reviewSeams, passRow: () => { attempts++; throw new Error('full disk'); } }).run('full');
+    expect(pass.ok).toBe(true);
+    expect(attempts).toBe(1);
+    expect(store.fold(false).passes).toHaveLength(1);
+    expect(summaries).toHaveLength(1);
+  });
+});
 
 describe('IntentReads.surface', () => {
   const surface = async (id: SurfaceId, body: unknown) => (await new IntentReads({

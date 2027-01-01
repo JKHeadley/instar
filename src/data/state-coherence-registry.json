@@ -526,6 +526,24 @@
       }
     },
     {
+      "category": "audit-intent-reviews",
+      "description": "The local maturation board counts each review pass on the machine that ran it. Only time, event, pass kind and success are recorded.",
+      "scope": "machine-local",
+      "freshness": "n/a",
+      "conflictShape": "append-only",
+      "transport": "none",
+      "paths": [
+        "logs/intent-alignment.jsonl"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "A",
+        "access": "streamed",
+        "maxBytes": 16777216,
+        "keepSegments": 4
+      }
+    },
+    {
       "category": "audit-goal-realignment",
       "description": "Scrubbed Phase 1 dry-run alignment verdict stream; contains hashes, IDs, counters, and bounded model reason, never raw source messages.",
       "scope": "machine-local",
