@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-open-chat-working-sign",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T21:43:12.111Z",
+  "artifactPath": "upgrades/side-effects/group-open-chat-working-sign.md",
+  "artifactSha256": "d098358c5fc1a025d8a6fc2755ee0fc5fe795633471893b68e0ea17800fd0710",
+  "coveredFiles": [
+    "dashboard/console/chats.js",
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/core/topicHistoryPull.ts",
+    "src/data/awareness/chat-change-feed.md",
+    "src/monitoring/HookEventReceiver.ts",
+    "src/server/AgentServer.ts",
+    "src/server/chatWorking.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/mobileSlackRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/web-chat-durable-outbox-alive.test.ts",
+    "tests/integration/mobile-native-conversations.test.ts",
+    "tests/integration/topic-messages-before.test.ts",
+    "tests/unit/hook-event-receiver.test.ts",
+    "tests/unit/session-active-work.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "An optional field that is only shown, from evidence the server already has. Nothing is stored, no permission changes, no message is sent, and a revert takes it away.",
+  "eli16Path": "upgrades/side-effects/open-chat-working-sign.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-open-chat-working-sign.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "26bf4c8391d3d39195db5e01ff37c681f44eeb5fb3ea4353f499b5779721169a",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2027-01-01T21:43:12.928Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

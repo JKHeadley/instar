@@ -326,6 +326,7 @@ import { PULL_INTERVAL_MS, PeerHasNoLog, ROWS_PER_CALL, TEAM_ENFORCEMENT_VERSION
 import { PeerLacksSwitchRoute, PeerRefusedSwitch, PeerSwitchFailed, TeamSwitchApplier, type LocalApply, type SwitchPeer, type TeamSwitchSetting } from '../core/TeamSwitches.js';
 import type { TeamAccessRow } from '../core/TeamAccessLog.js';
 import { deriveRole } from '../permissions/SlackPrincipalResolver.js';
+import { chatWorking } from './chatWorking.js';
 import { buildMobileSlackBridge, createMobileSlackRouter, slackListRows, slackOwnerUserId, slackUnreadSource } from './mobileSlackRoutes.js';
 import { buildSlackHolderRead } from './mobileSlackHolderProxy.js';
 import { buildMediaHolderStream, holderBearerOk } from './mobileMediaHolderProxy.js';
@@ -8788,6 +8789,8 @@ export class AgentServer {
     }
     if (this.mobilePairing) {
       this.app.use(createMobileSlackRouter({
+        working: conv => chatWorking(routeCtx, () => options.slack?.getSessionForChannel(
+          conv.threadTs ? `${conv.channelId}:${conv.threadTs}` : conv.channelId)),
         unread: this.conversationUnread,
         config: options.config, pairing: this.mobilePairing, service: this.appConversations,
         slack: slackBridge ? () => slackBridge : null, sentinel: options.sentinel ?? null,
@@ -8826,6 +8829,9 @@ export class AgentServer {
       this.conversationListPins = options.conversationListPins !== undefined ? options.conversationListPins
         : (this.appConversations ? new ConversationListPinStore({ stateDir: options.config.stateDir }) : null);
       const conversationFlatDeps: import('./mobileConversationRoutes.js').MobileConversationRouteDeps = {
+        working: key => chatWorking(routeCtx, () => this.appConversations?.serves(key) ? this.appConversations.sessionFor(key) : null),
+        workingPeer: key => this.appConversations?.serves(key) ? null :
+          routeCtx.sessionOwnershipRegistry?.ownerOf(`app:${key}`) ?? routeCtx.coordinator?.getSyncStatus().leaseHolder ?? null,
         historyAcquisition,
         catchUp: () => options.inboxCatchUp?.available() === true,
         unread: this.conversationUnread,
