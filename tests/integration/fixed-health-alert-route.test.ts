@@ -261,6 +261,17 @@ describe('this server\'s own lines about an outage', () => {
     expect(said).toHaveLength(4);
   });
 
+  it('the line that the sign-ins of the only computer are locked is sent once, and again for the next case', async () => {
+    quiet();
+    const LOCKED = 'claude-logins-unreadable';
+    expect(await raise(LOCKED)).toBe('sent');
+    expect(await raise(LOCKED)).toBe('sent');
+    expect(said).toHaveLength(1);
+    adapter.clearAttentionCondition({ conditionKey: LOCKED }, 'fixture');
+    expect(await raise(LOCKED)).toBe('sent');
+    expect(said).toHaveLength(2);
+  });
+
   it('after a restart a line that was sent is not sent again, and the next outage is', async () => {
     quiet();
     expect(await raise(HELD)).toBe('sent');
@@ -283,7 +294,7 @@ describe('this server\'s own lines about an outage', () => {
 
   it.each([true, false])('any other id stays an ordinary notice, today\'s failover line and a longer id too (only chosen notices: %s)', async (on) => {
     if (on) quiet();
-    for (const id of ['single-machine-failover-gap', 'takeover:one-machine-only:2', 'x-takeover:one-machine-only', 'telegram-origin-held-elsewhere:']) expect(await raise(id)).toBe('stored');
+    for (const id of ['single-machine-failover-gap', 'takeover:one-machine-only:2', 'x-takeover:one-machine-only', 'telegram-origin-held-elsewhere:', 'claude-logins-unreadable:2']) expect(await raise(id)).toBe('stored');
     expect(said).toEqual([]);
   });
 

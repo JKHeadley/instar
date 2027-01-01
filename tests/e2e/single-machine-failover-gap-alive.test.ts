@@ -55,6 +55,7 @@ function buildDetector(peers: import('../../src/core/takeoverReadiness.js').Take
     getCapacities: () => [{ machineId: 'self', online: true }, ...peers],
     selfMachineId: () => 'self',
     ownReadiness: () => ({ mayLead: true, lacks: [], unsure: [] }),
+    lockedLoginsStopAllWork: () => false,
     attention: () => { throw new Error('e2e: must not raise on a benign tick'); },
   });
 }
