@@ -289,6 +289,99 @@ describe('Search over all conversations',()=>{
  const found=(results,over={})=>({ok:true,status:200,data:{results,failedMachines:[],capped:false,unsearched:[],partial:false,...over}});
  const isSearch=path=>path.startsWith('/mobile/conversations/search?');
  const ask=async(main,words)=>{const field=main.querySelector('.chat-search-input');expect(field,'the search field is on the page').not.toBeNull();field.value=words;main.querySelector('.chat-search-form button').click();await vi.advanceTimersByTimeAsync(1);};
+  const openSearch = (page, query) => {
+    page.loadFirst = () => {};
+    page.onQuery(query);
+  };
+  it('moves one field into the chat and excludes other conversations from results and totals', async () => {
+    const {main,page}=await boot(path=>isSearch(path)
+      ? found([hit(),hit({ref:'telegram:88',title:'Other garden'})],{ref:'telegram:77',filtered:true,count:2})
+      : ok([row]));
+    const field=main.querySelector('.chat-search-input');
+    openSearch(page, 'c=telegram:77');
+    expect(main.querySelector('.chat-open .chat-search-input')).toBe(field);
+    expect(field.getAttribute('aria-label')).toBe('Search this conversation');
+    main.querySelector('.chat-search-panel').open=true;
+    main.querySelector('.chat-search-filters [name=sender]').value='user';
+    await ask(main,'gate');
+    main.querySelectorAll('.chat-search-modes button')[1].click();
+    await vi.advanceTimersByTimeAsync(1);
+    const queries=calls.filter(c=>isSearch(c.path)).map(c=>new URL(c.path,location.origin).searchParams);
+    expect(queries.map(q=>[q.get('mode'),q.get('ref'),q.get('sender'),q.get('scope')])).toEqual([
+      ['keyword','telegram:77','user','pool'],['meaning','telegram:77','user','pool']]);
+    expect(main.querySelector('.chat-search-results').textContent).not.toContain('Other garden');
+    expect(main.querySelector('.chat-search [role=status]').textContent).toBe('1 message found.');
+    page.onQuery('');
+    expect(main.querySelector('.chat-list .chat-search-input')).toBe(field);
+    expect(field.value).toBe('');
+    expect(field.getAttribute('aria-label')).toBe('Search all conversations');
+    expect(main.querySelectorAll('.chat-search-input')).toHaveLength(1);
+  });
+
+  it('drops a late result when the next conversation refuses access', async () => {
+    const late=deferred();
+    const {main,page}=await boot(path=>!isSearch(path)?ok([row]):path.includes('q=first')?late.promise:
+      {ok:false,status:404,data:{error:'unknown-conversation'}});
+    openSearch(page, 'c=telegram:77');
+    await ask(main,'first');
+    openSearch(page, 'c=telegram:88');
+    await ask(main,'second');
+    late.resolve(found([hit()],{ref:'telegram:77'}));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(main.querySelector('.chat-search [role=status]').textContent).toBe('This conversation is not available here.');
+    expect(main.querySelector('.chat-search-results').children).toHaveLength(0);
+  });
+
+  it('names a missing computer on an empty search scoped to the Slack holder', async () => {
+    const {main,page}=await boot(path=>isSearch(path)?found([],{ref:'slack:m1:-9',failedMachines:['m3']}):ok([row]));
+    openSearch(page, 'c=slack:-9');
+    await ask(main,'gate');
+    const query=new URL(calls.find(c=>isSearch(c.path)).path,location.origin).searchParams;
+    expect(query.get('ref')).toBe('slack:m1:-9');
+    expect(main.querySelector('.chat-search').textContent).toContain('Could not search Fixture Mac.');
+    expect(main.querySelector('.chat-search [role=status]').textContent).toBe('The search was incomplete.');
+  });
+
+  it.each(['history refusal', 'holder change'])('clears visible and pending Slack matches on %s', async transition => {
+    let machine = 'm1';
+    const late = deferred();
+    const ref = 'slack:m1:-9';
+    const answer = found([hit({ ref, platform: 'slack', machine: 'm1' })], { ref });
+    const { main, page } = await boot(path => isSearch(path)
+      ? path.includes('q=pending') ? late.promise : answer
+      : ok([{ ...row, platform: 'slack', id: -9, machine }]));
+    openSearch(page, 'c=slack:-9');
+    const field = main.querySelector('.chat-search-input');
+    const results = main.querySelector('.chat-search-results');
+    const change = async () => {
+      if (transition === 'holder change') {
+        machine = 'm2';
+        await page.loadList(false);
+      } else {
+        await page.historyRequest(page.view, page.historyPath(page.view), async () => ({ ok: false, status: 403 }));
+      }
+    };
+    await ask(main, 'garden');
+    await page.loadList(false);
+    expect(results.textContent).toContain('Garden');
+    expect(field.value).toBe('garden');
+    await change();
+    expect([field.value, results.textContent, page.search.status.textContent]).toEqual(['', '', '']);
+
+    machine = 'm1';
+    await page.loadList(false);
+    await ask(main, 'pending');
+    await page.loadList(false);
+    expect(page.search.status.textContent).toBe('Searching…');
+    await change();
+    // Even a move back to the original holder cannot revive this answer.
+    machine = 'm1';
+    await page.loadList(false);
+    late.resolve(answer);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([field.value, results.textContent, page.search.status.textContent]).toEqual(['', '', '']);
+  });
+
   it('keeps filters across modes and never reports a silent computer as an empty search', async () => {
     const {main}=await boot(path=>!isSearch(path)?ok([row]):path.includes('media=photo')
       ? found([],{filtered:true,count:0,failedMachines:['m3','unknown-fixture'],partial:true}):found([hit()]));
