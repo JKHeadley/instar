@@ -7,6 +7,8 @@ export const OWN_REPORTS = 'own-reports';
 const X = String.raw`(?:[^\n.!?—–]|[.!?](?=\S)){1,200}`;
 /** The names of checks; one of them holds a dash itself. */
 const CHECKS = String.raw`(?:[^\n.!?—–]|[.!?](?=\S)|(?<=Stacked PR )—(?= retarget to main before merging)){1,4000}`;
+/** The names of watched action classes; the feed may cut the last one. */
+const CLASSES = String.raw`[a-z0-9-]+(?:, [a-z0-9-]+)*,?`;
 /** The feed cuts a long text: a report may end anywhere inside this last sentence. */
 const upTo = (end: string): string => [...end].reduceRight((rest, c) => `(?:${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${rest})?`, '');
 /** A report line by line, or as one text where a later line repeats the first. */
@@ -28,7 +30,9 @@ const REPORTS = new Map<string, Report[]>([
   ['lease-job-coverage', [whole('Scheduled jobs need review after lease handoff', `Local job catalog is incomplete; coverage cannot be proven(?:\\. Check ${X}\\.)?`, String.raw`[\w.-]+: [\w -]{1,60} \(seen on ${X}\)`, String.raw`Coverage uncertain for \d+ peer\(s\): ${X}`)]],
   ['agent-worktree-detector', [whole(String.raw`\d+ worktree\(s\) placed outside agent homes`, String.raw`(?:\S+, )*\S+(?: … and \d+ more)? — sandbox-revoke risk\.`),
     whole('Worktree detector skipped', String.raw`git worktree list against \S+ did not return within \d+ms`)]],
-  ['self-action-governor', [whole('Self-action classes in observe limbo', String.raw`These classes have either met their promotion criterion for \d+\+ days without an enforce flip, or are storming in observe \(sustained would-deny\): [\w:, -]+(?:\. ${upTo('The flip stays the operator\'s; "measured forever, enforcing never" must not drift silently (Close the Loop).')})?`)]],
+  ['self-action-governor', [whole('Self-action classes in observe limbo', String.raw`These classes have either met their promotion criterion for \d+\+ days without an enforce flip, or are storming in observe \(sustained would-deny\): [\w:, -]+(?:\. ${upTo('The flip stays the operator\'s; "measured forever, enforcing never" must not drift silently (Close the Loop).')})?`),
+    whole('Request flood detected', String.raw`Over the last \d+ days, the limits would have blocked more than a quarter of requests for ${CLASSES}${upTo('. Observation continues.')}`),
+    whole('Observed actions are ready for promotion', String.raw`For \d+ days, ${CLASSES}${upTo(' met the criteria for enforcing limits. You decide whether to turn enforcement on.')}`)]],
   ['evolution-overdue-check', [whole('Evolution actions are overdue', String.raw`\d+ overdue, \d+ pending over \d+h`), NOT_RUNNING]],
   ['credential-repointing', [whole('Credential rebalancer', String.raw`no eligible non-walling rescue target for (?:critical )?slot \S+`)]],
   ['resume-queue', [whole(String.raw`Resume queue: \d+ notices? \([\w×:, -]+\)`,

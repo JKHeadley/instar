@@ -20,6 +20,8 @@ const REPORTS: Array<[string, string]> = [
   ['work-admission', BUSY],
   ['ws7-pin-persistence', 'Topic 12 (name unresolved) placement diverged from its pin\nTopic 12 (name unresolved) placement diverged from its pin'],
   ['degradation', 'Green-PR auto-merge needs attention\nPR #12 red for 3h — Docs Coverage, Unit Tests (node 20, shard 1/4)\nPR #13 red for 4h — Secret Scan'],
+  ['self-action-governor', 'Request flood detected\nOver the last 7 days, the limits would have blocked more than a quarter of requests for lamp-check, door-check. Observation continues.'],
+  ['self-action-governor', 'Observed actions are ready for promotion\nFor 30 days, lamp-check met the criteria for enforcing limits. You decide whether to turn enforcement on.'],
   ['health-check', 'degradation:some-check on Kitchen Mac\ndegradation:some-check on Kitchen Mac: seen since 2026-01-02T12:00:00.000Z; owned by the subsystem that reported it (some-check)'],
   ['src/commands/server.ts', STUCK],
   ['x', 'Worktree activity detected after session "security-review" completed:\n\nUNMERGED WORK:\n  Branch: one-tap-sign-in\n  Commits ahead: 2\n  Files: src/password.ts\n\n\nAction needed: merge or delete these branches to prevent work loss.'],
