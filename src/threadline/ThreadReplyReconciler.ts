@@ -38,15 +38,16 @@ export class ThreadReplyReconciler {
     return rows;
   }
 
-  read(entry: A2ADeliveryEntry): ThreadReplyReading {
+  read(entry: A2ADeliveryEntry, checkPastReceipt = false): ThreadReplyReading {
     const { threadLog } = this.deps;
     try {
       const current = this.deps.tracker.get(entry.messageId);
       if (!current || current.peerFp !== entry.peerFp || current.threadId !== entry.threadId) return { kind: 'unknown', reason: 'history-unavailable' };
       entry = current;
-      if (entry.readAt) return { kind: 'received', reason: 'proven-receipt', at: entry.readAt };
-      if (entry.heldAt && ['queued', 'waiting', 'unacknowledged'].includes(entry.heldState ?? '')) return { kind: 'received', reason: 'proven-receipt', at: entry.heldAt };
-      if (entry.handedOffAt && entry.state !== 'acked') return { kind: 'received', reason: 'proven-receipt', at: entry.handedOffAt };
+      // Retry needs only receipt. A missing-answer notice also needs the history AFTER it.
+      const receipt = entry.readAt ?? (['queued', 'waiting', 'unacknowledged'].includes(entry.heldState ?? '') ? entry.heldAt : null)
+        ?? (entry.state !== 'acked' ? entry.handedOffAt : null);
+      if (receipt && !checkPastReceipt) return { kind: 'received', reason: 'proven-receipt', at: receipt };
       const inboundLedger = typeof this.deps.inboundLedger === 'function' ? this.deps.inboundLedger() : this.deps.inboundLedger;
       if (!threadLog || !inboundLedger?.isOperational() || !entry.threadId) return { kind: 'unknown', reason: 'history-unavailable' };
       const thread = entry.threadId;
@@ -79,7 +80,10 @@ export class ThreadReplyReconciler {
         if (!admission.reply_reference_evidence) { uncertain = true; continue; }
         const proof: unknown = JSON.parse(admission.reply_reference_evidence);
         const references = proof && typeof proof === 'object' && 'references' in proof ? proof.references : null;
-        if (proof && typeof proof === 'object' && 'receiptOnly' in proof && proof.receiptOnly === true) { uncertain = true; continue; }
+        if (proof && typeof proof === 'object' && 'receiptOnly' in proof && proof.receiptOnly === true) {
+          if (!checkPastReceipt || !receipt) uncertain = true;
+          continue;
+        }
         if (!Array.isArray(references) || !references.length || !references.every(isValidMessageId)) { uncertain = true; continue; }
         if (storedReplyAcknowledgements(admission, entry.peerFp).some(selection => selection.messageId === entry.messageId)) {
           answeredAt = cutoff;
@@ -87,6 +91,7 @@ export class ThreadReplyReconciler {
         // A valid exact answer to another question changes nothing for this one.
       }
       if (answeredAt) return { kind: 'answered', reason: 'exact-reference', at: answeredAt };
+      if (receipt && !uncertain) return { kind: 'received', reason: 'proven-receipt', at: receipt };
       return uncertain ? { kind: 'unknown', reason: 'reference-uncertain' } : { kind: 'pending', reason: 'complete-history' };
     } catch {
       // @silent-fallback-ok: unreadable evidence suppresses retry and silence; it never manufactures an answer.
@@ -112,6 +117,7 @@ export function createThreadReplyChecks(deps: ThreadReplyReconcilerDeps) {
   return {
     beginReplySweep: () => reader.beginSweep(),
     endReplySweep: () => reader.endSweep(),
+    noticeReading: (entry: A2ADeliveryEntry) => reader.read(entry, true),
     reconcileReply: (entry: A2ADeliveryEntry) => reader.read(entry),
     peerMayBeReportedSilent: (peer: string) => reader.peerMayBeReportedSilent(peer),
   };

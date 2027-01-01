@@ -929,3 +929,123 @@ describe('Migration parity — §3', () => {
     expect(resolvePeerDarkNoticeConfig(fleet as never).enabled).toBe(false);
   });
 });
+
+describe('Private reports to the sending conversation', () => {
+  const peer = 'ab'.repeat(16);
+  let now: number;
+  let topic: number | undefined;
+  let running: boolean;
+  let answered: boolean;
+  let reports: string[];
+  let items: number;
+  let audit: Array<Record<string, unknown>>;
+
+  beforeEach(() => {
+    audit = [];
+    tracker = A2ADeliveryTracker.openMemory();
+    now = NOW;
+    topic = 7;
+    running = true;
+    answered = false;
+    reports = [];
+    items = 0;
+  });
+
+  function seed(id: string, age: number, receipt = true, asked = true) {
+    const sentAt = iso(NOW - age);
+    const row = { messageId: id, threadId: 'thread-parcel', peerFp: peer, sentAt, askedForReply: asked, transport: 'relay' };
+    tracker.recordSent(row);
+    if (receipt) tracker.recordSelectedReceipt(peer, 'thread-parcel', id, sentAt);
+    else tracker.recordRelayStatus({ messageId: id, status: 'queued', ttlSec: 86400 }, sentAt);
+  }
+
+  function sweep(dryRun = false) {
+    const deps = {
+      tracker, now: () => now, sleep: async () => {}, peerMayBeReportedSilent: () => true,
+      raiseAttention: async () => { items++; },
+      audit: (row: Record<string, unknown>) => { audit.push(row); },
+      noticeReading: (e: { handedOffAt?: string | null }) =>
+        answered ? { kind: 'answered', reason: 'exact-reference', at: iso(now) } as const
+          : e.handedOffAt ? { kind: 'received', reason: 'proven-receipt', at: e.handedOffAt } as const
+          : { kind: 'pending', reason: 'complete-history' } as const,
+      senderNotice: {
+        conversation: () => topic ? { peerFingerprint: peer, boundTopicId: topic } : null,
+        sessionFor: (id: number) => 'desk-' + id, topicFor: () => topic ?? null,
+        running: () => running,
+        send: async (session: string, summary: string) => {
+          reports.push(session + ' ' + summary);
+          return { phase: 'delivered' };
+        },
+      },
+    };
+    return new A2ARedeliverySentinel(deps, { peerDark: { enabled: true, dryRun } }).tick();
+  }
+
+  it('reports a queued message privately at two hours without an owner item', async () => {
+    seed('box', 2 * H, false);
+    now--;
+    await sweep();
+    expect(reports).toHaveLength(0);
+    now++;
+    await sweep();
+    expect([reports.length, items]).toEqual([1, 0]);
+  });
+
+  it('counts only requested replies at one day and combines them with queued messages', async () => {
+    seed('question', 24 * H);
+    seed('report', 25 * H, true, false);
+    now--;
+    await sweep();
+    expect(reports).toHaveLength(0);
+    now++;
+    seed('box', 3 * H, false);
+    await sweep();
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toContain('confirmed delivery: 1');
+    expect(reports[0]).toContain('recorded answer: 1');
+    expect(reports[0]).toContain('Decide in that thread whether to ask again.');
+    expect(audit.find(row => row.kind === 'raised' && 'rowsRead' in row)).toMatchObject({ rowsRead: 2, passMs: expect.any(Number) });
+  });
+
+  it('discards a late answer while the sender sleeps', async () => {
+    running = false;
+    seed('question', 25 * H);
+    await sweep();
+    answered = true;
+    running = true;
+    await sweep();
+    expect(reports).toHaveLength(0);
+  });
+
+  it('expires a sleeping report seven days after it became due', async () => {
+    running = false;
+    seed('question', 24 * H);
+    await sweep();
+    now += 7 * 24 * H;
+    running = true;
+    await sweep();
+    expect(reports).toHaveLength(0);
+  });
+
+  it('keeps a waiting report away from a different conversation', async () => {
+    running = false;
+    seed('question', 25 * H);
+    await sweep();
+    running = true;
+    topic = 8;
+    await sweep();
+    expect(reports).toHaveLength(0);
+    topic = 7;
+    await sweep();
+    expect(reports).toEqual([expect.stringMatching(/^desk-7 /)]);
+  });
+
+  it('keeps an unresolved sender and practice mode out of both inboxes', async () => {
+    seed('box', 3 * H, false);
+    await sweep(true);
+    expect(audit.find(row => row.kind === 'would-raise' && 'rowsRead' in row) ?? null).toMatchObject({ rowsRead: 1, passMs: expect.any(Number) });
+    topic = undefined;
+    await sweep();
+    expect([reports, items]).toEqual([[], 0]);
+  });
+});
