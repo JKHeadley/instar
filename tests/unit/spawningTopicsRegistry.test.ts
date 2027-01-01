@@ -84,4 +84,51 @@ describe('SpawningTopicsRegistry.waitUntilClear (ACT-091)', () => {
     expect(await r.waitUntilClear(7, { boundMs: 2000, pollMs: 500, sleep })).toBe(false);
     expect(r.has(7)).toBe(true);
   });
+
+  it('kept messages: released by the clear of whichever start ends last, once each and in order', () => {
+    const cleared: number[] = [];
+    const r = new SpawningTopicsRegistry({ onClear: (topic) => cleared.push(topic) });
+    const handOver = async () => {};
+    const first = r.add(5, 10);
+    r.keep(5, { messageId: 10, handOver }); // the message the start began with, forwarded again
+    expect(r.hasKept(5)).toBe(false);
+    r.keep(5, { messageId: 11, handOver });
+    r.keep(5, { messageId: 12, handOver });
+    r.keep(5, { messageId: 11, handOver });
+    const second = r.add(5);
+    r.clear(5, first);
+    expect(cleared).toEqual([]);
+    r.clear(5, second);
+    expect(cleared).toEqual([5]);
+    expect([r.takeKept(5), r.takeKept(5), r.takeKept(5)].map((m) => m?.messageId)).toEqual([11, 12, undefined]);
+    r.clear(5, r.add(5));
+    expect(cleared).toEqual([5]); // nothing kept, nothing to hand over
+  });
+
+  it('kept messages: one written before a stop is left out, one written after it is not', () => {
+    let now = 1_000;
+    const r = new SpawningTopicsRegistry({ now: () => now });
+    r.add(5);
+    r.keep(5, { messageId: 11, handOver: async () => {} });
+    now = 3_000;
+    r.keep(5, { messageId: 12, handOver: async () => {} });
+    expect(r.takeKept(5, (since) => 2_000 > Date.parse(since))?.messageId).toBe(12);
+    expect(r.hasKept(5)).toBe(false);
+  });
+
+  it('kept messages: in the history only by number and in full, and only for the start that read it', () => {
+    const r = new SpawningTopicsRegistry();
+    r.add(5);
+    const handOver = async () => {};
+    r.keep(5, { messageId: 11, handOver });
+    r.keep(5, { messageId: 12, handOver });
+    r.keep(5, { messageId: 13, handOver });
+    r.keep(5, { messageId: 14, handOver });
+    r.noteHistory(5, 4, () => [{ messageId: 11, text: 'blue' }, { messageId: 12, text: 'green' }, { messageId: 13, text: 'yellow' }, { messageId: 9, text: 'same' }]);
+    expect([1, 2, 3, 4].map(() => r.takeKept(5)?.inHistory)).toEqual([true, false, false, false]);
+    r.keep(5, { messageId: 15, handOver });
+    r.noteHistory(5, 4, () => [{ messageId: 15, text: 'blue' }]);
+    r.add(5); // the next start reads its own history
+    expect(r.takeKept(5)?.inHistory).toBe(false);
+  });
 });

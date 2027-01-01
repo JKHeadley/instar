@@ -18,6 +18,9 @@ import { formatLocalTimestamp } from '../utils/localTime.js';
 import { rowIsFromMachine } from './rebalanceProof.js';
 import { historySenderLabel } from '../messaging/shared/signedInbound.js';
 
+/** A longer message is cut here. */
+export const FORWARDED_HISTORY_MESSAGE_CHARS = 2000;
+
 /** One historical message, matching TelegramAdapter.getTopicHistory()'s shape. */
 export interface ForwardedHistoryMessage {
   fromUser: boolean;
@@ -54,7 +57,7 @@ export function formatForwardedTopicContext(
     // Local time + tz label — unlabeled UTC here caused the 2026-06-05
     // "9:23pm" incoherency (see src/utils/localTime.ts).
     const ts = formatLocalTimestamp(m.timestamp);
-    const text = (m.text || '').slice(0, 2000);
+    const text = (m.text || '').slice(0, FORWARDED_HISTORY_MESSAGE_CHARS);
     lines.push(`[${ts}] ${sender}: ${text}`);
   }
   lines.push('');
