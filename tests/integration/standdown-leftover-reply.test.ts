@@ -38,6 +38,7 @@ const typed = { phase: 'delivered', transitions: [{ reason: 'injected into sessi
 const stored = { phase: 'received', transitions: [] };
 
 interface World {
+  duplicate?: 'forward' | 'stopped';
   scenario?: string; rows?: Row[]; peerRows?: Row[]; peerDown?: boolean; holder?: boolean; stateDir?: string;
   /** The handed-over text as the owner's machine has it, one state per question; null: not there yet. */
   deliveries?: unknown[];
@@ -70,6 +71,7 @@ async function fixture(world: World = {}) {
   const live = world.settings ? new LiveConfig(stateDir) : null;
   const reads = {
     config: () => live ? readStandDownConfig(live, { developmentAgent: !world.plain }) : { leftover: scenario === 'off' ? 'off' : scenario === 'dry' ? 'practice' : 'hold' },
+    duplicateReply: () => world.duplicate ?? null,
     self: () => 'studio',
     ownership: (topic: number) => {
       if (scenario === 'unreadable') throw new Error('unavailable');
@@ -105,7 +107,7 @@ async function fixture(world: World = {}) {
     leftoverPractice: { reads, audit }, ...(world.entry ? { sessionOwnershipRegistry: { ownerOf: () => owner } } : {}),
     machinePoolRegistry: { getCapacity: (id: string) => ({ nickname: id === 'laptop' ? 'Laptop' : 'Mac Studio', online: true }) },
     resolvePeerUrls: () => [{ machineId: 'laptop', url: PEER }],
-    messageRouter: { send: handOver, getMessage, forceLocalSender: (from: object) => from },
+    messageRouter: { send: handOver, sendDuplicateReport: handOver, getMessage, forceLocalSender: (from: object) => from },
     ...(holder ? {} : { coordinator: { enabled: true, holdsLease: () => false, getSyncStatus: () => ({ leaseHolder: 'laptop', leaseEpoch: 1 }) } }),
     ...(scenario === 'legacy' ? { telegramOrigin: null, telegram: { sendToTopic, getTopicHistory: history } } : {}) },
   { projectDir: '/work/echo' }, { getTopicHistory: history });
@@ -159,6 +161,22 @@ const refused = async (h: Fixture) => {
 };
 
 describe('a session left behind, before the first stand-down entry', () => {
+  it('passes the first answer to the live owner and never sends publicly after a lost receipt', async () => {
+    const h = await fixture({ duplicate: 'forward', rows: [person(1)], send: async () => { throw new Error('receipt lost'); } });
+    const result = await h.reply();
+    expect(result.status).toBe(409);
+    expect(result.body.retryable).toBe(false);
+    expect(h.handOver).toHaveBeenCalledWith(expect.objectContaining({ machineId: 'laptop' }), TOPIC, 'source-session', REPLY);
+    expect(h.network).not.toHaveBeenCalled();
+  });
+
+  it('honors a stop before handing off a working copy reply', async () => {
+    const h = await fixture({ duplicate: 'stopped', rows: [person(1)] });
+    expect((await h.reply()).status).toBe(409);
+    expect(h.handOver).not.toHaveBeenCalled();
+    expect(h.network).not.toHaveBeenCalled();
+  });
+
   it('is refused once the owner has answered and has the text; it speaks again when the conversation comes back', async () => {
     const h = await fixture();
     await refused(h);

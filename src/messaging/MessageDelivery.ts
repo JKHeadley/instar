@@ -51,6 +51,7 @@ export interface TmuxOperations {
   isAgentProgram?(foregroundProcess: string): boolean;
   /** Synchronous incarnation check immediately before injection, after all awaits. */
   currentSessionGeneration?(tmuxSession: string): string | null;
+  acceptsDuplicateReport?(tmuxSession: string, topic: number): boolean;
   isSessionGeneration?(tmuxSession: string, sessionId: string): boolean;
   hasActiveHumanInput(tmuxSession: string): boolean;
   sendKeys(tmuxSession: string, text: string, onSubmitted?: () => void): boolean;
@@ -176,6 +177,11 @@ export class MessageDelivery implements IMessageDelivery {
     const retryBegan = envelope.delivery.holderRetryState?.firstAttemptAt;
     if (retryBegan !== undefined && Date.now() - retryBegan >= HOLDER_RETRY_WINDOW_MS)
       return { success: false, phase: 'failed', failureReason: 'holder retry work window ended before injection', shouldRetry: false };
+    // Recheck after the safety wait, including on pinned retries. A stop or a move wins.
+    const duplicate = /^[a-f0-9]{64}-duplicate-(\d+)$/.exec(envelope.message.id);
+    if (duplicate && !this.tmux.acceptsDuplicateReport?.(sessionId, Number(duplicate[1]))) {
+      return { success: false, phase: 'failed', failureReason: 'conversation stopped or no longer owned here', shouldRetry: false };
+    }
     // Step 4: Inject via tmux send-keys
     const onSubmitted = this.tmux.onDelivered && (() => {
       for (const m of [...ahead, envelope.message]) {

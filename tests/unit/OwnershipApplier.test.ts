@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { OwnershipApplier, type PlacementReader } from '../../src/core/OwnershipApplier.js';
+import { InMemorySessionOwnershipStore } from '../../src/core/SessionOwnershipRegistry.js';
 import { LocalSessionOwnershipStore } from '../../src/core/LocalSessionOwnershipStore.js';
 
 /** A fake reader returning fixed placement entries (mirrors CoherenceJournalReader.query). */
@@ -59,6 +60,34 @@ describe('OwnershipApplier', () => {
     expect(store.read('13481')?.ownerMachineId).toBe('mini');
     expect(store.read('13481')?.ownershipEpoch).toBe(5);
     expect(store.read('13481')?.status).toBe('active');
+  });
+
+  it('settles simultaneous topic claims in both orders and keeps the winner after reload', () => {
+    const other = new InMemorySessionOwnershipStore();
+    const claims = ['zinc', 'amber'].map(owner => ({ topic: 42, machine: owner, owner, epoch: 3 }));
+    for (const [index, local] of [store, other].entries()) {
+      const self = claims[index].owner;
+      local.casWrite({ sessionKey: '42', ownerMachineId: self, ownershipEpoch: 3, status: 'active',
+        nonce: 'claim', timestamp: 1, updatedAt: new Date(1).toISOString() });
+      const apply = new OwnershipApplier({ store: local, selfMachineId: self,
+        reader: reader(index ? [...claims].reverse() : claims) });
+      apply.tick();
+      expect(local.read('42')).toMatchObject({ ownerMachineId: 'amber', ownershipEpoch: 3 });
+      expect(apply.tick().materialized).toBe(0);
+    }
+    expect(new LocalSessionOwnershipStore({ dir }).read('42')?.ownerMachineId).toBe('amber');
+  });
+
+  it('keeps a release, a transfer and a claim against a non-owner stream at the same epoch', () => {
+    for (const [index, status] of (['released', 'transferring', 'active'] as const).entries()) {
+      const topic = 51 + index;
+      store.casWrite({ sessionKey: String(topic), ownerMachineId: 'zinc', ownershipEpoch: 3, status,
+        nonce: 'local', timestamp: 1, updatedAt: new Date(1).toISOString() });
+      new OwnershipApplier({ store, selfMachineId: 'zinc', reader: reader([
+        { topic, machine: status === 'active' ? 'tin' : 'amber', owner: 'amber', epoch: 3 },
+      ]) }).tick();
+      expect(store.read(String(topic))).toMatchObject({ status, ownerMachineId: 'zinc' });
+    }
   });
 
   it('does NOT clobber a fresher local decision with a stale replicated entry', () => {

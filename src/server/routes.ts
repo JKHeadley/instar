@@ -6082,6 +6082,26 @@ export function createRoutes(ctx: RouteContext): Router {
       const owner = leftBehindOwner(check.reads, topicId, producer.originMachineId, producer.sessionId);
       if (!owner) return null;
       if (mode === 'practice') { noteLeftoverInPractice(check, res, topicId, owner, producer.originMachineName); return null; }
+      const decision = check.reads.duplicateReply?.(topicId, producer.sessionId, owner);
+      if (decision) {
+        // Once the handoff starts even a lost receipt must not fall through to the public send.
+        let outcome = decision === 'stopped' ? 'The conversation was stopped.' : 'The handoff could not be confirmed.';
+        if (decision === 'forward' && router) {
+          try {
+            const sent = await router.sendDuplicateReport({
+              machineId: owner, session: path.basename(ctx.config.projectDir) + '-topic-' + topicId,
+            }, topicId, producer.sessionId, text);
+            outcome = 'The handoff status is ' + sent.phase + '.';
+            check.audit.transition({ transition: 'leftover-held', topicId, machineId: producer.originMachineId,
+              ownerMachineId: owner, messageId: sent.messageId });
+          } catch (err) {
+            // @silent-fallback-ok: the refusal below says that the handoff could not be confirmed.
+            console.warn('[standdown] duplicate reply handoff uncertain', err);
+          }
+        }
+        return { ok: false, status: 409, reason: 'standing-down', body: { error: 'standing-down', ownerMachineId: owner,
+          retryable: false, message: outcome + ' This copy did not send a public reply. Do not send it again.' } };
+      }
       const peer = (ctx.resolvePeerUrls?.() ?? []).find(p => p.machineId === owner);
       if (!peer || !router || check.reads.remoteLive(topicId, owner)?.state !== true) return null;
       const limit = AbortSignal.timeout(LEFTOVER_REPLY_BUDGET_MS);

@@ -74,6 +74,7 @@ describe('a message starts a conversation that was not closed on purpose', () =>
     store = new MessageStore(path.join(dir, 'messages')); await store.initialize();
     const isUp = (name: string) => sessions.some((s) => s.tmuxSession === name && s.status === 'running');
     const delivery = new MessageDelivery(new MessageFormatter(), {
+      acceptsDuplicateReport: (_name, topic) => stops.lastStop(topic) === 0,
       getForegroundProcess: () => 'bash', isSessionAlive: isUp, hasActiveHumanInput: () => false,
       isSessionGeneration: (name, id) => sessions.some((s) => s.tmuxSession === name && s.id === id && s.status === 'running'),
       sendKeys: (to, text) => { if (keys !== 'typed') return false; typed.push({ to, text }); return true; },
@@ -94,6 +95,29 @@ describe('a message starts a conversation that was not closed on purpose', () =>
   afterEach(async () => {
     retry.stop(); await store.destroy();
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/message-starts-closed-conversation.test.ts' });
+  });
+
+  it('keeps one duplicate notice and never retypes an uncertain answer after return', async () => {
+    const to = { machineId: 'here', session: 'demo-topic-42' };
+    running(42, to.session, clock - HOUR);
+    const notice = () => router.sendDuplicateReport(to, 42, 'copy-a', undefined, clock);
+    const [one, two] = await Promise.all([notice(), notice()]);
+    expect(one.messageId).toBe(two.messageId);
+    expect(typed).toHaveLength(1);
+    expect(typed[0].text).toContain(iso(clock));
+    keys = 'unknown';
+    const first = await router.sendDuplicateReport(to, 42, 'copy-a', 'The gate is painted.');
+    expect(first.phase).toBe('failed');
+    keys = 'typed';
+    const again = await router.sendDuplicateReport(to, 42, 'copy-a', 'The gate is painted.');
+    expect(again.messageId).toBe(first.messageId);
+    await retry.runRecoveryCycle();
+    expect(typed).toHaveLength(1);
+    stops.record(42);
+    const stopped = await router.sendDuplicateReport(to, 42, 'copy-a', 'The fence is painted.');
+    expect(stopped.phase).toBe('failed');
+    expect(typed).toHaveLength(1);
+    expect(starts).toHaveLength(0);
   });
 
   it('starts it once and the running retry delivers the message to the new session exactly once', async () => {

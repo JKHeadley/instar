@@ -85,9 +85,18 @@ export class InMemorySessionOwnershipStore {
     }
     return true;
   }
+  adoptTopicTieWinner(candidate: import('./SessionOwnership.js').SessionOwnershipRecord): boolean {
+    if (!isTopicTieAdoption(this.recs.get(candidate.sessionKey) ?? null, candidate)) return false;
+    return this.persistWinner(candidate);
+  }
+
   /** See SessionOwnershipStore.adoptAppTieWinner. */
   adoptAppTieWinner(candidate: import('./SessionOwnership.js').SessionOwnershipRecord): boolean {
     if (!isAppTieAdoption(this.recs.get(candidate.sessionKey) ?? null, candidate)) return false;
+    return this.persistWinner(candidate);
+  }
+
+  private persistWinner(candidate: import('./SessionOwnership.js').SessionOwnershipRecord): boolean {
     this.recs.set(candidate.sessionKey, candidate);
     try {
       this.onCommit?.(candidate);
@@ -96,6 +105,17 @@ export class InMemorySessionOwnershipStore {
     }
     return true;
   }
+}
+
+type TopicRecord = import('./SessionOwnership.js').SessionOwnershipRecord;
+
+/** Only active numeric claims compete. A release or transfer is never a losing claim. */
+export function isTopicTieAdoption(current: TopicRecord | null, candidate: TopicRecord): boolean {
+  return !!current && current.sessionKey === candidate.sessionKey && /^[1-9]\d*$/.test(candidate.sessionKey)
+    && current.status === 'active' && candidate.status === 'active'
+    && current.ownershipEpoch === candidate.ownershipEpoch && !!candidate.ownerMachineId
+    && candidate.ownerMachineId < current.ownerMachineId
+    && candidate.nonce === 'applier:' + candidate.ownerMachineId + ':' + candidate.ownershipEpoch;
 }
 
 /**
@@ -168,6 +188,8 @@ export interface SessionOwnershipStore {
    * Its own method, never a looser `casWrite`. Returns true iff it landed.
    */
   adoptAppTieWinner?(candidate: SessionOwnershipRecord): boolean;
+  /** Adopt a competing active topic claim at this epoch without relaxing casWrite. */
+  adoptTopicTieWinner?(candidate: SessionOwnershipRecord): boolean;
   /**
    * Interface-level commit hook (standby-write-reconciliation §3.2, round-2
    * S4): assignable listener each substrate fires at its OWN mutation point —

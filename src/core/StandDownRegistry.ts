@@ -224,6 +224,7 @@ export interface LeftoverReads {
   self(): string | null;
   ownership(topic: number): { status: string; ownerMachineId: string } | null;
   pinnedHere(topic: number): boolean;
+  duplicateReply?(topic: number, sourceId: string, owner: string): 'forward' | 'stopped' | null;
   runningTopic(sessionId: string): number | null;
   remoteLive(topic: number, owner: string): { state: boolean | 'unknown' } | undefined;
 }

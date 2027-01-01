@@ -17,7 +17,8 @@
  * Correctness model: a placement entry carries (topic, owner, ownershipEpoch). The
  * applier takes the HIGHEST-epoch placement per topic across all streams (own +
  * peer replicas) and adopts it into the local durable store via the store's
- * fast-forward CAS — which lands ONLY if it strictly advances the local epoch. So
+ * fast-forward CAS for newer epochs. Two active topic claims at the same
+ * epoch converge separately on the lower self-claiming machine identifier. So
  * a stale replicated entry can never clobber a fresher local decision, and the
  * (topic, epoch) ordering is the same key the journal dedupes on. This adopts an
  * ALREADY-DECIDED ownership (a replication step), not a new FSM transition — hence
@@ -50,7 +51,7 @@ export type PlacementReaderEntry = {
 };
 
 export interface PlacementReader {
-  query(opts: { kind?: string; limit?: number; topic?: number; cursor?: string }): {
+  query(opts: { separateTopicStreams?: boolean; kind?: string; limit?: number; topic?: number; cursor?: string }): {
     entries: PlacementReaderEntry[];
   };
   /**
@@ -218,7 +219,7 @@ export class OwnershipApplier {
           if (cursor) {
             let remaining = 1; // unknown → assume more (the safe direction: report incomplete)
             try {
-              remaining = this.d.reader.query({ kind: 'topic-placement', limit: pageLimit, cursor }).entries.length;
+              remaining = this.d.reader.query({ kind: 'topic-placement', separateTopicStreams: true, limit: pageLimit, cursor }).entries.length;
             } catch { /* @silent-fallback-ok — NOT silent: `remaining` stays 1, so the ceiling is reported rather than hidden */ }
             if (remaining > 0) {
               pageCeilingHit = true;
@@ -230,6 +231,7 @@ export class OwnershipApplier {
         const page = pagesScanned; // 0-based index of the page about to be read
         const res = this.d.reader.query({
           kind: 'topic-placement',
+          separateTopicStreams: true,
           limit: pageLimit,
           ...(cursor ? { cursor } : {}),
         });
@@ -279,6 +281,10 @@ export class OwnershipApplier {
           } else if (appKey) {
             // App rows use their own deterministic tie rule (§2.2), so every machine picks the same row.
             if (epoch === cur.epoch && appRowWinsTie(cand, cur)) bestByTopic.set(key, cand);
+          } else if (epoch === cur.epoch && e.topic != null && e.topic > 0 && cand.status === 'active' && cur.status === 'active'
+            && cand.streamOwner === cand.owner && cur.streamOwner === cur.owner) {
+            // Two independent claims. Compare identifiers by code unit on every host.
+            if (cand.owner < cur.owner) bestByTopic.set(key, cand);
           } else if (epoch === cur.epoch && cur.streamOwner !== cur.owner && cand.streamOwner === cand.owner) {
             // Owner-anchored equal-epoch tie-break (Finding SE6): prefer the entry whose
             // stream-owner == entry.owner (a `transferring` from the true owner is canonical),
@@ -340,6 +346,16 @@ export class OwnershipApplier {
             statusCorrected++;
             this.log(`corrected ${topicRef(sessionKey)} @epoch ${best.epoch}: active(${best.owner}) → RELEASED (the applier's own earlier materialization of a release row)`);
           }
+          continue;
+        }
+        if (local && best.epoch === localEpoch && best.status === 'active' && local.status === 'active'
+          && best.owner === best.streamOwner && best.owner < local.ownerMachineId && /^[1-9]\d*$/.test(sessionKey)
+          && (!known || known.has(best.owner))) {
+          const now = this.now();
+          if (this.d.store.adoptTopicTieWinner?.({
+            sessionKey, ownerMachineId: best.owner, ownershipEpoch: best.epoch, status: 'active',
+            nonce: 'applier:' + best.owner + ':' + best.epoch, timestamp: now, updatedAt: new Date(now).toISOString(),
+          })) materialized++;
           continue;
         }
         // App rows only: an equal epoch still converges to one owner on every machine (§2.2), through

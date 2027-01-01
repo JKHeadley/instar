@@ -105,6 +105,21 @@ describe('OwnershipApplier — placement paging (low-epoch starvation fix)', () 
     try { SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'live-test-cleanup' }); } catch { /* best-effort */ }
   });
 
+  it('lets the applier see competing claims across pages while ordinary reads still collapse them', () => {
+    const dir = path.join(root, 'state', 'coherence-journal');
+    fs.mkdirSync(path.join(dir, 'peers'), { recursive: true });
+    for (const machine of ['zinc', 'amber']) {
+      fs.writeFileSync(path.join(dir, machine === 'zinc' ? '' : 'peers', machine + '.topic-placement.jsonl'),
+        JSON.stringify({ machine, topic: 42, seq: 1, ts: new Date(1000).toISOString(), kind: 'topic-placement',
+          data: { owner: machine, epoch: 3, reason: 'placed' } }) + '\n');
+    }
+    const reader = new CoherenceJournalReader({ stateDir: root });
+    expect(reader.query({ kind: 'topic-placement' }).entries).toHaveLength(1);
+    const result = new OwnershipApplier({ reader, store, selfMachineId: 'zinc', scanLimit: 1 }).tick();
+    expect(result.pagesScanned).toBeGreaterThan(2);
+    expect(store.read('42')?.ownerMachineId).toBe('amber');
+  });
+
   it('materializes a topic whose epoch is BELOW the first page floor (THE regression)', () => {
     // 120 topics x 6 rows = 720 high-epoch rows — comfortably over the reader's 500 cap.
     const stateDir = writeJournal(root, 120, 6, 4); // 720 rows over 4 streams (180 each)

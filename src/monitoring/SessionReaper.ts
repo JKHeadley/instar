@@ -406,6 +406,8 @@ export interface SessionReaperDeps {
   /** The duplicate-session stand-down seam. Absent ⇒ feature dark ⇒ no-op. */
   standDown?: StandDownSeam;
   /** Live config read per tick (an edit applies with no restart). */
+  /** The other machine owns a live copy. Keep normal work running until a positive pause. */
+  duplicateOwner?: (session: Session, topic: number, owner: string, since: number) => boolean;
   standDownConfig?: () => { enabled: boolean; dryRun: boolean };
   /** The ownership EPOCH the current verdict rests on — the episode key's third
    *  component and the only thing that re-admits a latched episode. */
@@ -609,6 +611,7 @@ export type TopicMovedStreakValue =
   | {
     kind: 'counting';
     count: number;
+    firstSeenAt?: number;
     lastTrueReachableAt: number;
     lastSeenAt: number;
     /** The owner the dwell has been accumulating AGAINST (predecessor round-4
@@ -1053,7 +1056,7 @@ export class SessionReaper extends EventEmitter {
   async #runCloseoutGated(
     session: Session,
     reapedThisTick: number,
-  ): Promise<{ terminated: boolean; reapedThisTick: number }> {
+  ): Promise<{ workingDuplicate?: boolean; terminated: boolean; reapedThisTick: number }> {
     let topicId: number | null = null;
     let owner: { machineId: string; displayName: string } | null = null;
     let pinnedHere = false;
@@ -1142,7 +1145,9 @@ export class SessionReaper extends EventEmitter {
         count = 1;
         lastTrueReachableAt = reachableAt;
       }
-      this.topicMovedStreak.set(key, { kind: 'counting', count, lastTrueReachableAt, lastSeenAt: now, ownerMachineId: owner.machineId });
+      const firstSeenAt = typeof prior === 'object' && prior.kind === 'counting' && prior.ownerMachineId === owner.machineId
+        ? prior.firstSeenAt ?? now : now;
+      this.topicMovedStreak.set(key, { kind: 'counting', count, lastTrueReachableAt, lastSeenAt: now, ownerMachineId: owner.machineId, firstSeenAt });
 
       if (count >= this.cfg.topicMovedConfirmTicks) {
         const reason = `topic moved to ${owner.displayName} — closing the leftover session on this machine (post-transfer closeout)`;
@@ -1151,6 +1156,19 @@ export class SessionReaper extends EventEmitter {
         const lastUserMsgAt = (() => {
           try { return this.#deps.recentUserMessageAt?.(topicId) ?? null; } catch { return null; /* @silent-fallback-ok — recent-msg signal failed → treat as no recent message → bypass not granted (safe) */ }
         })();
+        // Waiting for a pause is not a failed termination. Do not spend the veto budget,
+        // freeze tools or let the pressure pass end this work while its owner is being told.
+        if (this.killsEnabled && this.#deps.duplicateOwner && topicId > 0 && reachableAt > 0
+          && (lastUserMsgAt == null || lastUserMsgAt <= reachableAt)
+          && !this.#deps.protectedSessions().includes(session.tmuxSession)
+          && this.#deps.duplicateOwner(session, topicId, owner.machineId, firstSeenAt)) {
+          const framework = session.framework ?? this.#deps.frameworkForSession(session.tmuxSession);
+          if (this.#deps.contestedWork?.(session, topicId) || this.hasLiveToolShell(session, true)
+            || this.#deps.hasPendingInjection(session.tmuxSession)
+            || !SessionReaper.isPositivelyIdle(framework, safeCapture(this.#deps, session.tmuxSession, this.cfg.paneCaptureLines))) {
+            return { terminated: false, reapedThisTick, workingDuplicate: true };
+          }
+        }
         const bypassRecentForMove = lastUserMsgAt == null || lastUserMsgAt <= reachableAt;
         return this.#attemptCloseoutTerminate({
           session, otherOwner: owner.displayName, reason, streak: count,
@@ -1911,7 +1929,7 @@ export class SessionReaper extends EventEmitter {
             ? await this.#runCloseoutGated(session, reapedThisTick)
             : await this.#runCloseoutLegacy(session, reapedThisTick);
           reapedThisTick = outcome.reapedThisTick;
-          if (outcome.terminated) continue; // session is gone — skip the idle pipeline
+          if (outcome.terminated || ('workingDuplicate' in outcome && outcome.workingDuplicate)) continue;
         }
         // Reading one session makes several blocking tmux calls; for all sessions in a row they
         // froze the server for over a second every two minutes. Let waiting work run before each

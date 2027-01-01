@@ -556,6 +556,24 @@ export class MessageRouter implements IMessageRouter {
   // Only this internal sender supplies an identity. HTTP options never choose a message id.
   private readonly waitIds = new WeakMap<SendMessageOptions, string>();
   private readonly waitSends = new Map<string, Promise<boolean | 'uncertain'>>();
+  /** A duplicate stays at its first destination even if the owner changes while the receipt is lost. */
+  async sendDuplicateReport(to: { session: string; machineId: string }, topic: number, sourceId: string,
+    reply?: string, since?: number): Promise<SendResult> {
+    const agent = this.config.localAgent;
+    const options: SendMessageOptions = { awaited: true, report: true };
+    const digest = crypto.createHash('sha256').update(JSON.stringify([this.config.localMachine, topic, sourceId, reply])).digest('hex');
+    const id = digest + '-duplicate-' + topic;
+    this.waitIds.set(options, id);
+    const prior = await this.getMessage(id);
+    if (prior) return { messageId: id, phase: prior.delivery.phase };
+    const report = reply === undefined
+      ? 'A second copy of this conversation was also running as of ' + new Date(since ?? Date.now()).toISOString() + '. Check for work already done. Do not announce this.'
+      : 'Another copy prepared this unsent reply. Check the conversation and answer only what is still missing. Respect any stop.\n\n' + reply;
+    return this.send(this.forceLocalSender({ agent, machine: 'local', session: 'duplicate-session' }),
+      { agent, session: to.session, machine: to.machineId }, 'handoff', 'medium',
+      reply === undefined ? 'Second conversation copy' : 'Unsent reply from a second copy', report, options);
+  }
+
   async sendWaitResult(to: { session: string; machineId: string }, wait: string, result: string): Promise<boolean | 'uncertain'> {
     return this.sendInternalReport(to, ['session-wait', wait, result], 'A recorded wait ended', result);
   }
@@ -736,7 +754,7 @@ export class MessageRouter implements IMessageRouter {
     }
     const waitId = options && this.waitIds.get(options);
     // No envelope left this machine. Let the next wait pass retry the same id after the peer returns.
-    if (generationUnavailable && waitId) return { messageId: waitId, phase: 'failed', delivered: false };
+    if (generationUnavailable && waitId && !waitId.includes('-duplicate-')) return { messageId: waitId, phase: 'failed', delivered: false };
     const messageId = waitId ?? crypto.randomUUID();
     const now = new Date().toISOString();
     const ttlMinutes = options?.ttlMinutes ?? DEFAULT_TTL[type];
@@ -787,8 +805,15 @@ export class MessageRouter implements IMessageRouter {
       },
     };
 
-    // Save to local store (outbox)
-    await this.store.save(envelope);
+    // Never replace the first destination, typing evidence or signed receipt on a repeated handoff.
+    if (waitId?.includes('-duplicate-')) {
+      if (!await this.store.saveIfAbsent(envelope)) {
+        const prior = await this.getMessage(messageId);
+        return { messageId, phase: prior?.delivery.phase ?? 'failed', delivered: false };
+      }
+    } else {
+      await this.store.save(envelope);
+    }
     if (from.agent === this.config.localAgent) this.config.waker?.noteSent(envelope);
 
     // Track thread if message has a threadId
