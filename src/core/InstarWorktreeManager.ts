@@ -14,7 +14,9 @@
 
 import crypto from 'node:crypto';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
-import { execFileSync } from 'node:child_process';
+import { availableBytes, MIN_FREE_BYTES } from './installDiskSpace.js';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -755,8 +757,6 @@ export async function createWorktree(opts: CreateWorktreeOptions): Promise<Creat
   ensureWorktreesDir(worktreesDir);
   const createLock = acquireWorktreeCreateLock(agentHome);
   try {
-  assertWorktreeCapacity(worktreesDir);
-
   const existingSlugsLower = new Set(
     fs.readdirSync(worktreesDir).map((entry) => entry.toLowerCase()),
   );
@@ -806,6 +806,10 @@ export async function createWorktree(opts: CreateWorktreeOptions): Promise<Creat
   if (!isRealDirectory(worktreesDir) || fs.realpathSync(worktreesDir) !== worktreesReal) {
     throw new Error(`path-containment: ${worktreesDir} changed before worktree add`);
   }
+  await makeWorktreeRoom(worktreesReal, instarRepo);
+  if (!isRealDirectory(worktreesDir) || fs.realpathSync(worktreesDir) !== worktreesReal) {
+    throw new Error(`path-containment: ${worktreesDir} changed during the space check`);
+  }
   assertWorktreeCapacity(worktreesDir);
   // Checking out the whole repository can exceed the general 30-second Git
   // budget on a busy disk. Keep a finite five-minute deadline only for add.
@@ -813,6 +817,8 @@ export async function createWorktree(opts: CreateWorktreeOptions): Promise<Creat
   if (!addResult.ok) {
     throw new Error(classifyWorktreeAddError(addResult.error, worktreePath, instarRepo));
   }
+
+  await shareCheckoutBlocks(instarRepo, worktreePath);
 
   // Per-worktree git identity. Cosmetic attribution, not authority. Signing
   // configuration (user.signingkey, commit.gpgsign, gpg.format,
@@ -911,8 +917,163 @@ export function acquireWorktreeCreateLock(agentHome: string): { release: () => v
   };
 }
 
+function roomAt(dir: string): number | null {
+  try { return availableBytes(dir); }
+  catch { return null; } // @silent-fallback-ok — like an update, unknown space never authorizes cleanup
+}
+
+export function assertWorktreeRoom(dir: string, free = roomAt(dir)): void {
+  if (free !== null && free < MIN_FREE_BYTES) {
+    const gb = (n: number) => (Math.floor(n * 100 / 1024 ** 3) / 100).toFixed(2);
+    throw new Error(`worktree-capacity: Only ${gb(free)} GB is free. A new worktree needs at least ${gb(MIN_FREE_BYTES)} GB free.`);
+  }
+}
+
+// A linked checkout borrows its common repository, which Git leaves alone.
+// Keep any checkout that could itself supply objects, including nested bare
+// repositories and ignored installations. Do not follow directory links.
+function containsObjectStore(root: string): boolean {
+  const todo = [root];
+  while (todo.length) {
+    const dir = todo.pop()!;
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    if (entries.some(e => e.name.toLowerCase() === 'objects') &&
+        entries.some(e => e.name.toLowerCase() === 'head')) return true;
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (entry.name.toLowerCase() === '.git') return true;
+        todo.push(path.join(dir, entry.name));
+      }
+    }
+  }
+  return false;
+}
+
+async function makeWorktreeRoom(worktreesDir: string, instarRepo: string): Promise<void> {
+  let free = roomAt(worktreesDir);
+  if (free === null || free >= MIN_FREE_BYTES) return;
+  const { makeAgentWorktreeReaperDeps } = await import('../monitoring/agentWorktreeGit.js');
+  const { AgentWorktreeReaper } = await import('../monitoring/AgentWorktreeReaper.js');
+  const deps = makeAgentWorktreeReaperDeps({ instarRepo, worktreesDir, githubMergeCheck: false });
+  const reaper = new AgentWorktreeReaper(deps);
+  const listed = deps.listWorktrees();
+  if (listed.ok) {
+    const candidates = listed.worktrees.flatMap(info => {
+      const p = info.path;
+      if (path.dirname(p) !== worktreesDir || p === instarRepo || !isRealDirectory(p)) return [];
+      try {
+        const pointer = fs.lstatSync(path.join(p, '.git'));
+        // A checkout without a commit of its own reads as merged, so one just made would be the first to go.
+        if (!pointer.isFile() || Date.now() - pointer.mtimeMs < 24 * 3_600_000) return [];
+        return [{ info, born: pointer.mtimeMs, ino: pointer.ino }];
+      } catch { return []; } // @silent-fallback-ok — keep an inaccessible registration
+    }).sort((a, b) => a.born - b.born);
+    await deps.preparePass?.();
+    for (const { info, ino } of candidates) {
+      try {
+        const admin = git(['rev-parse', '--absolute-git-dir'], info.path, 'InstarWorktreeManager:inspect-registration', 'read');
+        if (fs.existsSync(path.join(admin, 'objects')) || fs.existsSync(path.join(admin, 'index.lock')) ||
+            fs.realpathSync(info.path) !== info.path ||
+            fs.lstatSync(path.join(info.path, '.git')).ino !== ino ||
+            reaper.evaluate(info).verdict !== 'reap-eligible' ||
+            containsObjectStore(info.path) || reaper.reclaimRaceGuard(info)) continue;
+        const current = roomAt(worktreesDir);
+        if (current === null) break;
+        free = current;
+        if (free >= MIN_FREE_BYTES) break;
+        deps.removeWorktree(info.path);
+      } catch {
+        // @silent-fallback-ok — a failed check or removal keeps this candidate. Re-measure before trying another.
+      }
+      const after = roomAt(worktreesDir);
+      if (after === null) break;
+      free = after;
+      if (free >= MIN_FREE_BYTES) break;
+    }
+  }
+  assertWorktreeRoom(worktreesDir, free);
+}
+
+// Keep Git's checkout (including filters and post-checkout hooks) authoritative.
+// One process for all files. clonefile has no silent full-copy fallback on APFS.
+// Compare the clone itself so even a concurrently edited source cannot leak bytes.
+const shareCheckout = String.raw`
+import ctypes, os, signal, stat, sys, tempfile
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+lib = ctypes.CDLL(None)
+clone = lib.clonefile
+src, dst = map(os.fsencode, sys.argv[1:])
+def entries(data):
+    for row in data.split(b'\0'):
+        if row.startswith((b'100644 ', b'100755 ')):
+            yield row.split(b'\t', 1)[1], row.split(b'\t', 1)[0]
+have, want = map(dict, map(entries, sys.stdin.buffer.read().split(b'\0\0', 1)))
+def same(a, b):
+    with open(a, 'rb') as x, open(b, 'rb') as y:
+        while True:
+            chunk = x.read(131072)
+            if chunk != y.read(131072): return False
+            if not chunk: return True
+with tempfile.TemporaryDirectory(dir=dst) as folder:
+    tmp = os.path.join(folder, b'copy')
+    for rel, mode in want.items():
+        if have.get(rel) != mode or not mode.endswith(b' 0'): continue
+        a, b = os.path.join(src, rel), os.path.join(dst, rel)
+        try:
+            before = os.lstat(b)
+            if not stat.S_ISREG(before.st_mode) or not before.st_size or before.st_nlink != 1: continue
+            original = os.lstat(a)
+            if original.st_mode != before.st_mode or original.st_flags: continue
+            if os.path.realpath(a) != a or os.path.realpath(b) != b: continue
+            if clone(a, tmp, 1): continue
+            copy = os.lstat(tmp)
+            if copy.st_flags or before.st_flags or copy.st_mode != before.st_mode or copy.st_size != before.st_size: continue
+            if lib.listxattr(tmp, None, 0, 1) or lib.listxattr(b, None, 0, 1) or not same(tmp, b): continue
+            now = os.lstat(b)
+            if now.st_ino == before.st_ino and now.st_ctime_ns == before.st_ctime_ns:
+                os.replace(tmp, b)
+        except OSError:
+            pass
+        finally:
+            if os.path.lexists(tmp): os.unlink(tmp)
+`;
+
+export async function shareCheckoutBlocks(source: string, target: string, timeout = 300_000): Promise<void> {
+  if (os.type() !== 'Darwin') return;
+  const read = (cwd: string, args: string[]) => SafeGitExecutor.read(args, {
+    cwd, sourceTreeReadOk: true, operation: 'InstarWorktreeManager:compare-checkout', timeout,
+  });
+  try {
+    // Without developer tools the system Python stub opens an installer.
+    const { stdout } = await promisify(execFile)('/usr/bin/xcode-select', ['-p'], { timeout: 2_000 });
+    if (!stdout.trim()) return;
+    const files = ['ls-files', '--stage', '-z'];
+    const have = await read(source, files);
+    const want = await read(target, files);
+    if (!have.endsWith('\0') || !want.endsWith('\0') || !want || have.includes('\uFFFD') || want.includes('\uFFFD')) return;
+    if (await read(target, ['status', '--porcelain', '--untracked-files=no'])) return;
+    await new Promise<void>((resolve, reject) => {
+      const child = execFile('/usr/bin/python3', ['-I', '-c', shareCheckout, fs.realpathSync(source), fs.realpathSync(target)],
+        { timeout }, error => error ? reject(error) : resolve());
+      child.stdin?.on('error', () => child.kill());
+      child.stdin?.end(have + '\0' + want);
+    });
+  } catch {
+    // @silent-fallback-ok — missing interpreter, unsupported filesystem or failed listing leaves Git's ordinary files.
+  }
+  let dirty: string;
+  try {
+    dirty = await read(target, ['status', '--porcelain', '--untracked-files=no']);
+  } catch {
+    // @silent-fallback-ok — each replacement was compared byte for byte. Only a reported difference fails creation.
+    return;
+  }
+  if (dirty) throw new Error('The new worktree differs from its Git checkout.');
+}
+
 /** Keep full checkout growth bounded before git creates another source tree. */
 export function assertWorktreeCapacity(worktreesDir: string, limit = 500): void {
+  assertWorktreeRoom(worktreesDir);
   const directories = fs.readdirSync(worktreesDir, { withFileTypes: true })
     // `.trash` holds the reaper's renamed-away checkouts, never a live worktree.
     .filter((entry) => entry.isDirectory() && entry.name !== '.trash')
@@ -933,6 +1094,7 @@ function describeWorktreeFolder(worktreesDir: string, directories: string[]): st
   for (const name of directories) {
     if (fs.existsSync(path.join(worktreesDir, name, '.git'))) { checkouts += 1; continue; }
     const hyphen = name.indexOf('-', 1);
+    // bounded-input-reviewed: groups folder names for a message a person reads; no model sees it.
     const group = hyphen === -1 ? name : `${name.slice(0, hyphen)}-*`;
     others.set(group, (others.get(group) ?? 0) + 1);
   }

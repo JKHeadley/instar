@@ -13,6 +13,7 @@ import { resolveDevAgentGate } from '../core/devAgentGate.js';
 import { redactForLiveTail } from '../core/liveTailRedaction.js';
 import { LlmQueue } from '../monitoring/LlmQueue.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { auditWriter } from '../monitoring/ownedRepos/wiring.js';
 import { IntentStore } from './IntentStore.js';
 import { SourceKeyStore } from './SealedQuotes.js';
 import { IntentIntake } from './IntentIntake.js';
@@ -279,6 +280,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
     },
     machines: () => seams?.machines?.() ?? [d.machineId],
     mayJudgeOld: budgetForOld,
+    passRow: auditWriter(path.join(d.config.stateDir, 'logs', 'intent-alignment.jsonl')),
     messageLink: (ck, nativeId) => {
       const tg = /^telegram:(-?\d+)$/.exec(ck);
       const chat = d.telegram?.getChatId?.() ?? null;

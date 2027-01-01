@@ -111,6 +111,9 @@ describe('/intent routes', () => {
     await rt.review.run('full');
     const owner = await request(app).get('/intent/review/latest');
     expect(owner.body.full.ok).toBe(true);
+    const log = fs.readFileSync(path.join(dir, 'logs', 'intent-alignment.jsonl'), 'utf8').trim().split('\n');
+    expect(log).toHaveLength(1);
+    expect(JSON.parse(log[0])).toEqual({ ts: expect.any(String), event: 'intent-review-pass', kind: 'full', ok: owner.body.full.ok });
     expect(owner.body.status.intake.receipted).toBe(4);
     const scoped = await request(app).get('/intent/review/latest').set('x-test-place', 'telegram:topic:42');
     expect(scoped.body.full.summaryUrl).toBeNull();
