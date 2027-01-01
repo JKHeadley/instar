@@ -51,6 +51,7 @@ vi.mock('node:child_process', () => {
 });
 
 // Import after mock
+import { wireStartupDeathRestart, STARTUP_DEATH_REASON, STARTUP_DEATH_RETRY_DELAYS_MS } from '../../src/core/startupDeathRestart.js';
 import { SessionManager, RESUME_REOPEN_FAILED_NOTE } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -178,6 +179,167 @@ describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
       expect(injectSpy).toHaveBeenCalled();
       expect(pendingFiles()).toHaveLength(0);
     }, { timeout: 5000 });
+  });
+
+  it.each([
+    ['starts again with the same message', true, false, false, 2, 1, 0],
+    ['ends after the second death with one notice', false, false, false, 2, 0, 1],
+    ['respects a stop during startup', true, true, false, 1, 0, 0],
+    ['leaves a claimed message to ingress recovery', true, false, true, 1, 0, 1],
+  ] as const)('%s', async (_title, ready, stopped, recovery, starts, writes, notices) => {
+    const wait = vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry');
+    const inject = vi.spyOn(manager, 'injectMessage').mockImplementation(handOffAndAccept);
+    const failed = vi.fn();
+    const message = 'Which lantern is blue?';
+    let attempts = 0;
+    wait.mockImplementation(async () => {
+      if (++attempts === 2 && ready) return true;
+      mockTmuxSessions.clear();
+      return false;
+    });
+    const options = {
+      telegramTopicId: 42, awaitInitialInjection: true,
+      startupDelivery: { recovery: () => recovery, current: () => !stopped, failed },
+    };
+    await manager.spawnInteractiveSession(message, 'lantern', options);
+    expect(wait).toHaveBeenCalledTimes(starts);
+    expect(inject).toHaveBeenCalledTimes(writes);
+    if (writes) expect(inject.mock.calls[0][1]).toBe(message);
+    expect(failed).toHaveBeenCalledTimes(notices);
+    // A later boot sees the name reused by an unrelated session.
+    mockTmuxSessions.add(wait.mock.calls[0][0]);
+    expect((await manager.recoverPendingInjects()).redelivered).toEqual([]);
+    expect(inject).toHaveBeenCalledTimes(writes);
+  });
+
+  it.each(['after the ready prompt', 'with a processing row'])('keeps the listener restart %s', async phase => {
+    const claimed = phase === 'with a processing row';
+    const respawn = vi.fn(async () => {});
+    const taken = vi.fn((id: string) => manager.startupRetryTaken(id));
+    const listener = wireStartupDeathRestart(manager, {
+      topicForSession: () => 42, hasLiveSessionForTopic: () => false, operatorStoppedSince: () => false,
+      isStandingDown: () => false, startupRetryTaken: taken, respawn, raiseExhausted: vi.fn(),
+    });
+    const die = (name: string) => {
+      const session = state.findSessionByTmux(name)!;
+      mockTmuxSessions.clear();
+      vi.useFakeTimers();
+      manager.emit('sessionExited', { session, reason: STARTUP_DEATH_REASON });
+    };
+    vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
+      .mockImplementation(async name => {
+        if (claimed) die(name);
+        return !claimed;
+      });
+    vi.spyOn(manager as unknown as { awaitFirstMessagePrompt(s: string, why: string): Promise<void> }, 'awaitFirstMessagePrompt')
+      .mockImplementation(async name => { die(name); throw new Error('pane exited'); });
+    const failed = vi.fn();
+    try {
+      const launch = manager.spawnInteractiveSession('Amber lantern', 'amber', {
+        telegramTopicId: 42, awaitInitialInjection: true,
+        startupDelivery: { recovery: () => claimed, current: () => true, failed },
+      });
+      const settled = claimed ? launch : expect(launch).rejects.toThrow('pane exited');
+      await settled;
+      await vi.advanceTimersByTimeAsync(STARTUP_DEATH_RETRY_DELAYS_MS[0]);
+      expect(taken).toHaveReturnedWith(false);
+      expect(respawn).toHaveBeenCalledOnce();
+      expect(failed).toHaveBeenCalledTimes(claimed ? 1 : 0);
+    } finally { listener.dispose(); vi.useRealTimers(); }
+  });
+
+  it.each([
+    ['reports an interrupted retry once on the next boot', 'quiet'],
+    ['skips the boot notice for a seven hour old retry', 'expired'],
+    ['skips the boot notice after a later message in the topic', 'active'],
+    ['leaves a startup death during shutdown for the next boot', 'shutdown'],
+  ] as const)('%s', async (_title, phase) => {
+    const ending = phase === 'shutdown';
+    const launch = manager.spawnInteractiveSessionUnlocked.bind(manager);
+    // End the old process at the launch boundary. No retry or cleanup runs in it.
+    vi.spyOn(manager, 'spawnInteractiveSessionUnlocked').mockImplementationOnce(launch)
+      .mockImplementationOnce(async () => 'interrupted');
+    vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
+      .mockImplementationOnce(async () => { mockTmuxSessions.clear(); return false; });
+    const failed = vi.fn();
+    await manager.spawnInteractiveSession('Blue lantern', 'lantern', {
+      telegramTopicId: 42, awaitInitialInjection: true,
+      startupDelivery: { recovery: () => false, current: () => true, available: () => !ending, shuttingDown: () => ending, failed },
+    });
+    expect(manager.spawnInteractiveSessionUnlocked).toHaveBeenCalledTimes(ending ? 1 : 2);
+    expect(failed).not.toHaveBeenCalled();
+    const next = new SessionManager(manager['config'], new StateManager(stateDir));
+    const notice = vi.fn(async (_topic: number) => {});
+    const inject = vi.spyOn(next, 'injectMessage').mockImplementation(handOffAndAccept);
+    const file = path.join(pendingDir(), pendingFiles()[0]);
+    const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (phase === 'expired') {
+      record.createdAt = new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString();
+      fs.writeFileSync(file, JSON.stringify(record));
+    }
+    const history = (topic: number) => topic === 42 && phase === 'active'
+      ? [{ timestamp: new Date(Date.parse(record.createdAt) + 1).toISOString() }] : [];
+    const result = await next.recoverPendingInjects(notice, history);
+    await next.recoverPendingInjects(notice, history);
+    if (phase === 'expired' || phase === 'active') {
+      expect(notice).not.toHaveBeenCalled();
+      expect(phase === 'expired' ? result.expired : result.deadSession).toEqual([record.tmuxSession]);
+    } else {
+      expect(notice).toHaveBeenCalledOnce();
+      expect(notice.mock.calls[0][0]).toBe(42);
+    }
+    expect(inject).not.toHaveBeenCalled();
+    expect(pendingFiles()).toEqual([]);
+  });
+
+  it('keeps later messages behind the first handoff across a second start', async () => {
+    let finish!: (ready: boolean) => void;
+    const wait = vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
+      .mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; })).mockResolvedValue(true);
+    const inject = vi.spyOn(manager, 'injectMessage').mockImplementation(handOffAndAccept);
+    let first!: Promise<void>;
+    const release = vi.fn();
+    const holdTopic = vi.fn(() => release);
+    const name = await manager.spawnInteractiveSession('First lantern', 'lantern', {
+      telegramTopicId: 42, startupDelivery: { recovery: () => false, current: () => true, failed: vi.fn(), holdTopic },
+      onFirstMessage: settled => { first = settled; },
+    });
+    const startupPending = manager.isStartupDeliveryPending?.(name);
+    const second = first.then(() => manager.injectMessage(name, 'Second lantern'));
+    const third = second.then(() => manager.injectMessage(name, 'Third lantern'));
+    mockTmuxSessions.clear();
+    finish(false);
+    await third;
+    expect(holdTopic).toHaveBeenCalledOnce();
+    expect(startupPending).toBe(true);
+    expect(holdTopic).toHaveBeenCalledWith('retry');
+    expect(manager.isStartupDeliveryPending(name)).toBe(false);
+    expect(release).toHaveBeenCalledOnce();
+    expect(holdTopic.mock.invocationCallOrder[0]).toBeLessThan(wait.mock.invocationCallOrder[1]);
+    expect(release.mock.invocationCallOrder[0]).toBeGreaterThan(inject.mock.invocationCallOrder[0]);
+    expect(release.mock.invocationCallOrder[0]).toBeLessThan(inject.mock.invocationCallOrder[1]);
+    expect(wait).toHaveBeenCalledTimes(2);
+    expect(inject.mock.calls.map(([pane, text]) => [pane, text])).toEqual([
+      [name, 'First lantern'], [name, 'Second lantern'], [name, 'Third lantern'],
+    ]);
+  });
+
+  it('a replacement owns the name before the first readiness check returns', async () => {
+    const first = vi.spyOn(manager as unknown as { handleReadyAndInject(...args: unknown[]): Promise<void> }, 'handleReadyAndInject');
+    let finish!: (ready: boolean) => void;
+    const wait = vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
+      .mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; })).mockResolvedValue(true);
+    const inject = vi.spyOn(manager, 'injectMessage').mockImplementation(handOffAndAccept);
+    const failed = vi.fn();
+    const options = { telegramTopicId: 42, startupDelivery: { recovery: () => false, current: () => true, failed } };
+    await manager.spawnInteractiveSession('Blue lantern', 'lantern', options);
+    mockTmuxSessions.clear();
+    await manager.spawnInteractiveSession('Blue lantern', 'lantern', { ...options, awaitInitialInjection: true });
+    finish(true);
+    await first.mock.results[0].value;
+    expect(wait).toHaveBeenCalledTimes(2);
+    expect(inject).toHaveBeenCalledOnce();
+    expect(failed).not.toHaveBeenCalled();
   });
 
   it('a refused answer at startup is not sent again on server boot', async () => {
