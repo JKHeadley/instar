@@ -200,6 +200,69 @@ describe('delivered means read (rung 6 part B)', () => {
     expect(typed).toBe(0);
   });
 
+  describe('accepted while something else was in the way, and not typed yet', () => {
+    let held: boolean;
+    let skew: number;
+    let holding: DeliveryRetryManager;
+    let id: string;
+    const ticks = async (...minutes: number[]) => { for (const m of minutes) { skew += m * 60_000; await holding.tick(); } };
+    const resends = async () => (await store.get(id))!.delivery.transitions.filter((t) => t.reason === UNREAD_RESEND_REASON).length;
+    beforeEach(async () => {
+      held = true; skew = 0; readAnswer = false;
+      const real = Date.now;
+      vi.spyOn(Date, 'now').mockImplementation(() => real() + skew);
+      holding = new DeliveryRetryManager(store, new MessageDelivery(new MessageFormatter(), {
+        getForegroundProcess: () => 'bash', isSessionAlive: () => true, hasActiveHumanInput: () => false,
+        sendKeys: () => { typed++; return true; },
+      }), {
+        agentName: 'test-agent', readByRecipient: () => readAnswer, stillHeld: () => held,
+        onDeadLetter: (e, reason) => deadLetters.push({ id: e.message.id, reason }),
+      });
+      const env = delivered({ reason: 'queued for session target-session: accepted by its delivery queue, not typed yet' });
+      env.message.ttlMinutes = 600; id = env.message.id;
+      await store.save(env);
+    });
+    afterEach(() => { holding.stop(); vi.restoreAllMocks(); });
+
+    it('is not sent again while it is still held, however long that takes', async () => {
+      await ticks(0, 30, 60, 120);
+      expect({ typed, resends: await resends(), phase: (await store.get(id))!.delivery.phase }).toEqual({ typed: 0, resends: 0, phase: 'delivered' });
+    });
+
+    it('is sent again once when nothing is held any more and nobody read it, and then its sender is told', async () => {
+      await ticks(0);
+      held = false;
+      await ticks(1, 4);
+      expect(await resends()).toBe(0);
+      await ticks(1, 1);
+      expect(await resends()).toBe(1);
+      expect(typed).toBe(1);
+      await ticks(6, 1);
+      expect((await store.get(id))!.delivery).toMatchObject({ phase: 'failed', failureReason: UNREAD_FAIL_REASON });
+      expect(deadLetters).toEqual([{ id, reason: UNREAD_FAIL_REASON }]);
+      expect(typed).toBe(1);
+    });
+
+    it('is not typed a second time when it went in and its transcript shows it a little later', async () => {
+      await ticks(0);
+      held = false;
+      await ticks(1, 2);
+      readAnswer = true;
+      await ticks(1, 10);
+      expect({ typed, resends: await resends(), phase: (await store.get(id))!.delivery.phase }).toEqual({ typed: 0, resends: 0, phase: 'read' });
+    });
+
+    it('waits anew when something is held for its session again', async () => {
+      held = false;
+      await ticks(0, 4);
+      held = true;
+      await ticks(2);
+      held = false;
+      await ticks(1, 4);
+      expect({ typed, resends: await resends() }).toEqual({ typed: 0, resends: 0 });
+    });
+  });
+
   it('bounces to the sender a message typed into a session that has since ended', async () => {
     // The recipient restarted or was moved to another account: a new session id.
     const gone = new DeliveryRetryManager(store, new MessageDelivery(new MessageFormatter(), {

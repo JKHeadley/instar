@@ -14008,6 +14008,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return 'held';
   }
 
+  /** Is a text that was accepted for this session still waiting: behind an open menu, in its queue, or as a stored Codex row? */
+  holdsTextFor(tmuxSession: string): boolean {
+    if (this.menuHeld()?.waitsFor(tmuxSession) || this.injectionSequencer().isBusy(tmuxSession)) return true;
+    return !!this.inboundDeliveries
+      && this.waitingRows(String(this.getTopicBinding(tmuxSession)?.topicId ?? tmuxSession)).length > 0;
+  }
+
   /** A pane write the caller was already told succeeded did not land (CMT-2537): log it and put
    *  it on the degradation feed, the same place message-delivery failures go. */
   private reportDeferredPaneWriteFailure(tmuxSession: string, label: string, err: unknown): void {

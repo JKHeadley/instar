@@ -143,6 +143,11 @@ export interface DeliveryRetryManagerConfig {
    * which keeps today's behaviour. Absent ⇒ no read checking.
    */
   readByRecipient?: (envelope: MessageEnvelope) => boolean | null;
+  /**
+   * Does the server still hold something back for the session this message was accepted for (an open menu, a busy
+   * delivery queue)? Absent: a message that was accepted and not typed yet counts as held for good.
+   */
+  stillHeld?: (envelope: MessageEnvelope) => boolean;
 }
 
 /**
@@ -161,6 +166,8 @@ export class DeliveryRetryManager {
   private timer: ReturnType<typeof setInterval> | null = null;
   /** Message id -> when its read check may ask again. An entry is dropped once that time is reached. */
   private readonly readCheckAgainAt = new Map<string, number>();
+  /** Message id -> when a message accepted without being typed was first seen no longer held. */
+  private readonly holdEndedAt = new Map<string, number>();
 
   /** Track watchdog targets: messageId → injection timestamp */
   private readonly watchdogTargets = new Map<string, number>();
@@ -202,6 +209,7 @@ export class DeliveryRetryManager {
     }
     this.watchdogTargets.clear();
     this.retryState.clear();
+    this.holdEndedAt.clear();
     // Reset the in-flight latch on stop. If a cycle is genuinely mid-flight
     // when stop() is called, the latch clears on the cycle's own finally
     // block anyway — this is belt-and-suspenders for the case where the
@@ -320,6 +328,8 @@ export class DeliveryRetryManager {
       : await this.store.queryInbox(this.config.agentName);
 
     for (const [id, at] of this.readCheckAgainAt) if (Date.now() >= at) this.readCheckAgainAt.delete(id);
+    // Looked at on every tick and acted on after READ_CHECK_AFTER_MS: an older entry belongs to a message that ended.
+    for (const [id, at] of this.holdEndedAt) if (Date.now() - at > 2 * READ_CHECK_AFTER_MS) this.holdEndedAt.delete(id);
     for (const snapshot of inbox) {
       // These phases have no retry, expiry, or acknowledgement action in this loop.
       if (['read', 'failed', 'expired', 'dead-lettered'].includes(snapshot.delivery.phase)) continue;
@@ -655,7 +665,7 @@ export class DeliveryRetryManager {
     }
     // Accepted by the session's own delivery queue but not typed yet (CMT-2795): it
     // is typed after the messages ahead of it, so a resend would only duplicate it.
-    if (waitsInQueue(envelope.delivery)) return false;
+    if (waitsInQueue(envelope.delivery) && !this.holdIsOver(envelope)) return false;
     if (!envelope.delivery.transitions.some((t) => t.reason === UNREAD_RESEND_REASON)) {
       envelope.delivery.transitions.push({ from: 'delivered', to: 'queued', at, reason: UNREAD_RESEND_REASON });
       envelope.delivery.phase = 'queued';
@@ -670,6 +680,22 @@ export class DeliveryRetryManager {
     await this.store.updateEnvelope(envelope);
     this.retryState.delete(messageId);
     this.notifyDeadLetter(envelope, UNREAD_FAIL_REASON);
+    return true;
+  }
+
+  /**
+   * A message that was accepted but not typed is judged like a typed one only when nothing is held for its session any
+   * more, and only READ_CHECK_AFTER_MS later: it may just have been typed, and then its transcript needs that time too.
+   */
+  private holdIsOver(envelope: MessageEnvelope): boolean {
+    const id = envelope.message.id;
+    let held = true;
+    try { held = this.config.stillHeld?.(envelope) ?? true; } catch { /* @silent-fallback-ok: unknown counts as held, so nothing is typed twice */ }
+    if (held) { this.holdEndedAt.delete(id); return false; }
+    const since = this.holdEndedAt.get(id);
+    if (since === undefined) this.holdEndedAt.set(id, Date.now());
+    if (since === undefined || Date.now() - since < READ_CHECK_AFTER_MS) return false;
+    this.holdEndedAt.delete(id);
     return true;
   }
 
