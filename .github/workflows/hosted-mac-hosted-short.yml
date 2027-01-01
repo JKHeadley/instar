@@ -1,0 +1,41 @@
+# TRIAL, lives only on its own branch and is never merged. Short test runs of single changes, red and green side by side on one
+# free machine. Holds no secret and reports nothing to a pull request.
+name: Hosted short runs on a Mac
+on:
+  push:
+    branches: ['echo/hosted-short-*']
+permissions:
+  contents: read
+# One lane: at most three free Macs at a time. The next batch waits until the last one has ended.
+concurrency:
+  group: rows-on-a-mac
+  cancel-in-progress: false
+jobs:
+  rows:
+    name: ${{ matrix.case }}
+    runs-on: macos-26
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        case: ["mac1", "mac2"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.14.1
+      - run: command -v tmux || HOMEBREW_NO_AUTO_UPDATE=1 brew install tmux; tmux -V; sw_vers
+      - name: Rows
+        run: |
+          cp -R .github/hosted-short "$RUNNER_TEMP/tools"
+          bash "$RUNNER_TEMP/tools/run-pair-mac.sh" "$RUNNER_TEMP/tools/${{ matrix.case }}.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: short-${{ matrix.case }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
