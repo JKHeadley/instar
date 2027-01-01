@@ -89,8 +89,35 @@ describe('find', () => {
     const result = await lookup(evaluate).find({ person: 'Mira', claim: 'who ordered the greenhouse heater?' });
     expect(result.suggestions.map(s => s.ref.message)).toEqual(['5']);
     expect(result.suggestions[0].notice).toBe('Word match only, no proof who said it. Suggestion only.');
-    expect(result.warnings).toEqual(['No message was found that clearly supports this. These only share words with it or with a rewording of it.']);
+    expect(result.warnings).toEqual(['No message was found that clearly supports this. These only share words with it or with a rewording of it. A name, place or date from the message helps.']);
     expect(evaluate).toHaveBeenCalledTimes(2);
+  });
+
+  it('finds a message by the short form that a rewording names, as a word of its own', async () => {
+    write([{ ...row, text: 'is there no VM left for the greenhouse plan?' }, { ...row, messageId: 6, text: 'the svmx heater is warm' }]);
+    const evaluate = vi.fn().mockResolvedValueOnce('{"phrases":["who ordered the VMs"]}').mockResolvedValueOnce('{"ranked":[]}');
+    const result = await lookup(evaluate).find({ person: 'Mira', claim: 'who ordered the virtual machines?' });
+    expect(result.suggestions.map(s => s.ref.message)).toEqual(['5']);
+  });
+
+  it('puts a word of most wordings before one that a single rewording brought in, and shows both', async () => {
+    write([...[1, 2, 3, 4, 5].map(messageId => ({ ...row, messageId, text: 'the heater is warm, note ' + messageId })), ...[6, 7, 8].map(messageId => ({ ...row, messageId, text: 'somebody provisioned the seedlings, note ' + messageId }))]);
+    const evaluate = vi.fn().mockResolvedValueOnce('{"phrases":["who bought the heater","the heater was delivered","who provisioned the heater","who wanted a heater"]}').mockResolvedValueOnce('{"ranked":[]}');
+    const result = await lookup(evaluate).find({ person: 'Mira', claim: 'who ordered the heater?' });
+    expect(result.suggestions.map(s => s.ref.message)).toEqual(['6', '7', '8', '1', '2', '3']);
+  });
+
+  it.each([
+    ['a rare word that only the claim has', 'who chose the supplier of the projectors for the garden?', 'the supplier sends plants', 'the garden walk is long'],
+    ['a name in capitals that is also an ordinary word', 'who said IT buys the projectors at the supplier?', 'the supplier sends plants', 'I think it is fine'],
+  ])('keeps the right message for the model and in the list with %s', async (_, claim, one, other) => {
+    const today = new Date().toISOString();
+    write([{ ...row, text: 'get the projectors from Brellwick please', timestamp: new Date(Date.now() - 40 * 86_400_000).toISOString() },
+      ...Array.from({ length: 120 }, (_row, i) => ({ ...row, messageId: 100 + i, text: (i % 2 ? one : other) + ', note ' + i, timestamp: today }))]);
+    const evaluate = vi.fn().mockResolvedValueOnce('{"phrases":["IT and the supplier for the garden","garden supplier chosen by IT","who picked the supplier for IT","the supplier of the garden, IT"]}').mockResolvedValueOnce('{"ranked":[]}');
+    const result = await lookup(evaluate).find({ person: 'Mira', claim });
+    expect(evaluate.mock.calls[1][0]).toContain('Brellwick');
+    expect(result.suggestions.map(s => s.ref.message)).toContain('5');
   });
 
   it('says that nothing was found only when no message shares a word', async () => {
