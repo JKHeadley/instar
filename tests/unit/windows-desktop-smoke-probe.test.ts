@@ -55,6 +55,13 @@ describe('the Windows package job asks its companion', () => {
     expect(wrong.asked).toHaveLength(1);
   });
 
+  it('names the reason when the PowerShell process itself fails', () => {
+    const run = probe([]); // no answer prepared: the stand-in ends with an error of its own
+    expect(run.status).toBe(1);
+    expect(run.output).toMatch(/transport process failed \(exit 1\): .*answer-1/);
+    expect(run.asked).toHaveLength(1);
+  });
+
   it('lets Windows name the free port, and says on a failure whether the companion still runs', () => {
     const workflow = fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8');
     const step = workflow.slice(workflow.indexOf('- name: Verify Windows-local signed update handoff'));
