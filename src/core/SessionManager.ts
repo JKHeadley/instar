@@ -1601,7 +1601,7 @@ export class SessionManager extends EventEmitter {
 
   /** Track pending Telegram injections awaiting agent response.
    *  Key = tmuxSession name. Cleared when agent replies via /telegram/reply/:topicId. */
-  private pendingInjections = new Map<string, { topicId: number; injectedAt: number; text: string }>();
+  private pendingInjections = new Map<string, { topicId: number; injectedAt: number; text: string; heldReplies?: Set<string> }>();
 
   /** Dedup ledger for the Telegram→session delivery chokepoint.
    *  Key = `${tmuxSession}:${messageId}` → deliveredAt(ms). A single user message
@@ -13533,13 +13533,20 @@ rm()  { "${shimRunner}" rm  "$@"; }
     catch { /* @silent-fallback-ok: a listener error must not change a delivered inject; the reply link is metadata */ }
   }
 
-  /**
-   * Clear the injection tracker for a topic when the agent sends a reply.
-   * Called from the /telegram/reply/:topicId route.
-   */
-  clearInjectionTracker(topicId: number): void {
+  /** Capture the actual question before reply review yields. A later injection replaces
+   * this object, so even a delayed hold cannot attach to the next question. */
+  captureHeldReply(session: string, topicId: number): ((operationId: string) => void) | undefined {
+    const pending = this.pendingInjections.get(session);
+    if (!pending || pending.topicId !== topicId) return;
+    return operationId => {
+      if (this.pendingInjections.get(session) === pending) (pending.heldReplies ??= new Set()).add(operationId);
+    };
+  }
+
+  /** Immediate replies clear the topic as before. Recovery needs an exact held operation. */
+  clearInjectionTracker(reply: number | { heldOperationId: string }): void {
     for (const [session, info] of this.pendingInjections) {
-      if (info.topicId === topicId) {
+      if (typeof reply === 'number' ? info.topicId === reply : info.heldReplies?.has(reply.heldOperationId)) {
         this.pendingInjections.delete(session);
       }
     }
@@ -14006,6 +14013,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (sender) this.heldTickets.set(sender, ticket);
     this.queuedNotTyped?.set(tmuxSession, { conversationId: '', deliveryId: '', held: ticket });
     return 'held';
+  }
+
+  /** Is a text that was accepted for this session still waiting: behind an open menu, in its queue, or as a stored Codex row? */
+  holdsTextFor(tmuxSession: string): boolean {
+    if (this.menuHeld()?.waitsFor(tmuxSession) || this.injectionSequencer().isBusy(tmuxSession)) return true;
+    return !!this.inboundDeliveries
+      && this.waitingRows(String(this.getTopicBinding(tmuxSession)?.topicId ?? tmuxSession)).length > 0;
   }
 
   /** A pane write the caller was already told succeeded did not land (CMT-2537): log it and put

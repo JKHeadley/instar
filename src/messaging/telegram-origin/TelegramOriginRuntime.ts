@@ -155,6 +155,16 @@ export interface TelegramOriginRuntimeOptions {
  * path; the serving/polling lease decides which one may execute, not this object.
  */
 export class TelegramOriginRuntime {
+  /** Local tracker only. No delivery or history writes from this observer. */
+  onRecoveredReply?: (operationId: string) => void;
+  /** Late copy to the reply it replaced. In memory like the question that waits for it. */
+  readonly #lateCopyOf = new Map<string, string>();
+
+  private confirmRecoveredReply(operationId: string): void {
+    try { this.onRecoveredReply?.(operationId); }
+    catch { /* @silent-fallback-ok: the reply is delivered; the question then stays open as before */ console.warn('[telegram-origin] Could not clear the pending question after delivery.'); }
+  }
+
   auditVerification(row: import('./StoreTypes.js').OriginAuditRecord) {
     try {
       const record = JSON.parse(row.record.envelopeJson) as TelegramOriginRecord;
@@ -734,7 +744,9 @@ export class TelegramOriginRuntime {
       const record = JSON.parse(audit.record.envelopeJson) as TelegramOriginRecord;
       const detail = row.holdDetail as { authoredPreparedAt?: unknown } | null;
       const first = audit.operation.firstPreparedAt ?? record.firstPreparedAt ?? (typeof detail?.authoredPreparedAt === 'number' ? detail.authoredPreparedAt : row.preparedAt);
-      await this.noteRecoveredDelivery({ operationId: audit.operation.operationId, reportedId: await this.originalOperationId(row.operationId),
+      const reportedId = await this.originalOperationId(row.operationId);
+      this.confirmRecoveredReply(reportedId);
+      await this.noteRecoveredDelivery({ operationId: audit.operation.operationId, reportedId,
         record: record.producerKind === 'session' ? record : operation.record, firstPreparedAt: first, acceptedAt: Math.max(...accepted), marked: !!audit.operation.lateMarkedAt });
     } catch { /* a missed line is a missed courtesy, never a send */ }
   }
@@ -743,7 +755,7 @@ export class TelegramOriginRuntime {
     let current = operationId;
     for (let hop = 0; hop < 8; hop++) {
       const audit = await this.store.getOperation(current).catch(() => null);
-      const previous = (audit?.operation?.holdDetail as { supersedes?: unknown } | null)?.supersedes;
+      const previous = (audit?.operation?.holdDetail as { supersedes?: unknown } | null)?.supersedes ?? this.#lateCopyOf.get(current);
       if (typeof previous !== 'string' || previous === current) break;
       current = previous;
     }
@@ -800,6 +812,8 @@ export class TelegramOriginRuntime {
       await this.service.recordIntent(next);
       if (!await this.store.supersedeWithAdmission({ operationId: record.operationId, admission: next.admission, holdReason: null, holdDetail: null,
         replacementState: 'admitted', firstPreparedAt: first, lateMarkedAt: now })) throw new Error('late-mark-supersede-refused');
+      this.#lateCopyOf.set(next.record.operationId, record.operationId);
+      if (this.#lateCopyOf.size > 500) this.#lateCopyOf.delete(this.#lateCopyOf.keys().next().value!);
       return next;
     } catch {
       await this.countLateUnmarked(record.operationId);
@@ -1132,6 +1146,8 @@ export class TelegramOriginRuntime {
               const firstPreparedAt = settled?.operation?.firstPreparedAt ?? sending.record.firstPreparedAt ?? sending.admission.preparedAt;
               const lateMarkedAt = settled?.operation?.lateMarkedAt ?? null;
               const acceptedAt = Number.isSafeInteger(receipt.result?.date) ? receipt.result!.date! * 1000 : Date.now();
+              // The held id can precede the replacement that carries the late-delivery line.
+              if (receipt.result!.message_id! > 0) this.confirmRecoveredReply(await this.originalOperationId(operation.record.operationId));
               await this.options.onRecoveredMessage?.({ operationId: sending.record.operationId,
                 chatId: String(body.chat_id), threadId: body.message_thread_id ?? null,
                 messageId: receipt.result!.message_id!,
