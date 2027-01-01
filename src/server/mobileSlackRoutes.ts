@@ -59,6 +59,7 @@ import { slackDeviceText, slackPlatformMediaFor } from '../core/appPlatformMedia
 import type { OriginVerdict } from '../core/AppRecordSignatures.js';
 import { readJsonlTailLastLines } from '../utils/jsonl-tail.js';
 import type { HolderRead } from './mobileSlackHolderProxy.js';
+import { workingField } from './chatWorking.js';
 import { parseKnownRows, filterKnownRows } from './changeFeed.js';
 import { MEDIA_OFF_ACTION } from './mobileMediaOff.js';
 
@@ -132,6 +133,7 @@ export interface MobileSlackBridge {
 }
 
 export interface MobileSlackRouteDeps {
+  working?: (conv: SlackAppConversation) => Promise<import('./chatWorking.js').Working>;
   config: InstarConfig;
   pairing: MobilePairingService;
   /** Null when `mobilePairing.native.enabled` resolved off at boot. */
@@ -261,7 +263,8 @@ export function createMobileSlackRouter(deps: MobileSlackRouteDeps): Router {
       // no longer match the change-feed row hashes the holder computed (knownRows). The holder is one of this
       // agent's own machines, reached only for the owner's phone; its display bits were already passed on this way.
       // E2E-PAIRING: EXEMPT — this restores the holder read-through to forwarding rows as built, the behaviour before this PR.
-      res.status(answer.status).json(answer.body);
+      const { working, ...body } = answer.body;
+      res.status(answer.status).json({ ...body, ...(answer.status === 200 && req.query.before === undefined ? workingField(working) : {}) });
       return;
     }
     if (!rightMachine(res, named)) return;
@@ -330,6 +333,7 @@ export function createMobileSlackRouter(deps: MobileSlackRouteDeps): Router {
     res.json({
       // `conversationKey` is the `ref` a download of this conversation's files names (§4.9).
       ...(deviceViewAsked ? { deviceView: true } : {}),
+      ...(req.query.before === undefined && deps.working && ready.bridge.holdsLease() ? await deps.working?.(conv) : {}),
       conversationId: id, title: slackConversationTitle(conv), conversationKey: conv.key,
       ...(known === null ? { messages: page.reverse() } : filterKnownRows(page.reverse(), known)),
       nextBefore: desc.length > limit && oldest ? `${String(oldest.at)},${String(oldest.eventId)}` : null, ...readUpTo,
