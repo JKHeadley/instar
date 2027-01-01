@@ -124,6 +124,23 @@ describe('issues group profile defaults', () => {
     } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'echo-bugs-profile-default test cleanup' }); }
   });
 
+  it('keeps the asked model while the version cannot be read, and takes the older one with no program at all', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'issue-profile-'));
+    try {
+      const audits: Array<Record<string, unknown>> = [];
+      const make = (binary: string | null) => new TopicProfileResolver({
+        audit: (e: Record<string, unknown>) => { audits.push(e); },
+        store: new TopicProfileStore({ stateFilePath: path.join(dir, 'profiles.json') }),
+        defaultFramework: () => 'codex-cli', configTopicFrameworks: () => ({}), configProfileDefaults: () => ({}),
+        frameworkDefaultModels: () => ({ 'codex-cli': 'gpt-6.3-astra' }), tierEscalationConfig: () => undefined,
+        localModelBinding: () => null, frameworkBinaryPath: () => binary,
+      });
+      expect(make(path.join(dir, 'no-such-program')).resolve(4242).model).toBe('gpt-6.3-astra');
+      expect(audits.filter((a) => a.reason === 'older-codex-cli')).toEqual([]);
+      expect(make(null).resolve(4242).model).toBe('gpt-6-astra');
+    } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'echo-bugs-profile-default test cleanup' }); }
+  });
+
   it('leaves a model with no older-CLI fallback alone even on an older CLI', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'issue-profile-'));
     try {

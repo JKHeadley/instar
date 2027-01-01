@@ -10,6 +10,7 @@
  */
 
 import { execFile, execFileSync, spawn } from 'node:child_process';
+import { statSync } from 'node:fs';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
 
 // Ask the target CLI for its visible models. A failed lookup leaves the
@@ -34,7 +35,7 @@ export async function visibleCodexModels(binary: string, limitMs = 2500): Promis
 
 /** Memoized per binaryPath — `codex --help` is invoked at most once per path per process. */
 const hookTrustBypassCache = new Map<string, boolean>();
-const versionCache = new Map<string, { version: CodexCliVersion | null; checkedAt: number }>();
+const versionCache = new Map<string, { version: CodexCliVersion | null; checkedAt: number; file: string | null }>();
 
 export interface CodexCliVersion { major: number; minor: number; patch: number }
 
@@ -90,6 +91,11 @@ const MAX_FALLBACK_HOPS = 4;
 const VERSION_TTL_MS = 600_000;
 const UNREADABLE_TTL_MS = 60_000;
 const VERSION_PROBE_BASE_TIMEOUT_MS = 2000;
+/**
+ * When the deadline fires, an answer may already lie there unread: a server that
+ * stood still runs its timers before it reads. This short second wait reads it.
+ */
+const VERSION_PROBE_READ_MS = 250;
 
 /**
  * The `codex --version` probe deadline, read at call time: 2 s times the whole
@@ -115,6 +121,17 @@ function hookTrustProbeTimeoutMs(): number {
 }
 const inflight = new Map<string, Promise<CodexCliVersion | null>>();
 
+/** Which program file a path names now; an update replaces the file. Null = cannot tell. */
+function programFile(binaryPath: string): string | null {
+  try {
+    const { ino, size, mtimeMs } = statSync(binaryPath);
+    return `${ino}:${size}:${mtimeMs}`;
+  } catch {
+    // @silent-fallback-ok: without a file to compare, a failed probe keeps no earlier answer
+    return null;
+  }
+}
+
 function parseVersion(out: string): CodexCliVersion | null {
   const match = /^codex-cli (\d+)\.(\d+)\.(\d+)/m.exec(out.trim());
   return match ? { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]) } : null;
@@ -131,7 +148,9 @@ export function codexCliVersionCached(binaryPath: string): CodexCliVersion | nul
 
 /**
  * Probe `codex --version` without blocking the event loop; concurrent callers
- * share one probe. The result (including "unreadable") is cached for 10 minutes.
+ * share one probe. A read version is cached for 10 minutes, "unreadable" for 60 s.
+ * A probe that fails keeps the version last read from the same program file and
+ * asks again after 60 s.
  */
 export function refreshCodexCliVersion(binaryPath: string): Promise<CodexCliVersion | null> {
   if (!binaryPath) return Promise.resolve(null);
@@ -144,13 +163,18 @@ export function refreshCodexCliVersion(binaryPath: string): Promise<CodexCliVers
   inflight.set(binaryPath, probe);
   let deadline: ReturnType<typeof setTimeout> | undefined;
   let settled = false;
+  const file = programFile(binaryPath);
   const finish = (version: CodexCliVersion | null) => {
     if (settled) return;
     settled = true;
     if (deadline) clearTimeout(deadline);
-    versionCache.set(binaryPath, { version, checkedAt: Date.now() });
+    const last = versionCache.get(binaryPath);
+    const kept = !version && file !== null && last?.file === file ? last.version : null;
+    // A kept version counts as nearly expired, so it is asked again as soon as an unreadable one.
+    const checkedAt = Date.now() - (kept ? VERSION_TTL_MS - UNREADABLE_TTL_MS : 0);
+    versionCache.set(binaryPath, { version: version ?? kept, checkedAt, file });
     if (inflight.get(binaryPath) === probe) inflight.delete(binaryPath);
-    settle(version);
+    settle(version ?? kept);
   };
   let out = '';
   let child: ReturnType<typeof spawn>;
@@ -158,7 +182,7 @@ export function refreshCodexCliVersion(binaryPath: string): Promise<CodexCliVers
     // stdin closed so a binary that reads it cannot wait on us; SIGKILL on the
     // deadline because a wedged binary may ignore SIGTERM. The deadline settles
     // the probe even if the child never exits, so no caller waits longer than
-    // versionProbeTimeoutMs(). The promise never rejects.
+    // versionProbeTimeoutMs() + VERSION_PROBE_READ_MS. The promise never rejects.
     child = spawn(binaryPath, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
     // @silent-fallback-ok: an unreadable CLI version is reported as null; each caller picks its own policy
@@ -171,8 +195,11 @@ export function refreshCodexCliVersion(binaryPath: string): Promise<CodexCliVers
     return probe;
   }
   deadline = setTimeout(() => {
-    try { child.kill('SIGKILL'); } catch { /* @silent-fallback-ok: the child is already gone */ }
-    finish(null);
+    deadline = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch { /* @silent-fallback-ok: the child is already gone */ }
+      finish(null);
+    }, VERSION_PROBE_READ_MS);
+    deadline.unref?.();
   }, versionProbeTimeoutMs());
   deadline.unref?.();
   try {
@@ -206,13 +233,14 @@ export function codexCliVersion(binaryPath: string): CodexCliVersion | null {
     return stale.version;
   }
   let version: CodexCliVersion | null = null;
+  const file = programFile(binaryPath);
   try {
     const out = withSyncOp(() => execFileSync(binaryPath, ['--version'], {
       encoding: 'utf-8', timeout: versionProbeTimeoutMs(), killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'],
     }));
     version = parseVersion(out);
   } catch { /* @silent-fallback-ok: an unreadable CLI version is reported as null; each caller picks its own policy */ }
-  versionCache.set(binaryPath, { version, checkedAt: Date.now() });
+  versionCache.set(binaryPath, { version, checkedAt: Date.now(), file });
   return version;
 }
 
@@ -304,7 +332,11 @@ export function codexModelForCli(
   return walkFallbacks(model, unknownVersion, (id) => versionRuns(v ?? null, id));
 }
 
-/** As codexModelForCli, but waits (without blocking the event loop) for the version probe. */
+/**
+ * As codexModelForCli, but waits (without blocking the event loop) for the version
+ * probe. A session launch ('fallback') has no retry, so it asks once more before an
+ * unreadable version gives it an older model.
+ */
 export async function codexModelForCliAsync(
   model: string,
   binaryPath: string,
@@ -312,7 +344,8 @@ export async function codexModelForCliAsync(
 ): Promise<string> {
   if (!Object.hasOwn(CODEX_OLDER_CLI_FALLBACKS, model)) return model;
   const cached = codexCliVersionCached(binaryPath);
-  const v = cached !== undefined ? cached : await refreshCodexCliVersion(binaryPath);
+  let v = cached !== undefined ? cached : await refreshCodexCliVersion(binaryPath);
+  if (v === null && unknownVersion === 'fallback') v = await refreshCodexCliVersion(binaryPath);
   return walkFallbacks(model, unknownVersion, (id) => versionRuns(v, id));
 }
 
