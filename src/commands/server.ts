@@ -257,7 +257,8 @@ import { instarMachineMarker } from '../core/HttpLeaseTransport.js';
 import { TelegramAdapter, TOPIC_STYLE, selectTopicEmoji } from '../messaging/TelegramAdapter.js';
 import { getTelegramInboundDir, writePrivateInboundFile, ensurePrivateDir } from '../messaging/shared/telegramInboundFiles.js';
 import { buildColdStartFallbackReply } from '../messaging/ColdStartFallbackReply.js';
-import { sendRespawnCollisionNotice } from '../messaging/ColdStartFallbackReply.js';
+import { sendRespawnCollisionNotice, KEPT_MESSAGE_LOST_NOTICE } from '../messaging/ColdStartFallbackReply.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { RelationshipManager } from '../core/RelationshipManager.js';
 import { ClaudeCliIntelligenceProvider } from '../core/ClaudeCliIntelligenceProvider.js';
 import { wrapIntelligenceWithCircuitBreaker, getFeatureMetricsRecorder } from '../core/CircuitBreakingIntelligenceProvider.js';
@@ -339,7 +340,7 @@ import { DEFAULT_DRAIN_CLAIM_GRACE_MS, handOverOnlyWaiting, ownEpoch } from '../
 import type { SessionOwnershipRecord } from '../core/SessionOwnership.js';
 import type { MachineCapacity } from '../core/types.js';
 import { getAutonomousRunProbe } from '../core/appConversationMove.js';
-import { formatForwardedTopicContext, crossMachineReplyEvidence, ownerChangedSince, INCOMPLETE_TOPIC_HISTORY_WARNING } from '../core/ForwardedTopicContext.js';
+import { formatForwardedTopicContext, crossMachineReplyEvidence, ownerChangedSince, INCOMPLETE_TOPIC_HISTORY_WARNING, FORWARDED_HISTORY_MESSAGE_CHARS } from '../core/ForwardedTopicContext.js';
 import { CoherenceJournalReader } from '../core/CoherenceJournalReader.js';
 import { createTopicHistoryPullHandler, createTopicHistoryPoolHandler, pullMovedTopicHistory, TOPIC_HISTORY_PULL_MAX_MESSAGES, TOPIC_HISTORY_PULL_TIMEOUT_MS } from '../core/topicHistoryPull.js';
 import { createSessionTranscriptPullHandler, findSessionTranscriptFile, sessionConversations } from '../core/sessionTranscriptPull.js';
@@ -983,6 +984,10 @@ let _emailForwardToHolder: ((input: { id: string; kind: 'report' | 'one-off'; su
 // TopicReachabilityVerifier (constructed in the outer scope) can probe whether a topic
 // is stuck-spawning. Assigned inside wireTelegramRouting; null until routing is wired.
 let _spawningTopicsRegistryRef: SpawningTopicsRegistry | null = null;
+/** Did the operator stop this conversation since then? Set at boot; read before a kept message is handed over. */
+let _operatorStoppedSince: ((topicId: number, sinceIso: string) => boolean) | null = null;
+/** The longest a starting session waits before its own first message is typed (SessionManager). */
+const FIRST_MESSAGE_WAIT_MS = 120_000;
 
 // Slack channels with a session spawn in flight (channelId -> count). Read by
 // PresenceProxy.isSessionStarting so a session still starting for a message is
@@ -1985,6 +1990,7 @@ export async function spawnSessionForTopic(
       // Context budget §6 (S10): with the layers on, the verified standing packet takes the summary's place.
       const standingPacket = _contextLayers?.standingPacket()?.packetForSession(topicId) ?? null;
       contextContent = topicMemory.formatContextForSession(topicId, 50, { standingPacket });
+      if (contextContent) _spawningTopicsRegistryRef?.noteHistory(topicId, SESSION_HISTORY_MESSAGE_CHARS, () => topicMemory.getRecentMessages(topicId, 50));
     } catch (err) {
       // @silent-fallback-ok — TopicMemory format, JSONL fallback
       console.error(`[telegram→session] TopicMemory context failed, falling back to JSONL:`, err);
@@ -1996,6 +2002,7 @@ export async function spawnSessionForTopic(
     usedFallback = true;
     try {
       const history = telegram.getTopicHistory(topicId, 50);
+      _spawningTopicsRegistryRef?.noteHistory(topicId, SESSION_HISTORY_MESSAGE_CHARS, () => history);
       if (history.length > 0) {
         const lines: string[] = [];
         lines.push(`--- Thread History (last ${history.length} messages) ---`);
@@ -3424,7 +3431,41 @@ export function wireTelegramRouting(
   // did); `add` returns a token and `clear` is token-guarded so a late `.finally` from
   // a superseded spawn cannot delete a newer entry (the ABA fix). A hung spawn keeps its
   // entry (no timeout/sweep) so the verifier can SURFACE it — never auto-cleared.
-  const spawningTopics = new SpawningTopicsRegistry();
+  /** Conversations whose kept messages are being handed over: what arrives now goes behind them. */
+  const handingOver = new Set<number>();
+  /** Every start ends in the registry's clear, whoever began it: a message, a move, the dashboard, the queue. */
+  const handOverKept = async (topicId: number): Promise<void> => {
+    if (handingOver.has(topicId)) return;
+    handingOver.add(topicId);
+    try {
+      // Text typed before the session's own first message is in would disturb it (as for iMessage).
+      const firstMessageIn = async (): Promise<void> => {
+        for (const until = Date.now() + FIRST_MESSAGE_WAIT_MS; Date.now() < until;) {
+          const name = telegram.getSessionForTopic(topicId);
+          // A session that died while starting takes nothing any more: the message starts it anew.
+          if (!name || !sessionManager.isSessionAlive(name) || !sessionManager.isFirstMessagePending?.(name)) return;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      };
+      for (;;) {
+        await firstMessageIn();
+        if (spawningTopics.has(topicId)) break; // a start that began meanwhile takes the rest with it
+        const kept = spawningTopics.takeKept(topicId, (since) => _operatorStoppedSince?.(topicId, since) === true);
+        if (!kept) break;
+        try {
+          await kept.handOver(kept.inHistory);
+        } catch (err) {
+          console.error(`[telegram→session] A message kept during the start of ${topicRef(topicId)} could not be handed over:`, err);
+          sendDeterministicTelegramNotice(telegram, 'respawn-collision', topicId, KEPT_MESSAGE_LOST_NOTICE).catch((e) => {
+            console.error(`[telegram→session] Failed to say so in ${topicRef(topicId)}:`, e);
+          });
+        }
+      }
+    } finally {
+      handingOver.delete(topicId);
+    }
+  };
+  const spawningTopics = new SpawningTopicsRegistry({ onClear: (topicId) => { void handOverKept(topicId); } });
   /** Conversations told that a usage limit kept them from starting: their next message starts them unless every account reads full. */
   const toldOfLimit = new Set<number>();
   _spawningTopicsRegistryRef = spawningTopics; // F7: expose to the outer-scope verifier
@@ -3917,9 +3958,9 @@ export function wireTelegramRouting(
     // is: the session pool below may still own this topic elsewhere, and swaps write it themselves.
     const registeredSession = telegram.getSessionForTopic(topicId);
     const topicRoute = sessionManager.routeTargetForTopic?.(topicId, registeredSession) ?? { session: registeredSession, rebound: false };
-    const targetSession = topicRoute.session;
-    if (topicRoute.rebound && targetSession) {
-      console.warn(`[telegram→session] ${topicRef(topicId)} already has a live session under another name (${targetSession}); routing to it instead of starting a second one`);
+    const routedSession = topicRoute.session;
+    if (topicRoute.rebound && routedSession) {
+      console.warn(`[telegram→session] ${topicRef(topicId)} already has a live session under another name (${routedSession}); routing to it instead of starting a second one`);
     }
 
     // A message that may mean "stop": the session of another machine is interrupted first, whichever way the message then goes.
@@ -4122,6 +4163,24 @@ export function wireTelegramRouting(
       }
     };
 
+    /** `kept`: a message that waited for the start is handed over now; the session is the one serving the conversation by then. `inHistory`: that session already has its words. */
+    const dispatch = async (kept = false, inHistory = false): Promise<void | AnswerTapOutcome> => {
+    const nowRegistered = kept ? telegram.getSessionForTopic(topicId) : null;
+    const targetSession = kept
+      ? (sessionManager.routeTargetForTopic?.(topicId, nowRegistered) ?? { session: nowRegistered }).session
+      : routedSession;
+    /** The session is only starting: the message waits for it. A tap, an app message and the server's own repeat are answered at once instead. */
+    const keepForStart = (): boolean => {
+      if (tap || isReplay) return false;
+      spawningTopics.keep(topicId, { messageId: inboundMessageId, handOver: AsyncLocalStorage.bind((inHistory: boolean) => dispatch(true, inHistory)) });
+      return true;
+    };
+    const sayStarting = (): void => {
+      withNotificationEnvelope(stampResponse(), async () => (telegram)!.sendToTopic(topicId, `Session is still starting up — please wait a moment.`)).catch(() => {});
+    };
+    // Order: behind the messages that are still waiting or being handed over.
+    if (!kept && (handingOver.has(topicId) || spawningTopics.hasKept(topicId)) && keepForStart()) return;
+
     if (targetSession) {
       // Session is mapped — check if it's alive, inject or respawn
       const generationlessCodex = sessionManager.requiresCodexGenerationRespawn(targetSession);
@@ -4133,6 +4192,10 @@ export function wireTelegramRouting(
         let submitted = false;
         const onSubmitted = (): void => { submitted = true; };
         const sessionText = await sessionTextFor();
+        if (inHistory && sessionText === msg.content && !signedLabelSource) {
+          console.log(`[telegram→session] Not typed: a message kept during the start of ${topicRef(topicId)} stands in the history the session started with`);
+          return;
+        }
         await interruptMaybeStop(msg, targetSession, sessionManager);
         const injected = sessionManager.injectTelegramMessage(
           targetSession, topicId, sessionText, pipeline.topicName, pipeline.sender.firstName, pipeline.sender.telegramUserId,
@@ -4203,13 +4266,14 @@ export function wireTelegramRouting(
           if (!admitLocalSpawn('telegram-respawn-context-exhausted')) return;
           if (spawningTopics.has(topicId)) {
             if (quiet) return 'failed';
+            if (keepForStart()) { sayStarting(); return; }
             console.log(`[telegram→session] Spawn already in progress for topic ${topicId} — skipping duplicate respawn`);
             void sendRespawnCollisionNotice((topic, text) => sendDeterministicTelegramNotice(telegram, 'respawn-collision', topic, text), topicId).catch((err) => {
               console.error(`[telegram→session] Failed to send respawn-collision loss notice for topic ${topicId}:`, err);
             });
             return tap ? 'failed' : undefined;
           }
-          const _spawnTokA = spawningTopics.add(topicId);
+          const _spawnTokA = spawningTopics.add(topicId, inboundMessageId);
           // Remove the resume UUID so respawnSessionForTopic doesn't try --resume
           if (_topicResumeMap) {
             _topicResumeMap.remove(topicId);
@@ -4233,6 +4297,7 @@ export function wireTelegramRouting(
           // message triggers a new respawn → multiple concurrent spawns → chaos.
           if (spawningTopics.has(topicId)) {
             if (quiet) return 'failed';
+            if (keepForStart()) { sayStarting(); return; }
             console.log(`[telegram→session] Spawn already in progress for topic ${topicId} — skipping duplicate respawn`);
             void sendRespawnCollisionNotice((topic, text) => sendDeterministicTelegramNotice(telegram, 'respawn-collision', topic, text), topicId).catch((err) => {
               console.error(`[telegram→session] Failed to send respawn-collision loss notice for topic ${topicId}:`, err);
@@ -4272,7 +4337,7 @@ export function wireTelegramRouting(
             }
           }
           toldOfLimit.delete(topicId);
-          const _spawnTokB = spawningTopics.add(topicId);
+          const _spawnTokB = spawningTopics.add(topicId, inboundMessageId);
           if (!quiet) sendDeterministicTelegramNotice(telegram, 'session-lifecycle', topicId, SESSION_RESTARTING_NOTICE).catch(() => {
             DegradationReporter.getInstance().report({
               feature: 'telegram-session-lifecycle-notice',
@@ -4324,8 +4389,9 @@ export function wireTelegramRouting(
       // Guard: skip spawn if one is already in progress for this topic.
       if (spawningTopics.has(topicId)) {
         if (quiet) return 'failed';
-        withNotificationEnvelope(stampResponse(), async () => (telegram)!.sendToTopic(topicId, `Session is still starting up — please wait a moment.`)).catch(() => {});
-        console.log(`[telegram→session] Spawn already in progress for topic ${topicId} — skipping duplicate`);
+        const waits = keepForStart();
+        sayStarting();
+        console.log(`[telegram→session] Spawn already in progress for topic ${topicId} — ${waits ? 'the message waits for it' : 'skipping duplicate'}`);
         return tap ? 'failed' : undefined;
       }
 
@@ -4334,7 +4400,7 @@ export function wireTelegramRouting(
       // then discarded 6ms later by this path's legacy reflex).
       if (!admitLocalSpawn('telegram-cold-spawn')) return;
 
-      const _spawnTokC = spawningTopics.add(topicId);
+      const _spawnTokC = spawningTopics.add(topicId, inboundMessageId);
 
       // Resolve topic name — try in-memory, then active probe, then fallback
       let spawnName = storedTopicName;
@@ -4355,6 +4421,7 @@ export function wireTelegramRouting(
             if (r.ok) {
               const j = await r.json() as { messages?: import('../core/ForwardedTopicContext.js').ForwardedHistoryMessage[]; pool?: { failed?: unknown[]; queried?: unknown[] } };
               const history = Array.isArray(j.messages) ? j.messages : [];
+              spawningTopics.noteHistory(topicId, FORWARDED_HISTORY_MESSAGE_CHARS, () => history);
               movedContext = `${INCOMPLETE_TOPIC_HISTORY_WARNING}\n\n${formatForwardedTopicContext(history, spawnName)}`;
               if (j.pool?.failed?.length || history.length >= 100) movedContext = `${INCOMPLETE_TOPIC_HISTORY_WARNING}\n\n${movedContext ?? ''}`;
             } else movedContext = INCOMPLETE_TOPIC_HISTORY_WARNING;
@@ -4435,6 +4502,8 @@ export function wireTelegramRouting(
       });
       if (tap) return afterStart(start);
     }
+    };
+    return dispatch();
   };
     const inboundId = msg.id.replace(/^tg-/, '');
     const topicId = Number(msg.channel.identifier);
@@ -13883,6 +13952,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       }
     };
     _sharedOperatorStopSince = sharedOperatorStopSince;
+    _operatorStoppedSince = sharedOperatorStopSince;
     // D3: the part of the queue block built once, at the first successful
     // acquire (boot or later). Closed at shutdown.
     let resumeQueueLateInit: import('../monitoring/resumeQueueLateInit.js').ResumeQueueLateInit | null = null;
@@ -32436,6 +32506,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             },
             log: (m) => console.warn(`  [session-pool] ${m}`),
           }, topicId);
+          _spawningTopicsRegistryRef?.noteHistory(topicId, FORWARDED_HISTORY_MESSAGE_CHARS, () => history.messages ?? []);
           // A bounded pull cannot prove that no older messages lived on a prior machine.
           return `${INCOMPLETE_TOPIC_HISTORY_WARNING}\n\n${formatForwardedTopicContext(history.messages, tg.getTopicName?.(topicId) ?? undefined)}`;
         };
