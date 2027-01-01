@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-a-new-codex-session-gets-the-model-it-was-started-for",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T06:25:39.784Z",
+  "artifactPath": "upgrades/side-effects/group-a-new-codex-session-gets-the-model-it-was-started-for.md",
+  "artifactSha256": "1b7e3a5dcb7570a038dc07a4936a9df76a2bbf4caf4d34d411e9deb2c7dda02b",
+  "coveredFiles": [
+    "src/core/TopicProfileResolver.ts",
+    "src/core/codexCapabilities.ts",
+    "tests/unit/codexCapabilities.test.ts",
+    "tests/unit/echo-bugs-profile-default.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One version question is read more carefully; nothing is stored and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/a-new-codex-session-gets-the-model-it-was-started-for.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-new-codex-session-gets-the-model-it-was-started-for.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "681898e1c6c5995d3e45efd9a48ded78cb0125ae17a0471a290ea7a0b170acf6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T06:25:40.077Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "bounded. A session start asks for the version at most twice. Outside a session start, a failed look is repeated only when somebody needs the version again, 60 seconds later at the earliest. Questions at the same moment share one look. With a program that stays silent, each session start costs these two looks and then goes on with the older model. No session, message or notice is started by it"
+  }
+}

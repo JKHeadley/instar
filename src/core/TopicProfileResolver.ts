@@ -47,7 +47,7 @@ import {
 import { resolveTierModel, type TierEscalationConfig } from './ModelTierEscalation.js';
 import { SUPPORTED_FRAMEWORKS } from './TopicFrameworksStore.js';
 import { isIssuesTopicId } from '../messaging/telegramTopicSpace.js';
-import { CODEX_OLDER_CLI_FALLBACKS, codexCliRunsModel, codexModelForCli } from './codexCapabilities.js';
+import { CODEX_OLDER_CLI_FALLBACKS, codexCliRunsModel, codexCliVersion, codexModelForCli } from './codexCapabilities.js';
 
 export interface ResolvedTopicProfile {
   framework: IntelligenceFramework;
@@ -274,7 +274,10 @@ export class TopicProfileResolver {
       // Each id in the fallback chain is checked against its own floor, so
       // gpt-6.3-astra on CLI 0.172.0 lands on gpt-6.2-astra, and on a CLI
       // below 0.166.0 (or with no binary) on gpt-6-astra.
-      const launched = codexModelForCli(model, binary ?? '', 'fallback', (b, id) => !!b && probe(b, id));
+      // A version that could not be read says nothing about the model: the profile
+      // keeps it, and the launch itself asks again (SessionManager.resolveCodexLaunchModel).
+      const unread = !this.opts.codexModelSupported && !!binary && codexCliVersion(binary) === null;
+      const launched = unread ? model : codexModelForCli(model, binary ?? '', 'fallback', (b, id) => !!b && probe(b, id));
       if (launched !== model) {
         // Recorded, not announced (Near-Silent Notifications): the resolved
         // source and the session's launch model carry the fallback, and the
