@@ -12,7 +12,7 @@ the failover and report back." 307 of those are open, and 57% of them are more t
 The oldest is 52 days.
 
 Earlier this session I designed a way to stop the first list rotting: every so often, bring back
-one forgotten task so it can't sit invisible forever. That design is written up and merged.
+one forgotten task so it can't sit invisible forever. The daily work list has since replaced that reminder. It includes overdue tasks and important tasks that have gone more than fourteen days without a due date.
 
 The obvious next step is to point the same machinery at the promises. **That turns out to be
 exactly wrong, and the reason is worth reading.**

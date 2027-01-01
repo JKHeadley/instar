@@ -26,6 +26,8 @@ it('installs daily scripts and gates the active manifest while keeping custom ho
       expect(load(slug).execute).toEqual({ type: 'script', value: slug + '.mjs' });
       expect(fs.existsSync(path.join(agentStateDir, 'jobs/instar/scripts', slug + '.mjs'))).toBe(true);
     }
+    const script = path.join(agentStateDir, 'jobs/instar/scripts', overdue + '.mjs');
+    fs.writeFileSync(script, '// old dashboard writer');
     fs.writeFileSync(file, JSON.stringify([{ ...load(relation), enabled: false, execute: { type: 'prompt', value: 'Legacy' } }]));
     for (const slug of [relation, overdue, digest, pacing]) {
       const manifest = path.join(agentStateDir, 'jobs/schedule', slug + '.json');
@@ -35,6 +37,8 @@ it('installs daily scripts and gates the active manifest while keeping custom ho
     }
     for (let n = 0; n < 2; n++) {
       expect(install().errors).toEqual([]);
+      expect(fs.readFileSync(script, 'utf8')).toContain('/evolution/actions/work-list');
+      expect(load(overdue).gate).toBeFalsy();
       expect(load(relation)).toMatchObject({ enabled: true, schedule: '8 9 * * *', gate: expect.stringContaining('relationship-maintenance.mjs') });
       for (const slug of [overdue, digest, pacing]) {
         expect(load(slug)).toMatchObject({ enabled: false, schedule: '8 9 * * *', execute: { type: 'script' } });

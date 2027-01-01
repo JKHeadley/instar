@@ -7,11 +7,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import express from 'express';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { EvolutionManager } from '../../src/core/EvolutionManager.js';
 import { LocalAttentionItems } from '../../src/core/LocalAttentionItems.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { routeStateDir } from '../helpers/routeStateDir.js';
 
-async function fixture(slug: string, exercise: (app: express.Express, run: () => Promise<string>, dir: string) => Promise<void>) {
+async function fixture(slug: string, exercise: (app: express.Express, run: (token?: string) => Promise<string>, dir: string) => Promise<void>) {
   const file = path.resolve('src/scaffold/templates/jobs/instar/scripts', slug + '.mjs');
   expect(fs.existsSync(file)).toBe(true);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-checks-'));
@@ -24,8 +25,8 @@ async function fixture(slug: string, exercise: (app: express.Express, run: () =>
   try {
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const port = (server.address() as { port: number }).port;
-    const run = async () => (await promisify(execFile)(process.execPath, [file], {
-      cwd: dir, timeout: 6000, env: { PATH: process.env.PATH, INSTAR_AGENT_ID: 'example', INSTAR_AUTH_TOKEN: 'sample', INSTAR_PORT: String(port) },
+    const run = async (token = 'sample') => (await promisify(execFile)(process.execPath, [file], {
+      cwd: dir, timeout: 30000, env: { PATH: process.env.PATH, INSTAR_AGENT_ID: 'example', INSTAR_AUTH_TOKEN: token, INSTAR_PORT: String(port) },
     })).stdout.trim();
     await exercise(app, run, dir);
   } finally {
@@ -34,25 +35,58 @@ async function fixture(slug: string, exercise: (app: express.Express, run: () =>
   }
 }
 
-it('refreshes the single overdue row and closes it on a local dashboard with no Telegram', async () => {
+it('the real script keeps undated work in local sessions without posting to Attention', async () => {
   await fixture('evolution-overdue-check', async (app, run, dir) => {
-    let count = 2;
     const localAttention = new LocalAttentionItems(dir);
-    const createdAt = new Date(Date.now() - 49 * 3600000).toISOString();
-    const evolution = { getOverdueActions: () => Array(count).fill({}),
-      listActions: () => [{ createdAt }, { createdAt, dueBy: createdAt }, { createdAt: new Date().toISOString() }] };
+    const evolution = new EvolutionManager({ stateDir: dir });
+    localAttention.raise({ id: 'evolution-overdue', title: 'Old alert', summary: 'Old count', sourceContext: 'evolution-overdue-check' });
+    const a = evolution.addAction({ title: 'Internal repair', description: 'Do this', priority: 'high' });
+    const file = path.join(dir, 'state/evolution/action-queue.json');
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    data.actions[0].createdAt = new Date(Date.now() - 15 * 86400000).toISOString();
+    fs.writeFileSync(file, JSON.stringify(data));
+    const calls: string[] = [];
+    app.use((req, _res, next) => { calls.push(req.method + ' ' + req.path); next(); });
     app.use(createRoutes({ config: { authToken: 'sample', stateDir: routeStateDir(), port: 0 },
       localAttention, evolution, telegram: null, meshSelfId: 'here' } as any));
-    expect(await run()).toBe('JOB_RESULT ok 2 overdue, 1 pending over 48h');
-    count = 1;
+    expect(await run()).toBe('JOB_RESULT ok The agent work list is current.');
+    expect(evolution.getSessionBrief().lines.join()).toContain(a.id);
+    expect(evolution.listActions()[0].status).toBe('pending');
+    const row = localAttention.get('evolution-overdue');
+    expect(row).toMatchObject({ status: 'DONE', raisedCount: 1, resolution: 'Agents work through these tasks themselves now' });
+    const before = evolution.actionWork();
     await run();
-    expect(localAttention.get('evolution-overdue')).toMatchObject({ sourceContext: 'evolution-overdue-check', status: 'OPEN',
-      summary: '1 overdue, 1 pending over 48h', raisedCount: 2 });
-    count = 0;
-    await run();
-    expect(localAttention.get('evolution-overdue')?.status).toBe('DONE');
+    expect(new EvolutionManager({ stateDir: dir }).actionWork()).toEqual(before);
+    expect(localAttention.get('evolution-overdue')).toEqual(row);
+    expect(calls).toEqual(Array(2).fill('POST /evolution/actions/work-list'));
   });
 }, 20000);
+
+it('reports only the HTTP status when the work list request fails', async () => {
+  await fixture('evolution-overdue-check', async (app, run) => {
+    app.post('/evolution/actions/work-list', (_req, res) => { res.status(422).send('private diagnostic'); });
+    await expect(run()).rejects.toMatchObject({
+      code: 1, stdout: 'JOB_RESULT failed Could not refresh the agent work list: HTTP 422.\n', stderr: '',
+    });
+  });
+}, 35000);
+
+it('reports the ten second deadline when the work list does not answer', async () => {
+  await fixture('evolution-overdue-check', async (app, run) => {
+    app.post('/evolution/actions/work-list', (_req, _res) => { /* Leave the request open until the script aborts it. */ });
+    await expect(run()).rejects.toMatchObject({
+      code: 1, stdout: 'JOB_RESULT failed Could not refresh the agent work list: no answer in 10 s.\n', stderr: '',
+    });
+  });
+}, 35000);
+
+it('reports missing job settings when the work list token is empty', async () => {
+  await fixture('evolution-overdue-check', async (_app, run) => {
+    await expect(run('')).rejects.toMatchObject({
+      code: 1, stdout: 'JOB_RESULT failed Could not refresh the agent work list: missing job settings.\n', stderr: '',
+    });
+  });
+}, 35000);
 
 it('delivers only the server digest to the configured test sink and stays quiet when healthy or off', async () => {
   await fixture('rope-health-digest', async (app, run, dir) => {
