@@ -262,6 +262,49 @@ describe('the second text after a compaction: what the operator said to last', (
     expect(r.status).toBe(0);
     return r.stdout;
   };
+  const withoutAge = (out: string) => out.replace(/^Age now: [^\n]*\n$/m, '');
+
+  it('dates all three notes at delivery even on an otherwise empty first page', () => {
+    const a = agent();
+    const now = Date.now();
+    const stamp = (minutes: number) => ({ ...meta(), status: 'live', asOf: { at: now - minutes * 60_000, lastMessageId: 9 } });
+    a.store.writeDerived(T, 'h1', 'current', { goal: 'Grow beans' }, stamp(125));
+    a.store.writeDerived(T, 'h2', 'current', { goal: 'Prepare soil' }, stamp(245));
+    a.store.writeDerived(T, 'h3', 'current', { summary: 'A small garden' }, stamp(545));
+    const stager = new StandingPacketStager({
+      stateDir: a.stateDir, store: a.store, now: () => now - 120 * 60_000,
+      rows: { getRow: (_t, id) => a.rows.get(id) ?? null },
+    });
+    expect(stager.stageNow(T).ok).toBe(true);
+    const out = second(a);
+    expect(out).toMatch(/^Age now: current work 125 min, phase unchanged for 4 h, long-term view 9 h\.[^\n]*\n$/);
+    expect(out.length).toBeLessThan(300);
+    const pointer = path.join(standingPacketDir(a.stateDir), `${T}.json`);
+    const p = JSON.parse(fs.readFileSync(pointer, 'utf8'));
+    p.layerTimes = { h1: 'yesterday', h2: now + 600_000 };
+    fs.writeFileSync(pointer, JSON.stringify(p));
+    expect(second(a).match(/age not known/g)).toHaveLength(3);
+  });
+
+  it('replaces zero lag only in the delivered short block and leaves the staged text intact', () => {
+    const a = agent({ turnChars: 700 });
+    const stamp = { ...meta(), status: 'live', asOf: { at: Date.now() - 65 * 60_000, lastMessageId: 9 } };
+    a.store.writeDerived(T, 'h1', 'current', { goal: 'Cover the beds. '.repeat(38), trend: 'Plant beans. '.repeat(45) }, stamp);
+    a.store.writeDerived(T, 'h2', 'current', { goal: 'Winter planting. '.repeat(35), trend: 'Prepare pots. '.repeat(41) }, stamp);
+    const stager = new StandingPacketStager({
+      stateDir: a.stateDir, store: a.store,
+      rows: { getRow: (_t, id) => a.rows.get(id) ?? null, countMessagesAfter: () => ({ total: 0, fromUser: 0 }) },
+    });
+    expect(stager.stageNow(T).ok).toBe(true);
+    const file = path.join(standingPacketDir(a.stateDir), lastingFile(T, 1));
+    const staged = fs.readFileSync(file, 'utf8');
+    expect(staged).toContain('0 messages behind');
+    const out = second(a);
+    expect(out).toMatch(/CURRENT (?:WORK|PHASE):\nas of \S+, 65 min old · author:/);
+    expect(out).not.toContain('0 messages behind');
+    expect(fs.readFileSync(file, 'utf8')).toBe(staged);
+  });
+
   /** Old lasting messages behind the newest ones, each with a long text and a short passage chosen from it. */
   const withLasting = (n: number, o: Parameters<typeof agent>[0] = {}) => {
     const a = agent({ turnChars: 1_500, ...o });
@@ -354,7 +397,11 @@ describe('the second text after a compaction: what the operator said to last', (
       const a = withLevels(400);
       const all = Array.from({ length: LASTING_TEXT_PAGES }, (_, i) => second(a, 'compact', i + 1)).filter(Boolean);
       expect(all.length).toBeGreaterThan(2);
-      for (const p of all) expect(p.length).toBeLessThanOrEqual(LASTING_TEXT_MAX_CHARS + 1);
+      for (const [i, p] of all.entries()) {
+        expect(withoutAge(p).length).toBeLessThanOrEqual(LASTING_TEXT_MAX_CHARS + 1);
+        expect(p.length).toBeLessThan(10_000);
+        expect(p.includes('Age now:')).toBe(i === 0);
+      }
       expect(all.map((p) => count(p, LEVELS))).toEqual([1, ...all.slice(1).map(() => 0)]);
       expect(all[0].indexOf(LEVELS)).toBeGreaterThan(all[0].indexOf('=== END WHAT THE OPERATOR SAID TO LAST'));
       const short = fs.readFileSync(path.join(standingPacketDir(a.stateDir), `${T}.md`), 'utf-8');
@@ -394,7 +441,7 @@ describe('the second text after a compaction: what the operator said to last', (
     expect(used.length).toBeLessThan(LASTING_TEXT_PAGES);
     expect(all.slice(used.length).join('')).toBe('');
     used.forEach((p, i) => {
-      expect(p.length).toBeLessThanOrEqual(LASTING_TEXT_MAX_CHARS + 1);
+      expect(withoutAge(p).length).toBeLessThanOrEqual(LASTING_TEXT_MAX_CHARS + 1);
       expect(p).toContain(`Page ${i + 1} of ${used.length}`);
       if (i + 1 < used.length) expect(p).toContain(lastingFile(T, i + 2));
     });
@@ -431,7 +478,7 @@ describe('the second text after a compaction: what the operator said to last', (
     fs.writeFileSync(path.join(dir, lastingFile(T, 1)), page);
     const pointer = JSON.parse(fs.readFileSync(path.join(dir, `${T}.json`), 'utf-8'));
     fs.writeFileSync(path.join(dir, `${T}.json`), JSON.stringify({ ...pointer, lastingSha256: crypto.createHash('sha256').update(page).digest('hex') }));
-    expect(second(a)).toBe(`${page}\n`);
+    expect(withoutAge(second(a))).toBe(`${page}\n`);
   });
 
   it('a changed further page is not shown, and the first one still is', () => {
@@ -442,7 +489,7 @@ describe('the second text after a compaction: what the operator said to last', (
     expect(second(a)).toContain('Page 1 of');
   });
 
-  it('prints nothing outside a compaction, with recovery switched off, for a changed file, and when there is nothing to add', () => {
+  it('prints nothing outside a compaction, with recovery switched off, for a changed file, and only ages when there is nothing to add', () => {
     const a = withLasting(12);
     expect(second(a, 'startup')).toBe('');
     const file = path.join(standingPacketDir(a.stateDir), `${T}.lasting.md`);
@@ -450,11 +497,11 @@ describe('the second text after a compaction: what the operator said to last', (
     fs.writeFileSync(file, staged.replace('water', 'drown'));
     expect(second(a)).toBe('');
     fs.writeFileSync(file, staged);
-    expect(second(a)).toBe(`${staged}\n`);
+    expect(withoutAge(second(a))).toBe(`${staged}\n`);
     expect(second(withLasting(12, { recoveryOff: true }))).toBe('');
     const none = agent();
     expect(none.stager.stageNow(T).ok).toBe(true);
-    expect(second(none)).toBe('');
+    expect(second(none)).toMatch(/^Age now: [^\n]*phase age not known[^\n]*\n$/);
   });
 
   it('pasted words never pass as his: a pasted artifact is only counted, a message that may hold pasted text says so; an edited one is not shown', () => {
@@ -504,7 +551,7 @@ describe('the second text after a compaction: what the operator said to last', (
     const expected = second(home);
     const run = () => spawnSync('node', [path.join(home.hooksDir, 'lasting-words.mjs')], { input: JSON.stringify({ source: 'compact' }), env: { ...env(home), CLAUDE_PROJECT_DIR: tree, INSTAR_AGENT_HOME: home.projectDir }, timeout: 60_000, encoding: 'utf-8' }).stdout;
     expect(expected).toContain('Wish');
-    expect(run()).toBe(expected);
+    expect(withoutAge(run())).toBe(withoutAge(expected));
     fs.writeFileSync(path.join(home.stateDir, 'config.json'), JSON.stringify({ contextBudget: { compactionRecovery: { enabled: false } } }));
     fs.mkdirSync(path.join(tree, '.instar'));
     fs.writeFileSync(path.join(tree, '.instar', 'config.json'), '{}');

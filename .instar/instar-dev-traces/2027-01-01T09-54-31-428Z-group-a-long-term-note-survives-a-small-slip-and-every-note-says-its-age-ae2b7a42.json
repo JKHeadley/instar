@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-a-long-term-note-survives-a-small-slip-and-every-note-says-its-age",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T09:54:31.428Z",
+  "artifactPath": "upgrades/side-effects/group-a-long-term-note-survives-a-small-slip-and-every-note-says-its-age.md",
+  "artifactSha256": "1483673628466a0500228ed38c830e59d244d15323d9d28539f3a8026a27dce9",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/TopicIntentCapture.ts",
+    "src/core/TopicIntentExtractor.ts",
+    "src/monitoring/contextLayers/chunkBuilder.ts",
+    "src/monitoring/contextLayers/h3Builder.ts",
+    "src/monitoring/contextLayers/standingPacket.ts",
+    "tests/unit/TopicIntent-extractor.test.ts",
+    "tests/unit/TopicIntentCapture.test.ts",
+    "tests/unit/context-layer-chunks.test.ts",
+    "tests/unit/context-layer-h3.test.ts",
+    "tests/unit/context-layer-standing-packet.test.ts",
+    "tests/unit/standing-packet-hook.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Six source files, about 150 lines. One more call to the model in a case that failed before, no stored data changed, undone by a revert.",
+  "eli16Path": "upgrades/side-effects/a-long-term-note-survives-a-small-slip-and-every-note-says-its-age.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-long-term-note-survives-a-small-slip-and-every-note-says-its-age.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "654aa2d8f79c29075dc65ff85c5f2560001b800fc8c050acebb01bd82d97968b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T09:54:32.139Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -168,7 +168,8 @@ export function createQueuedIntelligence(
   costCents: number = TOPIC_INTENT_CAPTURE_COST_CENTS,
 ): IntelligenceProvider {
   return {
-    singleSubscription: intelligence.singleSubscription === true,
+    // Asked at each call: a login that is unreadable while the server starts may answer later.
+    get singleSubscription() { return intelligence.singleSubscription === true; },
     evaluate: (prompt: string, options?: IntelligenceOptions): Promise<string> =>
       enqueue('background', () => intelligence.evaluate(prompt, options), costCents),
   };

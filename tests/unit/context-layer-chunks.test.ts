@@ -137,6 +137,13 @@ describe('spanSampler', () => {
 });
 
 describe('validators', () => {
+  it('reads chunk and range controls inside strings without repairing bad separators', () => {
+    const summary = 'sprout\n\t\u0000\u001fleaf';
+    expect(validateChunkJson(GOOD.replace(JSON.parse(GOOD).summary, summary), '')).toMatchObject({ ok: true, value: { summary } });
+    expect(validateC2Json('{"summary":"a\tb","artifacts":[]', '')).toMatchObject({ ok: true, value: { summary: 'a\tb' } });
+    expect(validateC2Json('{"summary":"a",\u0001"artifacts":[]}', '').ok).toBe(false);
+  });
+
   it('accepts the strict shape and refuses bad JSON, extra fields and wrong types', () => {
     expect(validateChunkJson(GOOD, '').ok).toBe(true);
     expect(validateChunkJson('```json\n' + GOOD + '\n```', '').ok).toBe(true);
