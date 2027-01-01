@@ -2,6 +2,8 @@ import { it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { MachineEvidenceStore } from '../../src/core/MachineEvidenceStore.js';
+import { MachinePoolRegistry } from '../../src/core/MachinePoolRegistry.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
@@ -12,6 +14,60 @@ import { buildBindingPut } from '../../src/core/ChiefOfStaffStore.js';
 
 // Boot the actual gate without querying a real account or starting background work.
 vi.mock('../../src/core/githubRuntime.js', () => ({ createAuthenticatedGhExec: () => null }));
+
+it('keeps the Momentum gate open for a sleeping reader only while its pairing and report hold', async () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'momentum-readers-'));
+  const config = { stateDir, projectDir: stateDir, projectName: 'sample', projectMomentum: { enabled: true } };
+  fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify(config));
+  const liveConfig = new LiveConfig(stateDir);
+  const registry = new ReplicatedKindRegistry();
+  registry.register(PROJECT_MOMENTUM_KIND_REGISTRATION);
+  const self = { projectMomentumS12: true, projectMomentumS12b: true };
+  let now = Date.now();
+  let pairing: string | null = 'first';
+  const start = () => new MachinePoolRegistry({
+    evidenceStore: new MachineEvidenceStore(stateDir, () => now),
+    listMachines: () => [{ machineId: 'home' }, { machineId: 'away' }],
+    selfMachineId: () => 'home', pairingOf: () => pairing, now: () => now,
+    clockSkewToleranceMs: 300000, failoverThresholdMs: 60000,
+  });
+  vi.useFakeTimers();
+  try {
+    start().recordHeartbeat({ machineId: 'away', seamlessnessFlags: { stateSyncReceive: self } });
+    now += 9 * 86400000;
+    let pool = start();
+    const runtime = await startProjectMomentumForServer(() => ({
+      journal: { flush() {}, readKindComplete: () => ({ complete: true, entries: [] }) },
+      registry, selfMachineId: 'home',
+      s12Pool: { machines: () => pool.momentumGateMachines?.() ?? [], selfReceive: () => self },
+      deps: { config, liveConfig, selfMachineId: 'home', holdsLease: () => false, localVerify: () => null,
+        runningSessions: () => [], cosLoop: () => null, subscribeStop: null, codexRolloutFor: () => null } as never,
+    }));
+    const gate = runtime.s12bGateOpen!;
+    expect(gate()).toBe(true);
+    const capacity = pool.getCapacity('away')!;
+    expect(capacity.online).toBe(false);
+    expect(capacity.seamlessnessFlags).toBeUndefined();
+    for (const other of ['second', null]) {
+      pairing = other;
+      pool = start();
+      expect(gate()).toBe(false);
+    }
+    pairing = 'first';
+    pool = start();
+    expect(gate()).toBe(true);
+    pool.recordHeartbeat({ machineId: 'away', seamlessnessFlags: { stateSyncReceive: self } });
+    pool.recordHeartbeat({ machineId: 'away', seamlessnessFlags: { stateSyncReceive: { projectMomentumS12: true } } });
+    expect(gate()).toBe(false);
+    pool = start();
+    expect(gate()).toBe(false);
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    liveConfig.stop();
+    SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/e2e/momentum-absent-machine-rollback.test.ts' });
+  }
+}, 30000);
 
 it('reads temporary absences at startup and restores the write guard when the setting is removed', async () => {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'momentum-rollback-'));

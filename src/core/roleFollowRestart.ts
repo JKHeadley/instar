@@ -34,6 +34,8 @@ export interface RoleRestartFiles {
   now?: () => number;
   leaseEpoch?: number;
   machineId?: string;
+  /** The machine that led before this one, and since when; absent or null when not known. */
+  previousLead?: { holder: string; since: number } | null;
   /** Re-checked after the lease wait, before the request is written: false means the role moved back and nothing is written. */
   stillNeeded?: () => boolean;
 }
@@ -47,13 +49,14 @@ export interface RecentPromotion {
   at: number;
   verified: boolean;
   leaseEpoch: number | null;
+  previousLead: { holder: string; since: number } | null;
 }
 
 /** A recent awake role-change request, including legacy stamps with unknown identity. */
 export function readRecentPromotion(stateDir: string, now = Date.now(), live?: { leaseEpoch: number; machineId: string; holdsLease: boolean }): RecentPromotion | null {
   try {
     const row = JSON.parse(fs.readFileSync(stampPath(stateDir), 'utf-8')) as
-      { at?: unknown; toAwake?: unknown; promotionId?: unknown; leaseEpoch?: unknown; machineId?: unknown; sweepCompletedAt?: unknown; leaseObservedAt?: unknown };
+      { at?: unknown; toAwake?: unknown; promotionId?: unknown; leaseEpoch?: unknown; machineId?: unknown; sweepCompletedAt?: unknown; leaseObservedAt?: unknown; previousLead?: { holder?: unknown; since?: unknown } | null };
     if (row.toAwake !== true || typeof row.at !== 'number' || !Number.isFinite(row.at)
       || typeof row.sweepCompletedAt === 'number') return null;
     const hasId = typeof row.promotionId === 'string' && /^[a-f0-9-]{36}$/.test(row.promotionId);
@@ -65,7 +68,10 @@ export function readRecentPromotion(stateDir: string, now = Date.now(), live?: {
     const verified = hasId && epoch !== null && !!live && live.holdsLease
       && live.leaseEpoch === epoch && row.machineId === live.machineId
       && now >= leaseObservedAt && now - leaseObservedAt <= 60 * 60_000;
-    return { id: hasId ? row.promotionId as string : `legacy-${row.at}`, at: row.at, verified, leaseEpoch: epoch };
+    const lead = row.previousLead;
+    const previousLead = lead && typeof lead.holder === 'string' && typeof lead.since === 'number' && Number.isFinite(lead.since)
+      ? { holder: lead.holder, since: lead.since } : null;
+    return { id: hasId ? row.promotionId as string : `legacy-${row.at}`, at: row.at, verified, leaseEpoch: epoch, previousLead };
   } catch {
     // @silent-fallback-ok: a missing or unreadable promotion stamp cannot confer catch-up authority.
     return null;
@@ -92,6 +98,7 @@ interface RoleRestartStamp {
   machineId?: unknown;
   leaseObservedAt?: unknown;
   promotionId?: unknown;
+  previousLead?: unknown;
 }
 
 function readRoleRestartStamp(stateDir: string): RoleRestartStamp | null {
@@ -162,7 +169,7 @@ export async function requestRoleRestart(files: RoleRestartFiles, toAwake: boole
     const roleRequestedAt = result.published ? now : lastPublishedRoleRestart(previous);
     storeStamp({
       at: now, toAwake, roleRequestedAt, carriedBy,
-      ...(toAwake ? { promotionId: randomUUID(), leaseEpoch: files.leaseEpoch ?? null, machineId: files.machineId ?? null, leaseObservedAt: now } : {}),
+      ...(toAwake ? { promotionId: randomUUID(), leaseEpoch: files.leaseEpoch ?? null, machineId: files.machineId ?? null, leaseObservedAt: now, previousLead: files.previousLead ?? null } : {}),
     });
   });
 }

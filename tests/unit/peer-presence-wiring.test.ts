@@ -31,7 +31,7 @@ describe('server-boot wiring: PeerPresencePuller (HTTP presence transport)', () 
     expect(block).toContain("{ type: 'session-status' }");
     expect(block).toContain('meshClient.send(');
     // ...and the record path must delegate to the real pool registry.
-    expect(block).toContain('machinePoolRegistry?.recordHeartbeat(obs)');
+    expect(block).toContain('machinePoolRegistry?.recordHeartbeat({ ...obs, fullCapacityReport: true })');
   });
 
   it('actually STARTS it: an immediate pullOnce() + a recurring unref-ed timer', () => {

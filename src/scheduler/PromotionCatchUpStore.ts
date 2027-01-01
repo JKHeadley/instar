@@ -17,8 +17,8 @@ export class PromotionCatchUpStore {
     try { this.read(); return true; } catch { /* @silent-fallback-ok — false blocks catch-up on an unreadable journal */ return false; }
   }
   latestUnresolved(slug: string): PromotionCatchUpEntry | undefined {
-    return this.read().filter(row => row.slug === slug && ['ask', 'requested', 'triggered', 'uncertain'].includes(row.status))
-      .sort((a, b) => b.at.localeCompare(a.at))[0];
+    const row = this.latestBlocked(slug);
+    return row?.status === 'skip' ? undefined : row;
   }
   latestBlocked(slug: string): PromotionCatchUpEntry | undefined {
     return this.read().filter(row => row.slug === slug)
@@ -36,8 +36,12 @@ export class PromotionCatchUpStore {
   record(promotionId: string, slug: string, status: PromotionCatchUpStatus): boolean {
     const entries = this.read();
     const existing = entries.find(row => row.promotionId === promotionId && row.slug === slug);
-    if (existing && status === 'requested') return false;
-    if (existing) { existing.status = status; existing.at = new Date().toISOString(); }
+    if (existing && existing.status !== 'ask' && status === 'requested') return false;
+    if (existing) {
+      // The time of the request stays: a run or a "nothing to do" after it answers it.
+      if (existing.status !== 'requested') existing.at = new Date().toISOString();
+      existing.status = status;
+    }
     else entries.push({ promotionId, slug, status, at: new Date().toISOString() });
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${process.pid}.tmp`;

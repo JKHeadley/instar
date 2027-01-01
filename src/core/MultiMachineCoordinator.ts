@@ -1389,6 +1389,11 @@ export class MultiMachineCoordinator extends EventEmitter {
     return this.leaseCoordinator?.currentEpoch() ?? 0;
   }
 
+  /** Who led directly before this machine took its current epoch, and since when; null when not known. */
+  previousLead(): { holder: string; since: number } | null {
+    return this.leaseCoordinator?.previousLead(this.getLeaseEpoch()) ?? null;
+  }
+
   /** When the current lease was taken. A renewal and a planned restart keep it; null when nobody knows. */
   leaseAcquiredAtMs(): number | null {
     const at = Date.parse(this.leaseCoordinator?.currentLease()?.acquiredAt ?? '');

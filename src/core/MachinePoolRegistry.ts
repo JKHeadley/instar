@@ -126,6 +126,8 @@ export interface HeartbeatObservation {
    * the precise clock-skew judgement, which belongs to the live beat path. Absent =
    * a live beat = the skew FSM runs as before. */
   coarseHeartbeat?: boolean;
+  /** A completed peer capacity pull, even if an older peer omitted all flags. */
+  fullCapacityReport?: boolean;
   /**
    * B5 (multimachine-lease-poll-robustness, Decision 11) — whether this machine's
    * LIFELINE is ACTUALLY polling Telegram (sourced from its lifeline-poll-active
@@ -202,7 +204,7 @@ export interface MachinePoolRegistryDeps {
   } | null;
   /** Durable last DIRECT contact per peer (trustworthy-machine-load A3). Display
    *  only: a saved record renders `stale` with its original age, never `live`.
-   *  Its version is read by `lastReportedVersion` alone. */
+   *  Its readers are used only by the Momentum gate, never in capacities. */
   evidenceStore?: {
     record: (machineId: string, ev: StoredDirectEvidence) => void;
     get: (machineId: string) => StoredDirectEvidence | null;
@@ -256,7 +258,7 @@ export class MachinePoolRegistry {
    * ORIGINAL time, and the freshest other-machine sighting. Display only — the
    * `online` field above keeps its existing semantics (A2).
    */
-  private readonly directSuccess = new Map<string, { atMs: number; originAt?: string; loadAvg?: number; rttMs?: number; version?: string; pairing?: string }>();
+  private readonly directSuccess = new Map<string, { atMs: number; originAt?: string; loadAvg?: number; rttMs?: number; version?: string; pairing?: string; readers?: StoredDirectEvidence['readers'] }>();
   private readonly attempts = new Map<string, DirectAttempt[]>();
   private readonly relayedOriginMs = new Map<string, number>();
   private readonly sightings = new Map<string, { observerMachineId: string; ageMs: number; receivedAtMs: number }>();
@@ -391,7 +393,20 @@ export class MachinePoolRegistry {
     // Every direct contact replaces the version of the one before, also when it brings none.
     const version = obs.coherenceAdvert?.instarVersion;
     const pairing = this.pairingNow(obs.machineId);
-    const claim = { ...(version ? { version } : {}), ...(pairing ? { pairing } : {}) };
+    // Use the incoming report before the live capacity carry-forward below.
+    // A versionless light beat clears lastReportedVersion but must not lose
+    // the version against which the next reader-less contact is checked.
+    const previous = this.directSuccess.get(obs.machineId) ?? this.d.evidenceStore?.get(obs.machineId);
+    let readers = pairing && previous?.pairing === pairing ? previous.readers : undefined;
+    if (obs.fullCapacityReport || obs.seamlessnessFlags !== undefined) {
+      const flags = obs.seamlessnessFlags?.stateSyncReceive;
+      readers = pairing && flags
+        ? { receivedAtMs: nowMs, version, flags: { ...flags } }
+        : undefined;
+    } else if (version && version !== readers?.version) {
+      readers = undefined;
+    }
+    const claim = { ...(version ? { version } : {}), ...(pairing ? { pairing } : {}), ...(readers ? { readers } : {}) };
     this.directSuccess.set(obs.machineId, {
       atMs: nowMs,
       ...claim,
@@ -405,6 +420,25 @@ export class MachinePoolRegistry {
       ...claim,
       ...(obs.selfReportedLastSeen ? { originAt: obs.selfReportedLastSeen } : {}),
       ...(typeof obs.loadAvg === 'number' ? { loadAvg: obs.loadAvg } : {}),
+    });
+  }
+
+  /** Only for Momentum record gates. Keep every member, including unknown readers. */
+  momentumGateMachines(): Array<{ machineId: string; stateSyncReceive: Record<string, boolean> | null }> {
+    const self = this.selfId();
+    const now = this.now();
+    return this.d.listMachines().map(({ machineId }) => {
+      if (machineId === self) {
+        return { machineId, stateSyncReceive: this.observed.get(machineId)?.obs.seamlessnessFlags?.stateSyncReceive ?? null };
+      }
+      const last = this.directSuccess.get(machineId) ?? this.d.evidenceStore?.get(machineId);
+      const report = last?.readers;
+      if (!report || !Number.isFinite(report.receivedAtMs) || report.receivedAtMs > now
+        || now - report.receivedAtMs > EVIDENCE_RETENTION_MS
+        || !last?.pairing || last.pairing !== this.pairingNow(machineId)) {
+        return { machineId, stateSyncReceive: null };
+      }
+      return { machineId, stateSyncReceive: { ...report.flags } };
     });
   }
 

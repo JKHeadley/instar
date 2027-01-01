@@ -1,0 +1,197 @@
+{
+  "ts": "2027-01-01T16:50:42.755Z",
+  "slug": "group-jobs-and-tracking-go-on-without-one-computer",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 15,
+  "loc": 450,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/LeaseCoordinator.ts",
+      "src/core/MachineEvidenceStore.ts",
+      "src/core/MachinePoolRegistry.ts",
+      "src/core/MultiMachineCoordinator.ts",
+      "src/core/StateManager.ts",
+      "src/core/jobMeshAwareness.ts",
+      "src/core/roleFollowRestart.ts",
+      "src/core/types.ts",
+      "src/scheduler/InstallBuiltinJobs.ts",
+      "src/scheduler/JobScheduler.ts",
+      "src/scheduler/PromotionCatchUpStore.ts",
+      "src/scheduler/buildPerSlugManifest.ts",
+      "src/scheduler/otherMachineRuns.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 338,
+    "deletedLines": 112
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9161f5a7820f3bd9c54579a8dd4283b30d5c17f3e97d7dcd437793e7dd2451b6",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The existing list of missed times asks once a minute for at most half an hour and then ends."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections for an agent that runs on several computers. The first lets the scheduler ask the computer that led before whether a daily job ran, over the signed read that exists, and makes it up once. The second keeps the last answer of a sleeping computer in a local file. Only the leading computer starts jobs, no right is given, and no secret store is touched.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T16-50-09-416Z-group-jobs-and-tracking-go-on-without-one-computer-8cf90010.json",
+      "hash": "e93202435a4884d2024e0ccef0e06ab5cd24cfcd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-jobs-and-tracking-go-on-without-one-computer.md",
+      "hash": "7f21f60999989c133f8c0d5ad4c6a221d176c899",
+      "stagedHash": "7f21f60999989c133f8c0d5ad4c6a221d176c899"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 73
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 12,
+        "deleted": 6,
+        "baseBlob": "f7a3ba3ca86a8629559901dde95fc6cfe13554df",
+        "stagedBlob": "472bbaa77dba492a33539f465947560e2d2ba7b5"
+      },
+      {
+        "path": "src/core/LeaseCoordinator.ts",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "25641a64c9bde2b67115ef548759319b9df023ba",
+        "stagedBlob": "04e66a92e6803116e87db32b55547db527a6e788"
+      },
+      {
+        "path": "src/core/MachineEvidenceStore.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "17733b96a0a88784535a1a1dff8838b3a53af71f",
+        "stagedBlob": "b21fe901521f62a518f406fb2784c48b89eec97b"
+      },
+      {
+        "path": "src/core/MachinePoolRegistry.ts",
+        "added": 37,
+        "deleted": 3,
+        "baseBlob": "36af1e2ae143fbda84e8a8fe3e126f516c9b2a7f",
+        "stagedBlob": "8f2ec35766e8792e389fbdc59c8b6fe4bc54f272"
+      },
+      {
+        "path": "src/core/MultiMachineCoordinator.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "7f25da0085ce5b169bc6c4dcb0b1638ebad79419",
+        "stagedBlob": "79133ab918cde293ce15f8c8e60927f75664aaee"
+      },
+      {
+        "path": "src/core/StateManager.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "f02b2ce9afbf2a6012b1acfeed53d76e18463cf7",
+        "stagedBlob": "13680e12445ef0a4c26d40595fb94d3fa486b55e"
+      },
+      {
+        "path": "src/core/jobMeshAwareness.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "40d8b5a42282fa5d8b106006104f89175c5ac5fb",
+        "stagedBlob": "6039948c689cf2dc2eb12021af5e827e198cfbed"
+      },
+      {
+        "path": "src/core/roleFollowRestart.ts",
+        "added": 10,
+        "deleted": 3,
+        "baseBlob": "62c270cc0a4d9dc99bdb30f25cbd4b941eca1778",
+        "stagedBlob": "43d0df62d8194ade6b99999a72fd52021bb87d7e"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "86972b8710ad86540e08c127b3822695a784fc55",
+        "stagedBlob": "6b8850e5b0f4d1e76e5e4a8ee20fb8080f9e75b4"
+      },
+      {
+        "path": "src/scheduler/InstallBuiltinJobs.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "5e8e6bb5da87f295ea36690ad98b9500e7d42f2a",
+        "stagedBlob": "d7ce067508ac864508c1e302ca4ffadc02cc8f31"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 152,
+        "deleted": 85,
+        "baseBlob": "31dfb515763ec397df943739d65ed7501b44e3b6",
+        "stagedBlob": "b2b86286ca0bc3ff551a983bcaefac635aa95c31"
+      },
+      {
+        "path": "src/scheduler/PromotionCatchUpStore.ts",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "205567cf352cfc86e926038dfc03b24ca6808a52",
+        "stagedBlob": "9324a8661e7d96292b1f2bedbe67fcfd46ca43ab"
+      },
+      {
+        "path": "src/scheduler/buildPerSlugManifest.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "7272bf502047fb90ddb6ab9db6464b357de986fa",
+        "stagedBlob": "82ca36f056f768c22e34eb992d2a0a9aa0147d04"
+      },
+      {
+        "path": "src/scheduler/otherMachineRuns.ts",
+        "added": 58,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6983fa8ea6232005ff17b555a2271f5d86d0fba8"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "f9f92487531f3147875c9402e8ccdfa4391db7e2",
+        "stagedBlob": "ad9fdf41dc9b48aca7366351a638232d511dadfa"
+      }
+    ]
+  }
+}

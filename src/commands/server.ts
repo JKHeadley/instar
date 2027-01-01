@@ -417,6 +417,7 @@ import { classifyLoginExpired } from '../core/LoginExpiredSignature.js';
 import * as ownerRecordWiring from '../core/ownerRecordWiring.js';
 import { unreportedRegistryDegradations } from '../awareness/registry.js';
 import { gitLeaseHasNoRemote, reportLeaseMediumSelection, selectLeaseMedium } from '../core/leaseMediumSelection.js';
+import { lastRunsOf } from '../scheduler/otherMachineRuns.js';
 import { clampDeferredGraceMs, decideRoleRestart, ownRoleRestartPending, readLastRoleRestart, requestRoleRestart, RoleRestartDeferral, withdrawRoleRestart } from '../core/roleFollowRestart.js';
 import { LeaseLapseRecorder } from '../core/LeaseLapseRecorder.js';
 import { evaluateAwakeBootIngress } from '../core/awakeBootIngress.js';
@@ -10192,7 +10193,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         if (decision === 'restart') {
           console.log(pc.yellow(`  [lease] role is now ${coordinator.role}: restarting once so boot builds what it needs`));
           roleRestartInFlight = true;
-          void requestRoleRestart({ stateDir: config.stateDir, leaseEpoch: coordinator.getLeaseEpoch(), machineId: coordinator.identity?.machineId, stillNeeded: () => coordinator.isAwake !== bootAwake }, nowAwake) // awake-boot-ingress: deferral-wiring
+          void requestRoleRestart({ stateDir: config.stateDir, leaseEpoch: coordinator.getLeaseEpoch(), machineId: coordinator.identity?.machineId, previousLead: coordinator.previousLead(), stillNeeded: () => coordinator.isAwake !== bootAwake }, nowAwake) // awake-boot-ingress: deferral-wiring
             .catch((err) => console.warn(`  [lease] role restart request failed: ${err instanceof Error ? err.message : String(err)}`)) // @silent-fallback-ok: logged, and the timer below retries
             .finally(() => {
               roleRestartInFlight = false;
@@ -10262,10 +10263,15 @@ export async function startServer(options: StartOptions): Promise<void> {
         scheduler.setPromotionLeaseProvider(() => ({
           leaseEpoch: coordinator.getLeaseEpoch(), machineId: coordinator.identity!.machineId,
           holdsLease: coordinator.holdsLease(),
-          // The local journal cannot prove what a prior holder launched.
-          // A registry count is not a cross-machine decision witness.
-          runOnceWitness: false,
         }));
+        // The local journal cannot prove what a prior holder launched, so that machine is asked itself.
+        scheduler.setOtherMachineRunsProvider(async (machineId) => {
+          const peer = _resolvePeerUrls?.().find((p) => p.machineId === machineId);
+          if (!peer) return null;
+          const { poolPeerFetch } = await import('../server/poolPeerFetch.js');
+          const r = await poolPeerFetch(_recordRopeResult ?? undefined, peer, '/jobs', { headers: { Authorization: `Bearer ${config.authToken}` }, signal: AbortSignal.timeout(10_000) });
+          return r.ok ? lastRunsOf(await r.json()) : null;
+        });
       }
       if (quotaTracker) {
         // Basic binding — QuotaManager will override this once wired
@@ -37102,7 +37108,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 .getActiveMachines()
                 .filter((m) => !m.entry.revokedAt)
                 .map((m) => ({ machineId: m.machineId, url: peerUrl(m.machineId) })),
-            recordHeartbeat: (obs) => { machinePoolRegistry?.recordHeartbeat(obs); },
+            recordHeartbeat: (obs) => { machinePoolRegistry?.recordHeartbeat({ ...obs, fullCapacityReport: true }); },
             log: (line) => console.log(pc.dim(`  [peer-presence] ${line}`)),
             onPeerRecorded: (m) => onPeerBack(m), // ws re-arm + queued-commitment re-fire; no-op when dark
             fetchPeerCapacity: async (machineId, url) => {
@@ -40020,7 +40026,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     const _pm = await (await import('../server/projectMomentumRuntime.js')).startProjectMomentumForServer(() => ({
       journal: coherenceJournal, registry: replicatedKindRegistry, selfMachineId: _meshSelfId ?? 'local',
       // The S12 version gate's inputs: every pool machine must advertise it (composed and re-read in the helper).
-      s12Pool: { machines: () => (machinePoolRegistry?.getCapacities() ?? []).map((c) => ({ machineId: c.machineId, stateSyncReceive: c.seamlessnessFlags?.stateSyncReceive ?? null })), selfReceive: selfStateSyncReceive },
+      s12Pool: { machines: () => machinePoolRegistry?.momentumGateMachines() ?? [], selfReceive: selfStateSyncReceive },
       // Project Momentum S12b (docs/specs/project-momentum-s12-states.md §0, §2, §3): dark behind the switch and the gate.
       // The helper builds its runtime deps from these handles and its gate from s12Pool, next to the S12 gate.
       s12bWiring: {

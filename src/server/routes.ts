@@ -236,6 +236,7 @@ import { Router } from 'express';
 import { FOLD_PROBE_PLACE_PREFIX } from '../users/MemoryPrivacy.js';
 import { readShadowFolds, summarizeShadowFolds } from '../monitoring/foldShadowLog.js';
 import { jobMatchesCategory, rejectedJob, type RejectedJob } from '../scheduler/JobLoader.js';
+import { comesOnceADayOrLess } from '../scheduler/otherMachineRuns.js';
 import { JobCoverageMonitor } from '../core/JobCoverageMonitor.js';
 import { isLoopbackPeer } from '../core/desktopTransport.js';
 import { mayBeLocalArrival } from '../core/requestArrival.js';
@@ -24006,7 +24007,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         res.json(await jobsPoolMerge([], req.query.waiting === '1'));
         return;
       }
-      res.json({ jobs: [], scheduler: null, rejectedJobs: null });
+      // A machine that took over asks here whether a job already ran on this one.
+      res.json({ jobs: [], scheduler: null, rejectedJobs: null, lastRuns: ctx.state.jobLastRuns?.() ?? null });
       return;
     }
 
@@ -24023,7 +24025,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
 
-    res.json({ jobs, queue: ctx.scheduler.getQueue(), rejectedJobs: ctx.scheduler.getRejectedJobs?.() ?? null });
+    res.json({ jobs, queue: ctx.scheduler.getQueue(), rejectedJobs: ctx.scheduler.getRejectedJobs?.() ?? null,
+      ...(jobs.length === 0 ? { lastRuns: ctx.state.jobLastRuns?.() ?? null } : {}) }); // as above: an empty list names no run
   });
 
   // ── Category Overseer Reports ────────────────────────────────────
@@ -24380,7 +24383,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return;
       }
 
-      res.json({ ok: true, manifestVersion: nextVersion, ...(created && ctx.telegram?.selectivity ? { reportChoice: jobReportChoice(slug, { enforcing: ctx.telegram.selectivity.isEnforcing(), categoryPush: ctx.telegram.selectivity.categoryPushEnabled('job-status') }) } : {}) });
+      const silent = created && !('catchUpPolicy' in manifest) && typeof manifest.schedule === 'string' && comesOnceADayOrLess(manifest.schedule);
+      res.json({ ok: true, manifestVersion: nextVersion,
+        ...(silent ? { catchUpHint: 'This job names no catchUpPolicy: when another machine takes over at its time, the missed run is made up once. Say "skip" or "ask" if it should not be.' } : {}),
+        ...(created && ctx.telegram?.selectivity ? { reportChoice: jobReportChoice(slug, { enforcing: ctx.telegram.selectivity.isEnforcing(), categoryPush: ctx.telegram.selectivity.categoryPushEnabled('job-status') }) } : {}) });
     } catch (err) {
       res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });
     }
