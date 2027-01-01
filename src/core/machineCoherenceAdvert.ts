@@ -19,6 +19,7 @@
  * persistent malformation surfaces LOUDLY as `advert-rejected`, never silence).
  */
 
+import { createHash } from 'node:crypto';
 import {
   buildCoherenceFlags,
   selfManifestHash,
@@ -63,8 +64,72 @@ export interface CoherenceAlarmMarker {
   rowsTruncated?: boolean;
 }
 
+interface InventorySources {
+  machines: () => string[];
+  // Only a machine allowed to lead supplies the browser inventory.
+  profiles?: () => Array<{ accounts: Array<{ service: string; identity: string; lastAsserted: boolean; lastVerifiedAt: string | null }> }>;
+}
+
+interface Inventory {
+  machines?: string;
+  browserProfiles?: string;
+  /** Keys are listed accounts. Values record confirmation, never membership. */
+  labels?: Record<string, boolean>;
+}
+
+function digest(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+function inventory(sources: InventorySources): Inventory {
+  const result: Inventory = {};
+  try {
+    const ids = sources.machines();
+    if (ids.length) result.machines = digest([...ids].sort());
+  } catch { /* @silent-fallback-ok: omit an unreadable registry, never advertise an empty list */ }
+  if (sources.profiles) {
+    try {
+      const labels: Record<string, boolean> = {};
+      for (const profile of sources.profiles()) {
+        for (const account of profile.accounts) {
+          const service = account.service.toLowerCase();
+          const name = /^[a-z][a-z0-9_-]{0,31}$/.test(service) ? service : 'service';
+          const label = name + '-' + digest([service, account.identity]).slice(0, 16);
+          labels[label] ||= account.lastAsserted && !!account.lastVerifiedAt && Number.isFinite(Date.parse(account.lastVerifiedAt));
+        }
+      }
+      result.labels = labels;
+      result.browserProfiles = digest(Object.keys(labels).sort());
+    } catch { /* @silent-fallback-ok: a failed profile read is unknown, never evidence of loss */ }
+  }
+  return result;
+}
+
+// Rebuild untrusted input. An oversized or incomplete list must never look like a smaller set.
+function attachInventory(advert: CoherenceAdvert, raw: unknown): void {
+  if (!raw || typeof raw !== 'object') return;
+  const { machines, browserProfiles, labels } = raw as Inventory;
+  const block: Inventory = {};
+  if (typeof machines === 'string' && MC_MANIFEST_HASH_RE.test(machines)) block.machines = machines;
+  if (labels && typeof labels === 'object' && !Array.isArray(labels)) {
+    const keys = Object.keys(labels).sort();
+    if (keys.length <= 128 && keys.every(k => /^[a-z][a-z0-9_-]{0,31}-[a-f0-9]{16}$/.test(k) && typeof labels[k] === 'boolean') &&
+        digest(keys) === browserProfiles) {
+      block.browserProfiles = browserProfiles;
+      block.labels = Object.fromEntries(keys.map(k => [k, labels[k]]));
+    }
+  }
+  const fits = () => Buffer.byteLength(JSON.stringify({ ...advert, inventory: block })) <= MC_BLOCK_BYTES_MAX;
+  if (!fits()) {
+    delete block.browserProfiles;
+    delete block.labels;
+  }
+  if ((block.machines || block.browserProfiles) && fits()) advert.inventory = block;
+}
+
 /** The §3.2 advert block — sibling to `seamlessnessFlags` on the capacity heartbeat. */
 export interface CoherenceAdvert {
+  inventory?: Inventory;
   /** ProcessIntegrity.runningVersion — executing code, not disk. */
   instarVersion: string;
   /** SEAMLESSNESS_PROTOCOL_VERSION. */
@@ -122,9 +187,10 @@ export function buildCoherenceAdvert(
     alarm?: CoherenceAlarmMarker;
     /** The lead's signed verifier block; the caller builds it (buildVerifierAdvert) and omits it when it cannot. */
     verifier?: VerifierAdvertBlock | null;
+    inventory?: InventorySources;
   },
 ): CoherenceAdvert {
-  return {
+  const advert: CoherenceAdvert = {
     instarVersion: opts.instarVersion,
     protocolVersion: selfProtocolVersion(),
     manifestHash: selfManifestHash(),
@@ -134,6 +200,8 @@ export function buildCoherenceAdvert(
     ...(opts.alarm ? { alarm: opts.alarm } : {}),
     ...(opts.verifier ? { verifier: opts.verifier } : {}),
   };
+  if (opts.inventory) attachInventory(advert, inventory(opts.inventory));
+  return advert;
 }
 
 /** Result of the receive clamp: a clean (rebuilt) advert, or a named rejection. */
@@ -256,5 +324,6 @@ export function clampCoherenceAdvert(raw: unknown): ClampAdvertResult {
   if (Buffer.byteLength(JSON.stringify(advert), 'utf8') > MC_BLOCK_BYTES_MAX) {
     return { ok: false, reason: 'block-oversize' };
   }
+  attachInventory(advert, a.inventory);
   return { ok: true, advert, ...(markerDropReason ? { markerDropReason } : {}), ...(verifierDropReason ? { verifierDropReason } : {}) };
 }
