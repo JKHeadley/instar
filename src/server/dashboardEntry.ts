@@ -130,6 +130,7 @@ const consoleFiles = [
   'console/project-metrics-model.js',
   'console/project-metrics.js',
   'console/project-step.js',
+  'console/project-requests.js',
   'console/projects-model.js',
   'console/projects.js',
   'console/promise-actions.js',

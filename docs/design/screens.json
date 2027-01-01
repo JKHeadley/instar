@@ -421,6 +421,7 @@
         "dashboard/console/owner-send.js",
         "dashboard/console/projects-model.js",
         "dashboard/console/projects.js",
+        "dashboard/console/project-requests.js",
         "dashboard/console/topic-names.js",
         "dashboard/console/unreachable-model.js",
         "dashboard/console/work-app-link.js",
