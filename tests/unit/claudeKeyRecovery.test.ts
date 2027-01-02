@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answeredSince, buildKeyRecoveryPrompt, deliverOperatorNotice, heldMessages, operatorSlackIds, slackConversationLines, type ConversationLine, type OperatorNoticeRoutes } from '../../src/core/claudeKeyRecovery.js';
+import { answeredSince, buildKeyRecoveryPrompt, deliverOperatorNotice, heldMessages, operatorSlackIds, quietRestartPrompt, slackConversationLines, type ConversationLine, type OperatorNoticeRoutes } from '../../src/core/claudeKeyRecovery.js';
 import { KEY_NOTICE_TEXTS, PERSON_TEXT, PERSON_TOLD_SUFFIX } from '../../src/core/ClaudeKeyHealth.js';
 
 const person = (at: number, text: string, who = 'U_DAWN'): ConversationLine => ({ at, fromAgent: false, who, text });
@@ -65,6 +65,18 @@ describe('the recovery prompt', () => {
     const p = buildKeyRecoveryPrompt({ platform: 'slack', channelId: 'C1234567' }, []);
     expect(p).toContain('send nothing');
     expect(p).toContain('slack-reply.sh');
+  });
+
+  it('a quiet Slack session is handed the waiting message at its restart; with none found it is not restarted', () => {
+    const channel = { platform: 'slack' as const, channelId: 'C1234567' };
+    const p = quietRestartPrompt({ channel, lines: [person(1, 'Is the ferry late?'), agent(2, 'No, it is on time.'), person(3, 'And the last bus?')] }, []);
+    expect(p).toContain('Your session had stopped with a message waiting and was started again.');
+    expect(p).toContain('And the last bus?');
+    expect(p).not.toContain('Is the ferry late?');
+    expect(quietRestartPrompt({ channel, lines: [person(1, 'Is the ferry late?'), agent(2, 'No, it is on time.')] }, [])).toBeNull();
+    expect(quietRestartPrompt(null, [])).toBeNull();
+    // Telegram: the ordinary restart brings the message with the history, a second copy would be one too many.
+    expect(quietRestartPrompt({ channel: { platform: 'telegram', topicId: 137 }, lines: [person(1, 'And the last bus?')] }, [])).toBeUndefined();
   });
 
   it('caps a long backlog and says so', () => {

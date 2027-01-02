@@ -1029,6 +1029,10 @@ async function startSlackPickup(key: string, spawn: (released: () => boolean) =>
 // Module-level reference for session resume mapping.
 // Set once in startServer() and used by spawnSessionForTopic/respawnSessionForTopic.
 let _topicResumeMap: import('../core/TopicResumeMap.js').TopicResumeMap | null = null;
+/** The silence judge, asked about one session (assigned when the never-silent watch is built). */
+let _judgeSilentSession: import('../monitoring/neverSilent/neverSilentWiring.js').NeverSilentWiring['judgeSession'] | null = null;
+/** What a quiet session is handed at its restart: undefined = nothing extra, null = its waiting message was not found. */
+let _quietRestartPrompt: ((tmuxSession: string) => Promise<string | null | undefined>) | null = null;
 /** SEC-183: set once never-silent is wired; the Telegram ingress reports agent-signed messages here. */
 let _neverSilentSignedSink: ((platform: 'telegram', key: string, messageId: string, signedByAgent: string) => void) | null = null;
 /** The person no longer needs an answer to these waiting messages (set with the never-silent watch). */
@@ -16953,6 +16957,23 @@ export async function startServer(options: StartOptions): Promise<void> {
           statePath: path.join(config.stateDir, 'state', 'session-monitor-ctx-notified.json'),
           // Same for "session has stopped": one notice per death, across restarts.
           deadNoticeStatePath: path.join(config.stateDir, 'state', 'session-monitor-dead-notified.json'),
+          quietStatePath: path.join(config.stateDir, 'state', 'session-monitor-quiet-restarted.json'),
+          quietSession: {
+            screen: (name) => sessionManager.captureOutputAsync(name, 40),
+            isProtected: (name) => sessionManager.getProtectedSessions().includes(name),
+            workState: (name) => sessionManager.checkSessionWorkState(name),
+            recordChangedAt: (name) => {
+              const session = sessionManager.listRunningSessions().find((s) => s.tmuxSession === name);
+              return session ? sessionManager.transcriptMtimeMs(session) : null;
+            },
+            judge: async (name, acceptedAt, pane, measured) => _judgeSilentSession?.(name, acceptedAt, pane, measured) ?? null,
+            // No callerClass and no force: a session that has begun to work is refused there.
+            restart: async (name, beforeKill) => {
+              const followUpPrompt = _quietRestartPrompt ? await _quietRestartPrompt(name) : null;
+              if (followUpPrompt === null) return false;
+              return (await _sessionRefresh?.refreshSession({ sessionName: name, followUpPrompt, reason: 'quiet-with-message-waiting', beforeKill }))?.ok === true;
+            },
+          },
           // A topic recorded to another machine is not this machine's to monitor,
           // even while that owner looks offline or the record is mid-transfer: a
           // stale local mapping sent three false "stopped" notices on 11-04. The
@@ -22245,6 +22266,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           primary: 'post a never-silent notice in the conversation', fallback: 'the notice takes the second route',
           reason: detail, impact: 'A notice was held instead of posted.' }),
       });
+      _judgeSilentSession = neverSilent.judgeSession;
       setNeverSilentInstance({ store: neverSilent.store, enabled: () => nsCfg().enabled, noticeAfterMs: () => nsCfg().noticeAfterMs });
       agyWiring.setAgyLateRefs({ neverSilentStore: neverSilent.store });
       // never-silent-notice-delivery §2.2: a reader-visible send that went out tells the watcher the channel works.
@@ -27088,7 +27110,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Wired here, outside the subscription pool block, because these agents may have no pool.
     {
       const { ClaudeKeyHealth, claudeKeyFingerprint, setActiveClaudeKeyHealth, KEY_NOTICE_TEXTS } = await import('../core/ClaudeKeyHealth.js');
-      const { heldMessages, answeredSince, buildKeyRecoveryPrompt, deliverOperatorNotice, operatorSlackIds, slackConversationLines } = await import('../core/claudeKeyRecovery.js');
+      const { heldMessages, answeredSince, buildKeyRecoveryPrompt, deliverOperatorNotice, operatorSlackIds, quietRestartPrompt, slackConversationLines } = await import('../core/claudeKeyRecovery.js');
       const { deriveRole: deriveOrgRole } = await import('../permissions/SlackPrincipalResolver.js');
       type KeyConversationLine = import('../core/claudeKeyRecovery.js').ConversationLine;
       const { SESSION_BACK_NOTICE: keyBackNotice } = await import('../messaging/userNotices.js');
@@ -27136,6 +27158,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         });
         return { lines, channel: { platform: 'slack', channelId, ...(threadTs ? { threadTs } : {}) } };
       };
+      _quietRestartPrompt = async (name) => quietRestartPrompt(await keyConversationLines(name), keyNoticeTexts);
       // The operator on Slack: authorized people whose profile is an owner or admin (read fresh,
       // so a profile added after boot counts).
       const keyOperators = (slack: NonNullable<typeof _slackAdapter>): string[] => {
