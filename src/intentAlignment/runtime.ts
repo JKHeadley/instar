@@ -11,6 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
 import { redactForLiveTail } from '../core/liveTailRedaction.js';
+import { judgedInput } from '../core/judgedInputCapture.js';
+import { DP_INTENT_ALIGNMENT_JUDGE } from '../data/provenanceCoverage.js';
 import { LlmQueue } from '../monitoring/LlmQueue.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { auditWriter } from '../monitoring/ownedRepos/wiring.js';
@@ -26,6 +28,9 @@ import type { Tier } from './IntentJudges.js';
 import type { IntelligenceProvider } from '../core/types.js';
 
 export const INTENT_LLM_COMPONENT = 'intent-alignment';
+// Only the five request judgments. Screen selection shares the queue but is a separate check.
+const intentJudges = new Set(['intent-intake', 'intent-intake-rejudge', 'intent-capture', 'intent-state', 'intent-rank', 'intent-merge']);
+
 /** $10 a day until seven days are measured (Fixed limits), then twice the trailing mean, never above the grant. */
 export const START_BUDGET_CENTS = 1000;
 export const GRANT_CAP_CENTS = 5000;
@@ -216,6 +221,10 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
     }
     const deadline = timeoutMs === undefined ? undefined : Date.now() + timeoutMs;
     const controller = new AbortController();
+    // Kept before the wait in the queue: the copy must carry the time at which the words were read, so that a
+    // deletion during the wait still finds it.
+    const provenance = intentJudges.has(component)
+      ? { decisionPoint: DP_INTENT_ALIGNMENT_JUDGE, context: { judge: component, ...judgedInput({ prompt }) } } : undefined;
     const work = queue.enqueueMetered({
       component: INTENT_LLM_COMPONENT, estimatedInputTokens: Math.ceil(prompt.length / 4), maxOutputTokens: 800, estimatedCostCents: est,
       hourly: { requests: 2_000 }, daily: { requests: 20_000, inputTokens: 40_000_000, outputTokens: 4_000_000, costCents: GRANT_CAP_CENTS },
@@ -232,6 +241,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
           ...(remaining === undefined ? {} : { timeoutMs: remaining }),
           model: tier === 'frontier' ? 'capable' : 'fast', temperature: 0, maxTokens: 800,
           signal: deadline === undefined ? signal : AbortSignal.any([signal, controller.signal]),
+          ...(provenance ? { provenance } : {}),
           noLocalTools: true, attribution: { component: `intent-alignment/${component}` /* literal base: the attribution wiring scan reads it as written; equals INTENT_LLM_COMPONENT */ } } as never);
         if (substituted) throw new Error('intent-capture-substitution');
         return answer;

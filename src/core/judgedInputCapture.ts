@@ -40,11 +40,16 @@ export function keepsJudgedInput(context: Record<string, unknown> | undefined): 
 }
 
 /** The context with the masked answer beside the input, or without both when the answer cannot be masked. */
-export function withJudgedAnswer(context: Record<string, unknown>, answer: string | undefined): Record<string, unknown> {
+export function withJudgedAnswer(context: Record<string, unknown>, answer: string | undefined, accountId?: string): Record<string, unknown> {
   const judged = judgedOf(context);
   if (!judged || answer === undefined) return context;
   try {
-    return { ...context, [CONTENT_FULL_KEY]: { judged: { ...judged, answer: scrubToneGatePromptPartText(answer) } } };
+    const masked = {
+      ...judged,
+      answer: scrubToneGatePromptPartText(answer),
+      ...(accountId ? { accountId: scrubToneGatePromptPartText(accountId) } : {}),
+    };
+    return { ...context, [CONTENT_FULL_KEY]: { judged: masked } };
   } catch {
     // @silent-fallback-ok — an input without its answer cannot be graded, and an unmasked answer is never kept
     const { [CONTENT_FULL_KEY]: _private, ...rest } = context;

@@ -38,7 +38,7 @@
 import type { DecisionSettlement, DecisionQualityRecorder } from './decisionQualityTypes.js';
 import { setDecisionQualityRecorder } from './decisionQualityTypes.js';
 import { withJudgedAnswer } from './judgedInputCapture.js';
-import { DP_ATTRIBUTION_JUDGE, DP_TOPIC_INTENT_EXTRACT, DP_WATCHDOG_STUCK_JUDGE } from '../data/provenanceCoverage.js';
+import { DP_INTENT_ALIGNMENT_JUDGE, DP_ATTRIBUTION_JUDGE, DP_TOPIC_INTENT_EXTRACT, DP_WATCHDOG_STUCK_JUDGE } from '../data/provenanceCoverage.js';
 import type { FeatureMetricsLedger, DecisionGrade, GradingRung, EvidenceStrength, JudgedSampleVerdict } from '../monitoring/FeatureMetricsLedger.js';
 import type { JudgmentProvenanceLog, DecisionRowInput } from './JudgmentProvenanceLog.js';
 import {
@@ -62,7 +62,7 @@ export const EVIDENCE_NOTE_CLAMP = 500;
  * AND an annotation claiming an unknown decision point. */
 
 /** Checks whose answer can quote a person or a terminal: its head stays out of the served context. */
-const ANSWER_NEVER_SERVED: ReadonlySet<string> = new Set([DP_WATCHDOG_STUCK_JUDGE, DP_TOPIC_INTENT_EXTRACT, DP_ATTRIBUTION_JUDGE]);
+const ANSWER_NEVER_SERVED: ReadonlySet<string> = new Set([DP_WATCHDOG_STUCK_JUDGE, DP_TOPIC_INTENT_EXTRACT, DP_ATTRIBUTION_JUDGE, DP_INTENT_ALIGNMENT_JUDGE]);
 
 export interface DecisionAnnotationRejectionCounters {
   /** Annotations whose grade failed the FD3 enum (right|wrong|unknown). */
@@ -277,7 +277,7 @@ export class DecisionQualityRecorderImpl implements DecisionQualityRecorder {
           ? { rawResponseHead: scrubString(s.rawResponseHead).slice(0, CONTEXT_HEAD_CLAMP) }
           : {}),
         ...(s.errorClass !== undefined ? { errorClass: String(s.errorClass).slice(0, 128) } : {}),
-      }, s.fullResponse);
+      }, s.fullResponse, s.settledAttempt.accountId);
       const jplInput: DecisionRowInput = {
         component: entry?.component ?? 'unlabeled',
         decisionPoint,

@@ -256,6 +256,8 @@ export const DP_UNJUSTIFIED_STOP_GATE = 'unjustified-stop-gate';
 /** Topic-intent extraction from a conversational turn (src/core/TopicIntentExtractor.ts). */
 export const DP_TOPIC_INTENT_EXTRACT = 'topic-intent-extract';
 
+export const DP_INTENT_ALIGNMENT_JUDGE = 'intent-alignment-judge';
+
 /** Committed source/directory node → bounded Cartographer code-map summary. */
 export const DP_CARTOGRAPHER_SUMMARY_AUTHOR = 'cartographer-summary-author';
 
@@ -1391,12 +1393,13 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
       'Recurring-correction distillation into a durable preference; enrollment queued in the ACT-1193 uniform-provenance retrofit backlog.',
   },
   {
-    decisionPoint: 'intent-alignment-judge',
+    decisionPoint: DP_INTENT_ALIGNMENT_JUDGE,
     component: 'intent-alignment',
-    status: 'pending:backlog:decision-quality-enrolment',
+    status: 'wired',
+    volumeClass: 'full',
     contentClass: 'content-bearing',
-    reason:
-      'User Intent Alignment judges (intake, promise capture, request state, ranking, merge) over the owner\'s messages, the agent\'s replies and server reads; every answer passes code floors before it is recorded; enrollment queued in the ACT-1193 uniform-provenance retrofit backlog.',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'The local record supports human review. Passing a validation check alone cannot establish that a request was understood correctly.',
   },
   {
     decisionPoint: 'skill-learning-draft',
