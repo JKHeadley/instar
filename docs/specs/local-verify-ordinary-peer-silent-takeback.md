@@ -10,7 +10,7 @@ review-convergence: "2026-12-20T05:08:17.521Z"
 review-iterations: 4
 review-completed-at: "2026-12-20T05:08:17.521Z"
 review-report: "docs/specs/reports/local-verify-ordinary-peer-silent-takeback-convergence.md"
-related-work-review-sha256: 3aacacc5462bb02120213db3f413fd224654e10479fe9b16b272cb4f3a976c48
+related-work-review-sha256: c758715ea21c5daf553f8fc9aa3bb10820cd0264489a2b9587dfc969cfacfef3
 cross-model-review: "codex-cli:gpt-6.3-astra"
 single-run-completable: true
 frontloaded-decisions: 3
@@ -158,7 +158,7 @@ This spec adds a coordinator-side rule to `docs/specs/local-verify-peer-works-th
 
 ```related-work-json
 {
-  "observedAt": "2026-12-31T02:40:05Z",
+  "observedAt": "2027-01-02T00:08:06Z",
   "paths": [
     "src/localVerify/LocalVerifyService.ts",
     "src/localVerify/peer.ts"
@@ -172,22 +172,24 @@ This spec adds a coordinator-side rule to `docs/specs/local-verify-peer-works-th
     "take back",
     "unknown-attempt",
     "unknownGraceMs",
-    "giveUpForgotten"
+    "giveUpForgotten",
+    "late result",
+    "late answer"
   ],
-  "semanticScope": "When the coordinator may stop waiting for an accepted ordinary PR on a peer that stopped answering, retire that attempt and run the PR itself, and what keeps a late peer result out. For the amendment of 30 December 2026: what happens to an attempt that a reachable peer no longer knows.",
+  "semanticScope": "When the coordinator may stop waiting for an accepted ordinary PR on a peer that stopped answering, retire that attempt and run the PR itself, and what keeps a late peer result out. For the amendment of 30 December 2026: what happens to an attempt that a reachable peer no longer knows. For the amendment of 1 January 2027: when the finished result of an attempt that was taken back still counts.",
   "mergedLookbackHours": 168,
   "sources": {
     "open-projects": {
       "coverage": "partial",
-      "evidence": "GET /projects searched at 02:40Z for Local Verify, silent peers, take-back, travel fallback and unknown attempts. The test line as a whole has its project; none is about giving up an attempt that a peer no longer knows.",
-      "locator": "evidence:get-projects-20261231T0240Z",
+      "evidence": "GET /projects searched again at 00:08Z for silent peers, attempts taken back and late results. The test line as a whole has its project; none is about a late result.",
+      "locator": "evidence:get-projects-20270102T0008Z",
       "limit": "Keyword match over the stored text of each project.",
       "matchCount": 0,
       "matches": []
     },
     "open-specs": {
       "coverage": "partial",
-      "evidence": "All docs/specs/local-verify* on main e9aa82c7 searched for \"unknown attempt\", \"unknown answer\", unknown-attempt, unknownGraceMs and ordinarySilentMs; the passages found were read. The three specs matched on 20 December stay matched.",
+      "evidence": "All docs/specs/local-verify* on main e9aa82c7 searched for \"unknown attempt\", \"unknown answer\", unknown-attempt, unknownGraceMs and ordinarySilentMs; the passages found were read. The three specs matched on 20 December stay matched. Searched again on main ab73e159 for \"late result\", \"late answer\" and \"taken back\": in the Local Verify specs only the sentence of the capacity spec that one attempt wins, which stays true.",
       "locator": "repo:docs/specs/local-verify-capacity.md",
       "matchCount": 4,
       "matches": [
@@ -216,16 +218,16 @@ This spec adds a coordinator-side rule to `docs/specs/local-verify-peer-works-th
     },
     "open-prs": {
       "coverage": "checked",
-      "evidence": "gh pr list, all open PRs at 02:40Z with their files: none touches the two source files or this spec.",
+      "evidence": "gh pr list, all open PRs at 00:08Z with their files: none touches the two source files or this spec.",
       "locator": "https://github.com/JKHeadley/instar/pulls",
       "matchCount": 0,
       "matches": []
     },
     "recently-merged-prs": {
       "coverage": "checked",
-      "evidence": "git log on main e9aa82c7 for the two files since 2026-12-24T02:40Z, every title read, and the changes to these two files opened for #5688, #5577, #5097 and #5589.",
+      "evidence": "git log on main ab73e159 for the two files since 2026-12-25, every title read, and the changes to these two files opened for #5688, #5577, #5097, #5589, #5770 and #5767.",
       "locator": "https://github.com/JKHeadley/instar/pull/5688",
-      "matchCount": 4,
+      "matchCount": 6,
       "matches": [
         {
           "ref": "https://github.com/JKHeadley/instar/pull/5688",
@@ -246,13 +248,23 @@ This spec adds a coordinator-side rule to `docs/specs/local-verify-peer-works-th
           "ref": "https://github.com/JKHeadley/instar/pull/5589",
           "decision": "set-aside",
           "reason": "While the preferred peer rests, the coordinator may let the bulk of a change be tested outside. It reads the same travel-fallback setting, but changes nothing about an accepted attempt."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5770",
+          "decision": "set-aside",
+          "reason": "A second try after a red repeats only what failed, and a restart does not test main again; it says nothing about an attempt on a peer that went quiet."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/5767",
+          "decision": "set-aside",
+          "reason": "A second run may go to a borrowed machine beside the first; its give-up rules for that machine are its own."
         }
       ]
     },
     "project-registry": {
       "coverage": "partial",
-      "evidence": "GET /initiatives searched for unknown attempts, peers that restart and peers that stop taking work. The two reports matched on 20 December are still there; nothing new.",
-      "locator": "evidence:get-initiatives-20261231T0240Z",
+      "evidence": "GET /initiatives searched again at 00:08Z for late results and peers that come back. The two reports matched before are still there; the signed peer result is a landed spec of this line and stays as it is.",
+      "locator": "evidence:get-initiatives-20270102T0008Z",
       "limit": "Keyword match over item titles and descriptions; an item worded differently could be missed.",
       "matchCount": 2,
       "matches": [
@@ -304,3 +316,29 @@ This amendment records a change that is already on main: #5688, commit `3129de3a
 If one of these is missing, the attempt stays, and the next round asks again. If it stays until the run bound, it ends as `unknown-attempt`, also without a failure.
 
 **What stays.** The take-back after 10 minutes of silence works as described above, with the same conditions; an `unknown` answer still counts as a failed poll for it. The check for a forgotten attempt comes before the take-back and before the main-peer-silent rule. Polls with no answer count against the peer's breaker as before.
+
+## Amendment of 1 January 2027
+
+Everything above stays as it was approved. This section replaces section C ("Late results are excluded") and the cancel in B.5.
+
+**Why.** The preferred peer can lose only its internet connection. It then finishes a run green while nobody can reach it. If that run is taken back shortly before the peer returns, its result is thrown away and the same change is tested a second time for nothing.
+
+**What is new.** The take-back itself, its conditions and its ten minutes do not change, and the coordinator still tests the change itself meanwhile. But the run on the peer is no longer cancelled. The coordinator keeps the attempt's marker in memory and asks the peer for it once per poll interval, beside the ordinary round and never waiting for it:
+
+| The peer answers | What happens |
+|---|---|
+| nothing | it is asked again, at the longest until the run bound of that attempt |
+| finished, green or red | the change gets its old reservation back, and the ordinary poll imports the result |
+| still testing, and the change waits here | the change gets its old reservation back |
+| still testing, and the repeat runs here | both go on, and the first to finish counts |
+| finished with an error, or it does not know the attempt | nothing is taken; the change may be handed to that peer again |
+
+**The same checks.** A late result enters only through the ordinary poll. So every check of sender, signature, head, base, verifier, policy, lease and limits applies as always. The same record checks are made once before the repeat is stopped, so a result that would be refused never ends a good repeat.
+
+**Main.** The result counts when main is still the commit it was tested on, or when only certified releases came after it. After any other landing it is dropped, and the repeat goes on.
+
+**One result.** The repeat is stopped through the existing replacement: the entry with the old reservation is saved first, and then the child is ended. A repeat that already has its own result on disk is left alone, and the late one is not recorded. If the repeat was recorded first, the change no longer waits, and the late result is dropped. After the repeat has been stopped, the result is fetched a second time. If the connection fails just then, the change waits up to ten minutes and is then tested again from the start.
+
+**What it does not do.** An attempt that belongs to a pair is left out: it keeps the rules it had before this amendment. After a restart of the coordinator the attempt is forgotten, as before. A change that is held keeps its late result waiting until the hold ends. A dropped attempt that still runs on the peer is cancelled there, so it does not hold a place for nothing.
+
+**Audit lines.** `peer-attempt-resumed` (with `state` and `repeatStopped`) and `peer-late-result-dropped` (with its reason).

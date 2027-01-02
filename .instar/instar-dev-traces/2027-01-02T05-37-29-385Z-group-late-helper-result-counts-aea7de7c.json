@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-late-helper-result-counts",
+  "sessionId": "3b7c17aa-67f4-4a35-acb6-dfc23bcfbf58",
+  "timestamp": "2027-01-02T05:37:29.385Z",
+  "artifactPath": "upgrades/side-effects/group-late-helper-result-counts.md",
+  "artifactSha256": "8b665bc119a39dcc30a9774c9294cef68033db3bbf995bc939648fd3ccbac4fd",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/peerWorksThroughRestart.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One question per minute for a run that is already known, answered by an existing route. Every doubt leaves the repeat running, as before.",
+  "eli16Path": "upgrades/side-effects/late-helper-result-counts.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-late-helper-result-counts.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "32f2dc5d69ac18c13d5d0db350a44c1678f84c111d3d8807bb38a477923cd45f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T05:37:29.621Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/peerWorksThroughRestart.test.ts",
+      "howCaught": "The cases hold that a late result ends the repeat of exactly that change and no other, that only one of two results is recorded, that a refused late result never ends a repeat, and that the question stops with the run bound, a landing or a known answer; anything beyond that turns them red."
+    }
+  }
+}
