@@ -672,7 +672,8 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
   });
 
   it('brings the project chats only another machine holds as it listed them last, without waiting for it', async () => {
-    const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+    const from = Date.now(); // read once: the mark between two pages names the time of the chat it stands at, to the millisecond
+    const days = (n: number) => new Date(from - n * 86_400_000).toISOString();
     const words = 'The paint on the gate is dry now and the second coat can go on';
     const theirs = (id: number, n: number, more = {}) => ({ id, platform: 'telegram', title: 'Trail', lastActivity: days(n), lastPreview: words, ...more });
     let at = Date.now(), says: 'held' | 'rows' | 'silent' | 'refuses' = 'held', long = 0, free = (): void => undefined;
