@@ -311,6 +311,19 @@ describe('silent pickup before a promise falls due', () => {
     return { tracker, pickup, send, hold, pass };
   }
 
+  it('WhatsApp and iMessage promises get only one anonymous line each without a start', async () => {
+    const due = at(24);
+    const { pickup, pass, send } = setup(['whatsapp:clay', 'imessage:sand'].map((sourceConversationKey, i) =>
+      row(i + 1, { topicId: undefined, sourceConversationKey, sourceVerified: true, hardDeadlineAt: due })));
+    await pass();
+    await pass();
+    expect(pickup.tellChief.mock.calls).toEqual([[[1, 2].map(n =>
+      `Promise promise-${n} is due at ${due}. Its conversation cannot be started or named here. Look at the record.`,
+    )]]);
+    expect(pickup.start).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('reports hidden, unverified and team promises once without naming their conversations', async () => {
     const due = at(24);
     const app = { sourceConversationKey: 'app:abcdabcd-abcd-4abc-8abc-abcdabcdabcd', sourceVerified: true, hardDeadlineAt: due };

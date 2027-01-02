@@ -241,6 +241,31 @@ describe('buildTopicStartPath', () => {
     }
   });
 
+  it('both Telegram starts measure the new stop from the decision and require a definite answer', async () => {
+    const since = new Date(Date.now() - 60_000).toISOString();
+    for (const live of [null, 'old']) {
+      const reads: string[] = [];
+      let result: boolean | 'unknown' = false;
+      const launch = async (check?: () => boolean) => {
+        result = 'unknown';
+        if (check?.()) throw new Error('unreadable');
+        result = true;
+        if (check?.()) throw Object.assign(new Error('cancelled'), { code: 'PICKUP_STOPPED' });
+      };
+      const { d } = deps({
+        sessionForTopic: () => live,
+        operatorStoppedSince: (_, at) => { reads.push(at); return result; },
+        spawn: (_, _brief, check) => launch(check),
+        respawn: (_, _topic, _brief, check) => launch(check),
+      });
+      const earliest = Date.now();
+      const outcome = await buildTopicStartPath(d)('telegram:5', 'Inspect the kiln.', { since });
+      expect(reads).toEqual([since, expect.any(String), reads[1]]);
+      expect(Date.parse(reads[1])).toBeGreaterThanOrEqual(earliest);
+      expect(outcome).toEqual({ started: false, reason: expect.stringContaining('operator stopped') });
+    }
+  });
+
   it('restarts a dead registered session and spawns a never-started topic', async () => {
     const a = deps({ sessionForTopic: () => 'echo-x' });
     expect(await buildTopicStartPath(a.d)('telegram:5', 'brief')).toEqual({ started: true, reason: 'restarted its session' });
@@ -291,11 +316,11 @@ describe('the order start path hands the brief over as an internal notice (serve
   const block = src.slice(src.indexOf('buildTopicStartPath({'), src.indexOf('buildTopicStartPath({') + 2500);
 
   it('a restart passes no latest message and the brief as internalNotice, silently', () => {
-    expect(block).toContain('respawnSessionForTopic(sessionManager, tg, session, topicId, undefined, topicMemory, undefined, undefined, { internalNotice: brief })');
+    expect(block).toContain('respawnSessionForTopic(sessionManager, tg, session, topicId, undefined, topicMemory, undefined, undefined, { internalNotice: brief, pickupStopped })');
   });
 
   it('a fresh start passes no latest message and the brief as internalNotice', () => {
-    expect(block).toContain('spawnSessionForTopic(sessionManager, tg, name, topicId, undefined, topicMemory, undefined, undefined, undefined, { internalNotice: brief })');
+    expect(block).toContain('spawnSessionForTopic(sessionManager, tg, name, topicId, undefined, topicMemory, undefined, undefined, undefined, { internalNotice: brief, pickupStopped })');
   });
 
   it('never passes the brief where a latest message goes', () => {
