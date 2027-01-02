@@ -388,17 +388,19 @@ envelope, author, peerFingerprint })`:
 
 ### D-E. Conversation discipline: the canonical-thread resolver (delivers R6 / closes F5)
 
-A **durable, verified-only `(peerPrincipal, workstreamKey) → canonicalThreadId` binding** on the
+A **durable, verified-only `(peerPrincipal, workstreamKey, topicId) → canonicalThreadId` binding** on the
 `ConversationStore` record (inheriting CAS/atomic-write), promoting today's ephemeral affinity to a
 durable grouping **without** weakening the anti-hijack property the code comment warns about (§4):
 
 - **`peerPrincipal` = the VERIFIED peer fingerprint** (never a name/subject the peer asserts). A
   deliberate indirection: Phase 3 widens it to a fingerprint-set→one-principal mapping. The resolver
   groups **only within a single verified peer** — it **never** merges across different peers.
+- **`topicId`** holds the sending topic or null whenever there is no topic. A run without a topic that names its
+  session keeps its own thread. Older records without the field use the current topic link, or null if unlinked.
 - **`workstreamKey`** defaults to a normalized slug of the conversation `subject` for that peer (reserved
   `default` for subject-less exchanges). FD-3 fixes derivation + collision handling.
 - **Default-join on the OUTBOUND send path only.** When an outbound send carries no explicit `threadId`
-  and a verified `(peerPrincipal, workstreamKey)` binding exists, the send **joins** the canonical
+  and a verified `(peerPrincipal, workstreamKey, topicId)` binding exists, the send **joins** the canonical
   thread instead of minting. **Inbound grouping still defers to `threadId` + the existing
   participant/anti-hijack guard — never to a bare subject slug** (so a verified-but-adversarial peer
   cannot steer an inbound message into a victim thread by crafting a colliding subject; the durable
@@ -406,7 +408,7 @@ durable grouping **without** weakening the anti-hijack property the code comment
   threadId the peer actually sent). FD-3.
 - **Forks require explicit intent.** A new thread is minted only when (a) the caller sets an explicit
   `fork`/`newThread` flag on `threadline_send`, or (b) there is genuinely no binding for that
-  `(peerPrincipal, workstreamKey)`. A transient resolver **lookup failure** (CAS contention) is
+  `(peerPrincipal, workstreamKey, topicId)`. A transient resolver **lookup failure** (CAS contention) is
   distinguished from a genuine absence — a lookup failure observes/retries, it does NOT mint a fresh
   canonical (avoids an under-load F5 regression). The dry-run JSONL logs `minted: fork-requested` vs
   `minted: no-binding` vs `joined: existing-binding` separately so the join/fork (and over-merge) rate
@@ -421,21 +423,19 @@ durable grouping **without** weakening the anti-hijack property the code comment
   grouping is **recoverable on the local side** (explicit fork; re-bind), it **never blocks a send**, and
   it **never gates an irreversible action**. Honest caveat (F5): a mis-join that has **already gone on
   the wire** is corrected **going forward** by an explicit fork — it does not retroactively un-write the
-  threadId on the peer's durable history. This one-way wire effect is exactly why the JOIN ships
-  **dry-run-first** (FD-8): the telemetry must show join/fork correctness before any reroute reaches the
-  wire. The resolver has **no blocking authority of any kind**; Phase 2 introduces **no new gate**.
+  threadId on the peer's durable history. A saved preview logs the decision without rerouting.
+  The resolver has no authority to block a send.
 
 ### D-F. Rollout posture (Graduated Feature Rollout)
 
 - **CORE, ungated (additive; no change to delivery or to which thread a send uses):** the canonical log
   + append funnel (D-A, D-B); the read-source UNION (D-C, history can only gain); the symmetry digest +
   health route + divergence DETECTION (D-D, observability only).
-- **DRY-RUN-gated (the one behavior change over ordinary traffic):** the D-E resolver **JOIN routing**
-  (it changes which `threadId` an outbound send uses — a one-way wire effect), behind
-  `threadline.canonicalHistory.conversationDiscipline.enabled` (default **false**) +
-  `…dryRun` (default **true** when enabled): under dry-run it logs the would-join/would-fork decision to
-  `logs/threadline-canonical-history.jsonl` and still mints as today. With the resolver OFF, the F3 fix
-  and the symmetry surface fully hold.
+- **Joining is on by default.** The first send carries the new binding on the wire.
+  Later sends for the same verified peer, workstream and topic reuse it. Explicit thread IDs
+  and requested forks win. Set `threadline.canonicalHistory.conversationDiscipline.enabled`
+  to false to opt out. Save both `enabled: true` and `dryRun: true` for preview. The old single-field
+  preview default follows the new default on update.
 - **The convergence-backfill request kind (D-D)** ships behind the same enable flag (a new wire
   request); divergence detection-and-surfacing is core (read-only).
 
@@ -443,15 +443,14 @@ durable grouping **without** weakening the anti-hijack property the code comment
 
 - **No new blocking gate, no new authority.** Phase 2 adds history (audit/observability) + a recoverable
   routing convenience. The only "decision" it makes is which threadId an outbound send is grouped under —
-  recoverable locally, never blocks a send, never gates an irreversible action, and dry-run-first because
-  the wire effect is one-way.
+  recoverable locally. It never blocks a send or authorizes an action.
 - **Read-source swap** for `threadline_history` — to the canonical log, as a UNION (gain-only); the
   placeholder hard-zero path is deleted.
 - **Three additive wire fields** — `contentDigest`+`digestVersion`, `threadSync = {digestVersion, count,
   setAccum}`, and a read-only participant-authorized bounded backfill request kind. Shapes are frozen as
   published interfaces (FD-5/FD-12); legacy peers ignore them.
 - **New optional `Conversation` fields** — `historyCount?`, `historyHeadHash?`, `historySetAccum?`, a
-  `collision` counter, and the `(peerPrincipal, workstreamKey) → canonicalThreadId` binding. Additive.
+  `collision` counter, and the `(peerPrincipal, workstreamKey, topicId) → canonicalThreadId` binding. Additive.
 - **New `ConversationStore` eviction seam** (E1) — fired from `pruneMapInPlace` so a pruned conversation
   deletes its log file (does not exist today).
 - **New read-only routes** — `GET /threadline/threads/:id` + `/health`; pool posture proxied-on-read.
@@ -506,14 +505,15 @@ durable grouping **without** weakening the anti-hijack property the code comment
    intervening entries is still deduped (the seen-set, not a tail window, is the authority).
 
 3. **`workstreamKey` derivation + collision handling.** Normalized slug of `subject` (lower-cased,
-   whitespace/punct-collapsed, length-capped); subject-less → reserved `default`. The **first** thread for
-   a verified `(peerFingerprint, workstreamKey)` becomes canonical; later **outbound** sends on that key
-   join it. **Inbound NEVER joins via the subject slug** — inbound grouping uses the peer-sent `threadId`
+   whitespace/punct-collapsed, length-capped); subject-less → reserved `default`. The first ordinary
+   send establishes a thread for the verified peer, workstream and sending topic. Without a topic, the
+   workstream key includes the session name when supplied. Later ordinary sends with the same key and topic
+   normally reuse that thread. **Inbound NEVER joins via the subject slug** — inbound grouping uses the peer-sent `threadId`
    + the existing participant/anti-hijack guard, consulting the durable binding only behind
    `trust.kind==='verified'` and never overriding a sent threadId. Modes via
    `threadline.canonicalHistory.workstreamKeyMode` (`subject-slug` default / `peer-only` / `off`). A
-   same-slug collision within one verified peer is a recoverable over-merge that dry-run telemetry must
-   measure (logged distinctly) before enforce; an inbound subject can NEVER reroute into a victim thread
+   same-slug collision within one verified peer can join unrelated work. Use a fork for separate work.
+   An inbound subject can never reroute into a victim thread
    (tested).
 
 4. **Body storage = inline ≤ `inlineMaxBytes` (default 8 KB), else a `store` reference.** Keeps per-thread
@@ -581,13 +581,10 @@ These bytes cross to an independently-implemented peer; they are FROZEN for `dig
    THEN confirm the resolved log path is inside `{stateDir}/threadline/threads/` (traversal defense).
    `?scope=pool` proxies to the holder, which re-validates. Bodies are returned tagged as untrusted data.
 
-8. **Default-off + dry-run-first for the resolver JOIN only.** The F3 fix, the read-source union, and the
-   symmetry surface ship live in core (additive / gain-only / observability). The single behavior change —
-   the resolver rerouting an outbound threadId, a one-way wire effect — is enable-flag + dry-run-first,
-   enforced only after dry-run telemetry shows correct join/fork (and acceptable over-merge) rates.
+8. **Default joining.** The log and symmetry checks remain independent of the resolver.
 
 9. **Migration Parity (every clause grounded against the real tree).** `migrateConfig()` adds
-   `threadline.canonicalHistory.*` (existence-checked, safe off/dry-run defaults) + `ConfigDefaults.ts`;
+   `threadline.canonicalHistory.*` (after removing the exact old preview default, enabled with dryRun false) + `ConfigDefaults.ts`;
    `migrateClaudeMd()` adds an awareness paragraph WITH a proactive trigger ("audit what I said to
    `<peer>`" / "is this conversation in sync?" → `GET /threadline/threads/:id` / `/health`); routes follow
    the standard path. **Backup is a NET-NEW additive migration (E2):** add `threadline/conversations.json`
@@ -675,7 +672,7 @@ These bytes cross to an independently-implemented peer; they are FROZEN for `dig
   `read(threadId,{limit,afterSeq})` (seq-cursor), `verify(threadId)`, `head(threadId)→{count,headHash,
   setAccum}` (with log-wins rebuild on cache mismatch), retention + `archive/` rotation (FD-10).
 - **New** `src/threadline/recordThreadMessage.ts` — the single append funnel (D-B) + the
-  `(peerPrincipal, workstreamKey)` resolver (D-E, holder-scoped) + the identity-free digest computation
+  `(peerPrincipal, workstreamKey, topicId)` resolver (D-E, holder-scoped) + the identity-free digest computation
   (FD-5).
 - `src/threadline/ConversationStore.ts` — add optional `historyCount/headHash/setAccum`, `collision`
   counter (saturating), the resolver binding; **add a post-commit `closed`-lifecycle hook (via the
@@ -684,7 +681,7 @@ These bytes cross to an independently-implemented peer; they are FROZEN for `dig
   `headCacheCoalesceMs`, single-flight), never a per-message CAS, and a read never writes back (FD-2/SI1).
 - `src/server/routes.ts` — call `recordThreadMessage` at the outbound relay-send local + relay paths and
   the `/messages/relay-agent` inbound fast-path; apply the holder-scoped resolver to outbound threadId
-  selection (dry-run-gated); add `GET /threadline/threads/:id` + `/health`; re-point `getThreadHistory`'s
+  selection (default on); add `GET /threadline/threads/:id` + `/health`; re-point `getThreadHistory`'s
   backing read at the canonical log (D-C); re-point the dashboard observability thread routes at the
   canonical log (E6).
 - `src/threadline/ThreadlineEndpoints.ts` — call `recordThreadMessage` on `POST

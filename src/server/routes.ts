@@ -54247,7 +54247,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const freshThreadId = randomUUID();
     let effectiveThreadId = threadId ?? freshThreadId;
     // The thread THIS route decided the wire must carry when the caller named
-    // none: a requested fork (the freshly minted id) or an enforced join of the
+    // none: a requested fork, a new binding or an enforced join of the
     // canonical thread. Left undefined, the relay leg passes no thread and the
     // relay client continues its own per-peer thread, which is the default
     // "continue the conversation" behaviour — and which would silently swallow
@@ -54255,24 +54255,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     let routeDecidedWireThreadId: string | undefined = forkRequested ? effectiveThreadId : undefined;
 
     // ── Robustness Phase 2 (D-E): conversation-discipline resolver ──────────
-    // Default-join the canonical thread for a verified (peer, workstream) instead
-    // of minting a fork (closes F5). DEV-GATED + DRY-RUN-FIRST: `enabled` rides the
-    // developmentAgent gate (live on dev, dark on the fleet) and `dryRun` (default
-    // true) only LOGS the would-join decision — the threadId is unchanged until an
-    // operator flips dryRun off after telemetry proves the join/fork rate. The
-    // resolver is recoverable routing, NEVER an authority: it never blocks a send.
+    // Join a known workstream by default. Explicit threads, forks and saved previews still win.
     if (ctx.threadMessageRecorder) {
-      const cdCfg = (ctx.config as { threadline?: { canonicalHistory?: { conversationDiscipline?: { enabled?: boolean; dryRun?: boolean }; workstreamKeyMode?: 'subject-slug' | 'peer-only' | 'off' } } }).threadline?.canonicalHistory;
-      const resolverEnabled = resolveDevAgentGate(cdCfg?.conversationDiscipline?.enabled, ctx.config as { developmentAgent?: boolean });
-      const resolverDryRun = cdCfg?.conversationDiscipline?.dryRun ?? true;
+      const cdCfg = ctx.config.threadline?.canonicalHistory;
+      const resolverEnabled = cdCfg?.conversationDiscipline?.enabled ?? true;
+      const resolverDryRun = cdCfg?.conversationDiscipline?.dryRun ?? false;
       // Best-effort VERIFIED principal available locally (never a name the peer
       // asserts): a fingerprint-shaped target or a curated nickname mapping.
-      const resolverPrincipal = looksLikeFingerprint ? targetAgent : (nicknameResolvedFp ?? undefined);
+      const resolverPrincipal = addressedFpNow() ?? undefined;
       try {
         const decided = await ctx.threadMessageRecorder.resolveOutboundThread({
           explicitThreadId: threadId,
           mintedThreadId: effectiveThreadId,
           peerPrincipal: resolverPrincipal,
+          originTopicId: resolvedOriginTopicId,
+          originSessionName: typeof originSessionName === 'string' ? originSessionName.trim() : undefined,
           subject: typeof purpose === 'string' ? purpose : undefined,
           fork: forkRequested,
           enabled: resolverEnabled,
@@ -54280,8 +54277,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           workstreamKeyMode: cdCfg?.workstreamKeyMode ?? 'subject-slug',
           isHolder: true, // single-holder: this server is the holder for local conversations
         });
-        effectiveThreadId = decided.threadId;
-        if (!threadId && (forkRequested || decided.decision === 'joined:existing-binding')) {
+        let chosenThread = decided.threadId;
+        // An automatic join must respect the same topic boundary as relay continuation.
+        if (decided.decision === 'joined:existing-binding' && ctx.threadResumeMap) {
+          const place = ctx.threadResumeMap.place(chosenThread);
+          if ((!place && resolvedOriginTopicId) || (place && place.topicId !== null && place.topicId !== resolvedOriginTopicId)) {
+            chosenThread = freshThreadId;
+          }
+        }
+        effectiveThreadId = chosenThread;
+        // The first send must carry the id just bound, or the relay client can
+        // continue an unrelated thread and the next reply joins an empty one.
+        const boundHere = decided.decision === 'minted:no-binding' && !resolverDryRun;
+        if (!threadId && (forkRequested || boundHere || decided.decision === 'joined:existing-binding')) {
           routeDecidedWireThreadId = effectiveThreadId;
         }
       } catch { /* @silent-fallback-ok: the resolver is recoverable routing; on any error keep the minted threadId */ }

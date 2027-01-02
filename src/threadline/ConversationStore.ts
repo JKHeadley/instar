@@ -186,10 +186,10 @@ export interface Conversation {
 
   // ── Conversation-discipline resolver binding (D-E — additive, verified-only) ──
   // When set, THIS thread is the canonical thread for the (peerPrincipal,
-  // workstreamKey) group. The resolver joins later outbound sends on the same key
+  // workstreamKey, topicId) group. The resolver joins later outbound sends on the same key
   // to this threadId instead of minting a fork. peerPrincipal is ALWAYS the
   // VERIFIED peer fingerprint (never a name/subject a peer asserts).
-  canonicalBinding?: { peerPrincipal: string; workstreamKey: string };
+  canonicalBinding?: { peerPrincipal: string; workstreamKey: string; topicId?: number | null };
 
   // ── Cross-end symmetry state (D-D — additive, advisory-only) ──
   /** Last symmetry health computed for this thread (closed set; advisory). */
@@ -829,14 +829,14 @@ export class ConversationStore {
   // ── Conversation-discipline resolver binding (D-E — verified-only, durable) ──
 
   /**
-   * Resolve the canonical thread for a verified `(peerPrincipal, workstreamKey)`
+   * Resolve the canonical thread for a verified `(peerPrincipal, workstreamKey, topicId)`
    * group, or null if none is bound yet. Returns `{ kind:'found', threadId }`,
    * `{ kind:'none' }`, or `{ kind:'lookup-failed' }` (a transient read error). The
    * caller MUST distinguish lookup-failed from none — a lookup failure observes/
    * retries; it does NOT mint a fresh canonical (avoids an under-load F5
    * regression). `peerPrincipal` MUST be the VERIFIED peer fingerprint.
    */
-  resolveCanonicalThread(peerPrincipal: string, workstreamKey: string): { kind: 'found'; threadId: string } | { kind: 'none' } | { kind: 'lookup-failed' } {
+  resolveCanonicalThread(peerPrincipal: string, workstreamKey: string, topicId: number | null = null): { kind: 'found'; threadId: string } | { kind: 'none' } | { kind: 'lookup-failed' } {
     let convs: Conversation[];
     try {
       convs = Object.values(this.snapshot().conversations);
@@ -848,6 +848,11 @@ export class ConversationStore {
     for (const c of convs) {
       const b = c.canonicalBinding;
       if (!b || b.peerPrincipal !== peerPrincipal || b.workstreamKey !== workstreamKey) continue;
+      // Older bindings have no topic field. Only their actual link may supply it.
+      // An explicit null is a separate key, even if the thread was linked later.
+      const bindingTopic = b.topicId === undefined ? c.boundTopicId ?? null : b.topicId;
+      if (bindingTopic !== topicId) continue;
+      if (c.boundTopicId !== undefined && c.boundTopicId !== topicId) continue;
       if (!c.pinned && this.isExpired(c)) continue;
       if (!best || new Date(c.createdAt).getTime() < new Date(best.createdAt).getTime()) best = c;
     }
@@ -856,14 +861,14 @@ export class ConversationStore {
 
   /**
    * Bind a thread as the canonical thread for a verified `(peerPrincipal,
-   * workstreamKey)` group. First-write-wins: if a DIFFERENT thread already holds
+   * workstreamKey, topicId)` group. First-write-wins: if a DIFFERENT thread already holds
    * the binding for that key, this is a no-op (the existing canonical stands).
    */
-  async bindCanonicalThread(threadId: string, peerPrincipal: string, workstreamKey: string): Promise<void> {
-    const existing = this.resolveCanonicalThread(peerPrincipal, workstreamKey);
+  async bindCanonicalThread(threadId: string, peerPrincipal: string, workstreamKey: string, topicId: number | null = null): Promise<void> {
+    const existing = this.resolveCanonicalThread(peerPrincipal, workstreamKey, topicId);
     if (existing.kind === 'found' && existing.threadId !== threadId) return; // first-write-wins
     await this.mutate(threadId, (draft) => {
-      if (!draft.canonicalBinding) draft.canonicalBinding = { peerPrincipal, workstreamKey };
+      if (!draft.canonicalBinding) draft.canonicalBinding = { peerPrincipal, workstreamKey, topicId };
       return draft;
     });
   }
