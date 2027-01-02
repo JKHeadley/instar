@@ -494,6 +494,12 @@ export class NeverSilentStore {
       && (o.state === 'pending' || o.state === 'told-pending'));
   }
 
+  /** Each message of a person this machine saw, never one an agent signed. */
+  personMessages(): Array<{ conversationKey: string; at: number; waiting: boolean }> {
+    return this.data.obligations.filter((o) => !o.signedByAgent)
+      .map((o) => ({ conversationKey: o.conversationKey, at: o.acceptedAt, waiting: o.state === 'pending' || o.state === 'told-pending' }));
+  }
+
   byIds(ids: string[]): Obligation[] { return this.data.obligations.filter((o) => ids.includes(o.id)); }
 
   /** Every open obligation past its notice deadline, grouped per conversation. */

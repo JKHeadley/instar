@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-waiting-conversations-move-first",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T08:57:26.436Z",
+  "artifactPath": "upgrades/side-effects/group-waiting-conversations-move-first.md",
+  "artifactSha256": "ab84fd03c703a2480b6ba35ea1b026bc3c4da9d28834cd912eef069d71dc416e",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/StaleOwnerReleaseEngine.ts",
+    "src/core/leaderTail.ts",
+    "src/monitoring/neverSilent/NeverSilentStore.ts",
+    "src/server/neverSilentRoutes.ts",
+    "tests/e2e/new-leader-unanswered-message.test.ts",
+    "tests/integration/never-silent-routes.test.ts",
+    "tests/unit/StaleOwnerReleaseEngine.test.ts",
+    "tests/unit/waiting-people-first.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Pure read-only ordering ahead of an existing guarded claim loop, with no new storage format, route, setting, or authority.",
+  "eli16Path": "upgrades/side-effects/waiting-conversations-move-first.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-waiting-conversations-move-first.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "04f8e8c47baa6c9a284c93700082d3ddde6a1fb0c922a3a10e37a940a4679887",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T08:57:26.938Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

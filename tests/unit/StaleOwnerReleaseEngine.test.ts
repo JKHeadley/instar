@@ -61,6 +61,7 @@ interface HarnessOpts {
   durableHeartbeatMs?: number | null;
   claimLands?: boolean;
   cfg?: Partial<StaleOwnerReleaseConfig>;
+  personMessages?: StaleOwnerReleaseDeps['personMessages'];
   observeAttentionCondition?: StaleOwnerReleaseDeps['observeAttentionCondition'];
   clearAttentionConditionsForSubject?: StaleOwnerReleaseDeps['clearAttentionConditionsForSubject'];
 }
@@ -99,6 +100,7 @@ function makeHarness(opts: HarnessOpts = {}) {
     machines,
     holdsLease: () => opts.holdsLease ?? true,
     listOwnershipRecords: () => opts.records ?? [record('700')],
+    personMessages: opts.personMessages,
     durableLastKnownHeartbeatMs: () => opts.durableHeartbeatMs ?? 1,
     advertSet: () =>
       opts.advert ?? {
@@ -401,6 +403,46 @@ describe('StaleOwnerReleaseEngine — arbiter, caps, budgets (§2.1 / §2.5)', (
     h.engine.tick();
     expect(h.claims.length).toBeLessThanOrEqual(2);
     void perTick;
+  });
+
+  describe('who waits for an answer moves first', () => {
+    const waits = (...keys: string[]) => () => keys.map((sessionKey) => ({ sessionKey, at: 1_000_000, waiting: true }));
+    const moved = async (opts: HarnessOpts) => {
+      const h = makeHarness({ ...opts, cfg: { maxClaimsPerTick: 1 } });
+      await expireOwner(h);
+      return h.claims.map((c) => c.sessionKey);
+    };
+    const three = [record('700'), record('701'), record('702')];
+
+    it('the last one of the list, with one move at a time', async () => {
+      expect((await moved({ records: three, personMessages: waits('702') }))[0]).toBe('702');
+    });
+
+    it('in the old order when the reading fails', async () => {
+      expect((await moved({ records: three, personMessages: () => { throw new Error('unreadable'); } }))[0]).toBe('700');
+    });
+
+    it('across two machines that are gone at once', async () => {
+      const machines = [
+        { machineId: SELF, online: true, observerLastSeenMs: 1_000_000 },
+        { machineId: THIRD, online: true, observerLastSeenMs: 1_000_000 },
+        { machineId: 'm_fourth', online: true, observerLastSeenMs: 1_000_000 },
+        { machineId: OWNER, online: false, observerLastSeenMs: 1 },
+        { machineId: 'm_second', online: false, observerLastSeenMs: 1 },
+      ];
+      const records = [record('700'), record('701'), record('800', 'm_second'), record('801', 'm_second')];
+      expect((await moved({ machines, records, personMessages: waits('801', '701') })).slice(0, 2)).toEqual(['701', '801']);
+    });
+
+    it('and a move the operator declined stays declined', async () => {
+      const h = makeHarness({ records: three, personMessages: waits('702'), cfg: { maxClaimsPerTick: 1 } });
+      h.engine.tick();
+      h.advance(DEFAULT_STALE_OWNER_RELEASE_CONFIG.deathEvidenceMs + 5_000);
+      h.engine.tick(); // opens the episode, the probes are still out
+      h.engine.recordDeclinedDemote(702, h.engine.status().openEpisodes[0].episodeId);
+      await h.tickSettled();
+      expect(h.claims.map((c) => c.sessionKey)).toEqual(['700', '701']);
+    });
   });
 
   it('declined-demote blocks the episode claims on ANY claimer (replicated read)', async () => {

@@ -16,6 +16,12 @@ export function setNeverSilentInstance(next: { store: NeverSilentStore; enabled:
   instance = next;
 }
 
+/** What this machine knows of people's messages; nothing while the feature is off. */
+export function neverSilentPersonMessages(): Array<{ sessionKey: string; at: number; waiting: boolean }> {
+  if (!instance?.enabled()) return [];
+  return instance.store.personMessages().map(({ conversationKey, ...m }) => ({ sessionKey: conversationKey, ...m }));
+}
+
 /** Observe an explicit conversational reply rejection; it never changes the send verdict. */
 export function observeRejectedConversationReply(channel: string, key: string | undefined, conversationReply: boolean): void {
   if (channel !== 'telegram' || key === undefined || !conversationReply || !instance?.enabled()) return;

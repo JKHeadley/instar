@@ -16,7 +16,8 @@ import { encryptForSync, decryptFromSync } from '../../src/core/SecretStore.js';
 import { HttpLiveTailTransport } from '../../src/core/HttpLiveTailTransport.js';
 import { LiveTailSource } from '../../src/core/LiveTailSource.js';
 import { LiveTailBuffer } from '../../src/core/LiveTailBuffer.js';
-import { formatTailRow, readTailRows, takeOverUnanswered, tailAsHistory, MAX_TAIL_AGE_MS, type TailEntry } from '../../src/core/leaderTail.js';
+import { peopleFirst, RECENT_PERSON_MS } from '../../src/core/StaleOwnerReleaseEngine.js';
+import { formatTailRow, readTailRows, takeOverUnanswered, tailAsHistory, personMessageInTail, MAX_TAIL_AGE_MS, type TailEntry } from '../../src/core/leaderTail.js';
 import { crossMachineReplyEvidence, ownerChangedSince } from '../../src/core/ForwardedTopicContext.js';
 import { MessageProcessingLedger } from '../../src/messaging/MessageProcessingLedger.js';
 import { recoverStuckMessages } from '../../src/messaging/stuckMessageRecovery.js';
@@ -85,7 +86,10 @@ describe('the leader goes away between a message and its answer', () => {
         reinject: (_topic, _key, text) => { given.push(text); },
       });
     };
-    return { leader, given, pass, moves: () => { placed.push({ ts: at(1), data: { owner: NEW } }); } };
+    /** The order in which the conversations of the old leader move. */
+    const first = (...keys: string[]) => peopleFirst(keys, k => k,
+      () => buffer.topicsChangedWithin(RECENT_PERSON_MS).flatMap(t => personMessageInTail(t, readTailRows(buffer.getTail(t).content), Date.now())), Date.now());
+    return { leader, given, pass, first, moves: () => { placed.push({ ts: at(1), data: { owner: NEW } }); } };
   }
   const earlier: TailEntry = { messageId: 1, text: 'before', fromUser: false, timestamp: at(60) };
   const question: TailEntry = { messageId: 2, text: 'please\ndo it', fromUser: true, timestamp: at(8), senderName: 'Ann', telegramUserId: 5 };
@@ -100,6 +104,13 @@ describe('the leader goes away between a message and its answer', () => {
     moves();
     pass(); pass();
     expect(given).toEqual(['please\ndo it']);
+  });
+
+  it('and its conversation moves before the others', async () => {
+    const { leader, first } = await pair();
+    expect(first('11', '12', TOPIC)).toEqual(['11', '12', TOPIC]);
+    await leader([earlier, question]).pushTick();
+    expect(first('11', '12', TOPIC)).toEqual([TOPIC, '11', '12']);
   });
 
   it('two messages in a row before the end: one delivery with both, oldest first', async () => {
