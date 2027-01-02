@@ -16,6 +16,7 @@ import { signerKeyHashOf, deviceKeyHashOf, type MachineSigner } from '../../src/
 import { DocumentStore } from '../../src/documents/store.js';
 import { DocumentService } from '../../src/documents/service.js';
 import { blobHash } from '../../src/documents/blobs.js';
+import { rowKeyOf } from '../../src/documents/rows.js';
 import { docpageString } from '../../src/documents/docpageAuth.js';
 import { createDocumentRoutes } from '../../src/server/documentRoutes.js';
 import { createDocumentPageRoutes, type DocPageDeps } from '../../src/server/documentPageRoutes.js';
@@ -46,14 +47,15 @@ function deviceKey() {
 }
 const signWith = (k: ReturnType<typeof deviceKey>, msg: string) => lowS(crypto.sign('sha256', Buffer.from(msg), { key: k.privateKey, dsaEncoding: 'der' })).toString('base64url');
 
-function setup(opts: { root?: 'telegram' | 'pin' | null; blockedBy?: string | null; delivered?: boolean; peer?: boolean; kp?: ReturnType<typeof generateSigningKeyPair>; owner?: ReturnType<typeof deviceKey> } = {}) {
+function setup(opts: { root?: 'telegram' | 'pin' | null; blockedBy?: string | null; delivered?: boolean; peer?: boolean; kp?: ReturnType<typeof generateSigningKeyPair>; owner?: ReturnType<typeof deviceKey>; presence?: ReturnType<typeof deviceKey>; machine?: string } = {}) {
+  const machineId = opts.machine ?? 'A';
   const kp = opts.kp ?? generateSigningKeyPair();
-  const signer: MachineSigner = { machineId: () => 'A', signerKeyHash: () => signerKeyHashOf(kp.publicKey), sign: (p) => ({ machineId: 'A', signerKeyHash: signerKeyHashOf(kp.publicKey), sig: edSign(p, kp.privateKey) }) };
+  const signer: MachineSigner = { machineId: () => machineId, signerKeyHash: () => signerKeyHashOf(kp.publicKey), sign: (p) => ({ machineId, signerKeyHash: signerKeyHashOf(kp.publicKey), sig: edSign(p, kp.privateKey) }) };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docdec-int-')); tmp.push(dir);
   const assets = fs.mkdtempSync(path.join(os.tmpdir(), 'docdec-assets-')); tmp.push(assets);
   fs.writeFileSync(path.join(assets, 'doc-page.js'), 'export {};\n');
   const team: TeamView = { personMay: () => false, ownerOnly: (ref) => ref === OWN, sessionInPlace: () => false, teamRefusal: () => null, sendReachesOwner: () => false };
-  const owner = opts.owner ?? deviceKey(); const presence = deviceKey(); const browser = deviceKey();
+  const owner = opts.owner ?? deviceKey(); const presence = opts.presence ?? deviceKey(); const browser = deviceKey();
   const store = new DocumentStore(dir, {
     signer, keyLookup: () => ({ status: 'ok', publicKeyPem: kp.publicKey }), standing: () => 'ok',
     origin: (row, used) => checkRowOrigin(row,
@@ -205,7 +207,7 @@ describe('document decisions over HTTP', () => {
     expect(s.pushes.at(-1)).toBe(`press:${id}:doc-decide-press:${id}:${requestId}`);
   });
 
-  it('SEC-088 interim: a machine without the phone\'s own enrollment shows waiting, keeps Needs-you, and applies nothing', async () => {
+  it('SEC-088 interim: a machine without the phone\'s own enrollment shows waiting, does not ask again, and applies nothing', async () => {
     const host = setup();
     const { id } = await docWithAsk(host);
     expect((await decide(host, id)).status).toBe(201);
@@ -215,12 +217,88 @@ describe('document decisions over HTTP', () => {
     expect(results).toContain('pending');
     const view = (await request(peer.a).get(`/docs/${id}/decision`)).body;
     expect(view).toMatchObject({ decision: null, waitingOnOwner: true, confirmingElsewhere: true });
-    // Needs-you is not cleared on the peer.
-    expect((await request(peer.a).get('/docs/decisions/waiting')).body.documents.map((d: { id: string }) => d.id)).toEqual([id]);
+    // The answer is not applied there, and the owner is not asked the same question again.
+    expect((await request(peer.a).get('/docs/decisions/waiting')).body.documents).toEqual([]);
     expect(peer.service.decisionWords(id)).toMatch(/an unconfirmed answer is waiting for the machine the owner.s phone is paired with/);
     // The phone's own machine shows Approved and clears it.
     expect((await request(host.a).get(`/docs/${id}/decision`)).body).toMatchObject({ decision: { verdict: 'approve' }, waitingOnOwner: false, confirmingElsewhere: false });
     expect((await request(host.a).get('/docs/decisions/waiting')).body.documents).toEqual([]);
+  });
+
+  const askedOn = async (s: ReturnType<typeof setup>) => (await request(s.a).get('/docs/decisions/waiting')).body.documents.map((d: { id: string }) => d.id);
+
+  it('SEC-088 interim: an answer that turns out not to be valid brings the question back', async () => {
+    const host = setup();
+    const { id } = await docWithAsk(host);
+    expect((await decide(host, id)).status).toBe(201);
+    const opts = { peer: true, kp: host.kp, owner: host.owner };
+    const peer = setup(opts);
+    for (const r of host.store.allRowsOf(id)) peer.store.ingest(r);
+    expect(await askedOn(peer)).toEqual([]);
+    // This machine now holds a Face ID key of its own for the phone, and the waiting answer does not match it.
+    opts.peer = false;
+    peer.store.recheckPending();
+    expect((await request(peer.a).get(`/docs/${id}/decision`)).body).toMatchObject({ decision: null, waitingOnOwner: true, confirmingElsewhere: false });
+    expect(await askedOn(peer)).toEqual([id]);
+  });
+
+  it('SEC-088 interim: a new question is asked at once, whatever answer to the earlier one is waiting', async () => {
+    const host = setup();
+    const { id } = await docWithAsk(host);
+    expect((await decide(host, id)).status).toBe(201);
+    const peer = setup({ peer: true, kp: host.kp, owner: host.owner });
+    for (const r of host.store.allRowsOf(id)) peer.store.ingest(r);
+    expect(await askedOn(peer)).toEqual([]);
+    expect((await request(host.a).post(`/docs/${id}/decision-ask`).send({ question: 'Ship it to every machine?' })).status).toBe(201);
+    for (const r of host.store.allRowsOf(id)) peer.store.ingest(r);
+    expect(await askedOn(peer)).toEqual([id]);
+  });
+
+  it('SEC-088 interim: a new version is asked at once, whatever answer to the earlier one is waiting', async () => {
+    // The machine that confirmed an Approve asks nothing more; one that only holds it asks about the new text.
+    for (const [verdict, askedOnHost] of [['decline', true], ['approve', false]] as const) {
+      const host = setup();
+      const { id } = await docWithAsk(host);
+      expect((await decide(host, id, { verdict })).status).toBe(201);
+      const peer = setup({ peer: true, kp: host.kp, owner: host.owner });
+      for (const r of host.store.allRowsOf(id)) peer.store.ingest(r);
+      expect(await askedOn(peer)).toEqual([]);
+      expect((await request(host.a).post(`/docs/${id}/versions`).send({ markdown: '# Hardening\n\nRollback test added.\n' })).status).toBe(201);
+      for (const r of host.store.allRowsOf(id)) peer.store.ingest(r);
+      expect(await askedOn(host)).toEqual(askedOnHost ? [id] : []);
+      expect(await askedOn(peer)).toEqual([id]);
+    }
+  });
+
+  it('SEC-088 interim: an answer that came back from a backup never takes the question off the list', async () => {
+    const host = setup();
+    const { id } = await docWithAsk(host);
+    expect((await decide(host, id)).status).toBe(201);
+    const peer = setup({ peer: true, kp: host.kp, owner: host.owner });
+    const rows = host.store.allRowsOf(id);
+    peer.store.markRestored(rows, new Set(rows.filter((r) => r.eventKind !== 'decision').map(rowKeyOf)));
+    for (const r of rows) expect(peer.store.restoreRow(r)).toBe(r.eventKind === 'decision' ? 'hidden' : 'shown');
+    expect((await request(peer.a).get(`/docs/${id}/decision`)).body).toMatchObject({ decision: null, waitingOnOwner: true, confirmingElsewhere: true });
+    expect(await askedOn(peer)).toEqual([id]);
+  });
+
+  it('SEC-088 interim: two confirmed answers that crossed stay listed, whatever third answer is waiting', async () => {
+    const opts: Parameters<typeof setup>[0] = {};
+    const host = setup(opts);
+    const { id } = await docWithAsk(host);
+    const same = { kp: host.kp, owner: host.owner };
+    const second = setup({ ...same, presence: host.presence, machine: 'B' });
+    const third = setup({ ...same, machine: 'C' });
+    for (const s of [second, third]) for (const r of host.store.allRowsOf(id)) s.store.ingest(r);
+    expect((await decide(host, id)).status).toBe(201);
+    expect((await decide(second, id, { verdict: 'decline' })).status).toBe(201);
+    expect((await decide(third, id)).status).toBe(201);
+    for (const r of second.store.allRowsOf(id)) host.store.ingest(r);
+    expect((await request(host.a).get(`/docs/${id}/decision`)).body).toMatchObject({ crossed: true, waitingOnOwner: true });
+    opts.peer = true; // from now on this machine can only hold an answer
+    for (const r of third.store.allRowsOf(id)) host.store.ingest(r);
+    expect(host.store.heldDecisionsOf(id)).toHaveLength(1);
+    expect(await askedOn(host)).toEqual([id]);
   });
 
   it('SEC-088 interim: a decision row the phone did not sign is refused on the other machines and never hides the owner\'s buttons', async () => {
@@ -247,6 +325,7 @@ describe('document decisions over HTTP', () => {
     const view = (await request(peer.a).get(`/docs/${id}/decision`)).body;
     expect(view).toMatchObject({ decision: null, waitingOnOwner: true, confirmingElsewhere: false });
     expect(peer.service.decisionWords(id)).toBe("waiting for the owner's decision");
+    expect(await askedOn(peer)).toEqual([id]);
     // The phone's own machine refuses it too.
     expect(host.store.ingest(forged)).toEqual({ ignored: 'origin' });
     expect((await request(host.a).get(`/docs/${id}/decision`)).body).toMatchObject({ decision: null, waitingOnOwner: true, confirmingElsewhere: false });
