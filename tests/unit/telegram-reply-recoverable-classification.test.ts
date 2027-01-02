@@ -19,7 +19,7 @@
  *   - 403 unstructured                    → terminal, NOT enqueued (default-deny)
  *   - 400                  → terminal
  *   - 422                  → terminal (tone gate)
- *   - 408                  → terminal-ambiguous (script exits 0, no queue)
+ *   - 408                  → terminal-ambiguous (script exits 2, no queue)
  *
  * The script also POSTs /events/delivery-failed to the same port. Our
  * test server responds 200 to that endpoint so we exercise the full
@@ -367,12 +367,12 @@ describe('telegram-reply.sh — recoverable-class detection', () => {
     expect(queueRowCount()).toBe(0);
   });
 
-  it('408 → ambiguous, exits 0, NOT enqueued', async () => {
+  it('408 → ambiguous, exits 2, NOT enqueued', async () => {
     const fake = await startFakeServer({ replyStatus: 408, replyBody: '{}' });
     writeConfig(fake.port);
     const res = await runScript(50, 'hi');
     await fake.close();
-    expect(res.exitCode).toBe(0);
+    expect(res.exitCode).toBe(2);
     expect(queueRowCount()).toBe(0);
   });
 });

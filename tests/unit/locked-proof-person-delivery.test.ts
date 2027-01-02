@@ -16,7 +16,7 @@ const c = CASES.find((row: { id: string }) => row.id === '15.10');
 const NOW = 1_000_000;
 
 describe('canonical Telegram wrapper receipt contract', () => {
-  it('pins the actual wrapper outcomes that deliberately share zero exit status', () => {
+  it('pins the actual wrapper outcomes and the exit status of an unknown one', () => {
     const wrapper = fs.readFileSync(path.resolve(__dirname, '../../src/templates/scripts/telegram-reply.sh'), 'utf8');
     for (const line of ['NOT SENT — advisory', 'AMBIGUOUS: no HTTP outcome', 'AMBIGUOUS (HTTP 408)',
       'AMBIGUOUS (HTTP 409 held)', 'Only part of it reached Telegram', 'Delivered to topic $TOPIC_ID', 'chars to topic $TOPIC_ID']) {
@@ -24,16 +24,16 @@ describe('canonical Telegram wrapper receipt contract', () => {
     }
     expect(wrapper).toMatch(/delivered\|partially-delivered\)/);
     expect(wrapper).toMatch(/NOT SENT — advisory[\s\S]*?exit 0/);
-    expect(wrapper).toMatch(/AMBIGUOUS: no HTTP outcome[^\n]*\n\s*exit 0/);
+    expect(wrapper).toMatch(/AMBIGUOUS: no HTTP outcome[^\n]*\n\s*exit 2/);
   });
   it('accepts the exact full successful receipts, including known-accepted fallback', () => {
     expect(classifyPersonReceipt(sent, topic)).toBe('confirmed');
     expect(classifyPersonReceipt(fallback, topic)).toBe('confirmed');
   });
   it.each([
-    { status: 0, stdout: 'AMBIGUOUS: no HTTP outcome — hold pending authoritative receipt/outbox resolution' },
-    { status: 0, stdout: 'AMBIGUOUS (HTTP 408): outcome unknown — hold pending authoritative receipt/outbox resolution' },
-    { status: 0, stdout: 'AMBIGUOUS (HTTP 409 held): outcome unknown — do not resend; check the operation outcome' },
+    { status: 2, stdout: 'AMBIGUOUS: no HTTP outcome — hold pending authoritative receipt/outbox resolution' },
+    { status: 2, stdout: 'AMBIGUOUS (HTTP 408): outcome unknown — hold pending authoritative receipt/outbox resolution' },
+    { status: 2, stdout: 'AMBIGUOUS (HTTP 409 held): outcome unknown — do not resend; check the operation outcome' },
     { status: 0, stdout: 'NOT SENT — advisory (fix and re-run, or re-run with --ack-advisory to send unchanged)' },
     { ...fallback, stderr: fallback.stderr + '\nOnly part of it reached Telegram. Check before sending the rest yourself.' },
     { ...sent, stdout: 'Sent 150 chars to topic 42' },
@@ -81,7 +81,7 @@ describe('bounded person cues', () => {
     } finally { f.clean(); }
   });
   it('logs an ambiguous result and aborts without retrying it', async () => {
-    const f = fixture({ status: 0, stdout: 'AMBIGUOUS: no HTTP outcome', stderr: '' });
+    const f = fixture({ status: 2, stdout: 'AMBIGUOUS: no HTTP outcome', stderr: '' });
     try {
       const cue = personCue(c, 'r', NOW, NOW - 30_000);
       await expect(f.t.askPerson(cue.text, cue)).rejects.toThrow('retained messages may still arrive');
