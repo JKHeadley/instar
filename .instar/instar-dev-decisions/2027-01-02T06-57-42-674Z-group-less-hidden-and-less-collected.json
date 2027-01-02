@@ -1,0 +1,133 @@
+{
+  "ts": "2027-01-02T06:57:42.674Z",
+  "slug": "group-less-hidden-and-less-collected",
+  "headCommit": "ab73e1599ac63ac82cb8006b6cb0cd0957a0abef",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 328,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/SessionManager.ts",
+      "src/core/attribution/sourceLookup.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/core/SessionBuildContextStore.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 313
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1f222066386ee2a4a4df94b9d3078abbf75a949502c5a380db5c96f6b33c3d71",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The search runs when somebody asks, and a folder lookup in the session monitor ends."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections. One changes the answer of a search that only reads. One removes an optional reminder with its private store. Nobody gets a message and no setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T06-57-20-469Z-group-less-hidden-and-less-collected-7c3fc9cf.json",
+      "hash": "2cecc1dc9a5a239617ef1cdfbe6ec758fc7fbba6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-less-hidden-and-less-collected.md",
+      "hash": "1f662534630e90d056a3167d521d25c0ce736ac4",
+      "stagedHash": "1f662534630e90d056a3167d521d25c0ce736ac4"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 0,
+        "deleted": 10,
+        "baseBlob": "2a1d1cdf2cc8a643495d51cab2d2dddc9734bedf",
+        "stagedBlob": "6c83a441024729208a01e59a1cfbfb5442adfc37"
+      },
+      {
+        "path": "src/core/SessionBuildContextStore.ts",
+        "added": 0,
+        "deleted": 173,
+        "baseBlob": "50529ffde62907e1a63d2df0172ceb14a6ab2ddb",
+        "stagedBlob": null
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 8,
+        "deleted": 107,
+        "baseBlob": "879ff06dc065b0269edeea7cf6dec878a2523d0e",
+        "stagedBlob": "2dceabb30948bf073efa5afdfc352559f3bd13ce"
+      },
+      {
+        "path": "src/core/attribution/sourceLookup.ts",
+        "added": 7,
+        "deleted": 5,
+        "baseBlob": "3eea7f8fa56f47c8c818d65f457db755b22a7a87",
+        "stagedBlob": "afec464beb0e81ae443a68ca01b1f1e46e2172e0"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "26c9e095dbdd40b27ba36d88336d6e4c77a0c6a8",
+        "stagedBlob": "ad5350635fe881d76bfe72ac49c6c24c21b11128"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 0,
+        "deleted": 11,
+        "baseBlob": "edeb525cfccc6fc42f6ac2fc58d5f8e2f29a6e4f",
+        "stagedBlob": "8a41640077a2ecc26af0fe472463d4e8538b72c9"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "6fc071951491e05dd553be1bda73ae50ac044e3e",
+        "stagedBlob": "2a7210b450aa149648f8105e08eb27d7437cea44"
+      }
+    ]
+  }
+}

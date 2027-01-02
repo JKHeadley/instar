@@ -11,8 +11,8 @@ const DAY = 86_400_000;
  * never looked for; the ranking gets the rest. With the shared wait for other machines the answer stays under the route's 30 seconds. */
 export const MODEL_WAIT_MS = 7_000;
 
-/** Suggestions shown when no model picked among them: the best three, then those whose words most wordings share. */
-const UNRANKED_SHOWN = 6;
+/** Word matches shown, also behind the model's picks: the best three, then those whose words most wordings share. */
+const UNRANKED_SHOWN = 10;
 
 /** A model that is late counts as unavailable, whatever its provider still does with the question. */
 async function inTime<T>(answer: Promise<T | null>, waitMs: number): Promise<T | null> {
@@ -181,11 +181,13 @@ export async function lookupSources(deps: LocalFindDeps & { judge: AttributionJu
   const ranking = await inTime(deps.judge.rerank(input.claim, best.map(r => r.text), true), rankWaitMs);
   if (!ranking) warnings.push('Ranking unavailable. Suggestions use word matches and dates.');
   // The model may say that no message supports the claim. A question supports nothing, and the same claim gets
-  // another answer a minute later, so its "none" never hides messages that share words with the claim.
+  // another answer a minute later, so neither its "none" nor its picks hide messages that share words with the claim.
   const wordMatch = ranking?.length === 0 && best.length > 0;
   if (wordMatch) warnings.push('No message was found that clearly supports this. These only share words with it or with a rewording of it. A name, place or date from the message helps.');
-  const suggestions = wordMatch ? unranked.map(row => ({ ...row, notice: 'Word match only, no proof who said it. ' + row.notice }))
-    : ranking ? [...new Set(ranking)].map(i => best[i]) : unranked;
+  const picks = ranking ? [...new Set(ranking)].map(i => best[i]) : [];
+  const picked = new Set(picks.map(row => row.marker));
+  const suggestions = ranking ? [...picks, ...unranked.filter(row => !picked.has(row.marker))
+    .map(row => ({ ...row, notice: 'Word match only, no proof who said it. ' + row.notice }))] : unranked;
   const failed = peers.filter(p => !p.answered).map(p => p.machine);
   if (!suggestions.length) warnings.push(`Nothing found. That does not prove it was never said${failed.length ? `, and ${failed.length} other machine(s) could not be asked` : ''}.`);
   return { suggestions, warnings, note: suggestions.length ? 'found' : 'no-literal-match', failed };
