@@ -11,7 +11,7 @@
  * Real EvolutionManager over a real tmpdir state file, no mocks (repo policy).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -338,5 +338,20 @@ describe('Agent work list', () => {
     expect(next.actionWork()).toEqual([]);
     next.refreshActionWork(now + 5 * day);
     expect(next.actionWork(now + 5 * day)[0].late).toBe(false);
+  });
+
+  it('shows a late task in the brief although a coordinating session is named, and nothing before that', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const now = Date.now();
+      const a = seed({ title: 'Read the report', dueBy: new Date(now - 3_600_000).toISOString() });
+      evolution.refreshActionWork(now);
+      const list = () => evolution.getSessionBrief(true).lines.filter(line => line.startsWith('Agent work list'));
+      vi.setSystemTime(now + 3 * day - 1);
+      expect(list()).toEqual([]);
+      vi.setSystemTime(now + 3 * day);
+      expect(list()).toEqual([expect.stringContaining('(1): ' + a.id + ' LATE.')]);
+      expect(list()[0]).toContain('Keep this within agent sessions.');
+    } finally { vi.useRealTimers(); }
   });
 });

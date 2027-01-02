@@ -1835,10 +1835,11 @@ export class EvolutionManager {
     const onTimeRate = this.getDeadlineFollowThrough();
 
     const lines: string[] = [];
-    const work = hasCoordinator ? [] : this.actionWork();
+    // The named session gets the list as a letter. What stays unanswered for three days shows here too: the letter may not have left.
+    const work = this.actionWork().filter(a => !hasCoordinator || a.late);
     if (work.length) {
       lines.push('Agent work list (' + work.length + '): ' + work.slice(0, 6).map(a => a.id + (a.late ? ' LATE' : '')).join(', ')
-        + '. Read GET /evolution/actions/work-list. Give each a day, proof of completion or a reason to drop it.');
+        + '. Read GET /evolution/actions/work-list. Give each a day, proof of completion or a reason to drop it. Keep this within agent sessions.');
     }
     if (items.length > 0) {
       const head = [
