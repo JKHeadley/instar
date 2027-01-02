@@ -3,10 +3,13 @@
  * on both sides, the keep checks, the one ask to quit, ledger reconciliation and the audit. Every
  * reading and the ask itself are stubs in a temp home: no real browser, process table or tmux is touched.
  */
+import type { ChildProcessByStdio } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { PassThrough, type Readable } from 'node:stream';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BrowserCareSweep, closeGround, ledgerFileName, normalizeBrowserCare, parseChromeProcesses,
   type BrowserCareDeps, type BrowserInstanceEntry, type ChromeProcess, type TabCheck,
@@ -297,22 +300,99 @@ describe('BrowserCareProbes', () => {
     expect(parseUnsavedOutput('NO_PID')).toBe('unreadable');
   });
 
+  function reader() {
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(), unref: vi.fn(), kill: vi.fn(() => true),
+    });
+    const start = vi.fn(() => child as unknown as ChildProcessByStdio<null, Readable, null>);
+    return { child, start };
+  }
+
+  it('stops waiting for a held reader and skips only that folder', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'held-folder-'));
+    const { child, start } = reader(); // Even kill never emits close.
+    vi.useFakeTimers();
+    try {
+      const check = makeDownloadCheck(MIN, Date.now, home, 50, start);
+      const tick = vi.fn();
+      setTimeout(tick, 10);
+      const pending = check(path.join(home, 'first'));
+      await vi.advanceTimersByTimeAsync(49);
+      expect(tick).toHaveBeenCalledOnce();
+      expect(child.kill).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toBeNull();
+      expect(child.kill).toHaveBeenCalledWith('SIGKILL');
+      expect(child.unref).toHaveBeenCalledOnce();
+      expect(child.stdout.destroyed).toBe(true);
+      expect(await check(path.join(home, 'second'))).toBeNull();
+      expect(start).toHaveBeenCalledOnce();
+      vi.useRealTimers();
+      const other = path.join(home, 'other');
+      fs.mkdirSync(path.join(other, 'Downloads'), { recursive: true });
+      fs.writeFileSync(path.join(other, 'Downloads', 'part.crdownload'), 'x');
+      expect(await makeDownloadCheck(MIN, Date.now, other, 20_000)(other)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'browser care held reader fixture' });
+    }
+  }, 25_000);
+
+  it('asks a folder that timed out again after an hour', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'retry-folder-'));
+    try {
+      const { start } = reader();
+      let clock = Date.now();
+      expect(await makeDownloadCheck(MIN, () => clock, home, 50, start)(home)).toBeNull();
+      const check = makeDownloadCheck(MIN, () => clock, home, 20_000, start);
+      clock += 59 * MIN;
+      expect(await check(home)).toBeNull();
+      expect(start).toHaveBeenCalledOnce();
+      clock += 2 * MIN;
+      const next = reader();
+      start.mockReturnValueOnce(next.start());
+      const pending = check(home);
+      next.child.stdout.on('end', () => next.child.emit('close', 0));
+      next.child.stdout.end('1');
+      expect(await pending).toBe(true);
+      expect(start).toHaveBeenCalledTimes(2);
+    } finally {
+      SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'browser care retry fixture' });
+    }
+  }, 25_000);
+
+  it('rejects malformed output even on a clean exit', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'invalid-reader-'));
+    try {
+      const { child, start } = reader();
+      const pending = makeDownloadCheck(MIN, Date.now, home, 20_000, start)(home);
+      child.stdout.on('end', () => child.emit('close', 0)); // Only after the text was read.
+      child.stdout.end('0?');
+      expect(await pending).toBeNull();
+    } finally {
+      SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'browser care malformed reader fixture' });
+    }
+  }, 25_000);
+
   it('reads the profile download folder and a growing .crdownload', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-dl-'));
     try {
-      const profile = path.join(dir, 'p'); const dl = path.join(dir, 'dl');
+      const profile = path.join(dir, 'p'); const dl = path.join(dir, process.platform === 'win32' ? "file ' space" : "file ' \" space\nline");
       fs.mkdirSync(path.join(profile, 'Default'), { recursive: true });
+      const check = makeDownloadCheck(5 * MIN, Date.now, dir, 20_000);
+      expect(await check(profile)).toBe(false);
+      fs.writeFileSync(path.join(dir, 'Downloads'), 'not a folder');
+      expect(await check(profile)).toBeNull();
       fs.mkdirSync(dl);
       expect(downloadFolder(profile, dir)).toBe(path.join(dir, 'Downloads'));
       fs.writeFileSync(path.join(profile, 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: dl } }));
       expect(downloadFolder(profile, dir)).toBe(dl);
-      const check = makeDownloadCheck(5 * MIN, () => Date.now(), dir);
       expect(await check(profile)).toBe(false);
       fs.writeFileSync(path.join(dl, 'big.zip.crdownload'), 'x');
       expect(await check(profile)).toBe(true);
-      expect(await makeDownloadCheck(5 * MIN, () => Date.now() + 10 * MIN, dir)(profile)).toBe(false);
+      expect(await makeDownloadCheck(5 * MIN, () => Date.now() + 10 * MIN, dir, 20_000)(profile)).toBe(false);
     } finally {
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/machine-maintenance-browser-care.test.ts dl' });
     }
-  });
+  }, 110_000);
 });
