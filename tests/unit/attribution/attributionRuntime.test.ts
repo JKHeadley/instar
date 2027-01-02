@@ -212,6 +212,34 @@ describe('AttributionRuntime', () => {
     }
   });
 
+  it('refuses a missing citation twice when the note check only records', async () => {
+    mode = 'record';
+    const { runtime, text } = citation('Neris');
+    const missing = text.replace('12/23', '12/99');
+    for (let look = 0; look < 2; look++) {
+      const result = await runtime.checkText(missing, { surface: 'note-write', path: memory, enforced: false });
+      expect(result.findings[0]).toMatchObject({ verdict: 'refuse', reason: 'cannot-be-shown' });
+    }
+    expect(runtime.ledger.rows()[0]).toMatchObject({ enforced: false, verdict: 'cannot-be-shown' });
+  });
+
+  it('refuses a missing citation again after reloading a sent message from the ledger', async () => {
+    const { runtime, text, evaluate } = citation('Neris');
+    const missing = text.replace('12/23', '12/99');
+    const check = (instance: AttributionRuntime) => instance.checkText(missing, { surface: 'send', topicId: 34 });
+    expect((await check(runtime)).findings[0]).toMatchObject({ verdict: 'refuse', reason: 'cannot-be-shown' });
+    expect((await check(make(evaluate))).findings[0]).toMatchObject({ verdict: 'refuse', reason: 'cannot-be-shown' });
+  });
+
+  it('keeps a previously found citation unconfirmed when both the record and pin are gone', async () => {
+    const { runtime, send } = citation('Neris');
+    const first = (await send()).findings[0];
+    expect(first).toMatchObject({ verdict: 'pass', outcome: 'found' });
+    runtime.pins.drop(first.ref!);
+    fs.writeFileSync(path.join(stateDir, 'telegram-messages.jsonl'), '');
+    expect((await send()).findings[0]).toMatchObject({ verdict: 'pass', relation: 'unconfirmed', outcome: 'unverifiable' });
+  });
+
   it('still refuses explicit non-user provenance on an inbound row', async () => {
     for (const tag of ['automation', 'agent']) {
       const { send } = citation('Neris', tag);

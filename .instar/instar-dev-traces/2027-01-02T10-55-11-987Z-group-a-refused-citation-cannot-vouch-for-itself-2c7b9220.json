@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-a-refused-citation-cannot-vouch-for-itself",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T10:55:11.987Z",
+  "artifactPath": "upgrades/side-effects/group-a-refused-citation-cannot-vouch-for-itself.md",
+  "artifactSha256": "d079e32630d79c58b29fee3288693649e68e8a801d47a5d5f12d49839e418616",
+  "coveredFiles": [
+    "src/core/attribution/AttributionLedger.ts",
+    "tests/unit/attribution/attributionRuntime.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This changes which references the existing ledger remembers. The stored format and the controls for enforcement stay the same.",
+  "eli16Path": "upgrades/side-effects/a-refused-citation-cannot-vouch-for-itself.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-refused-citation-cannot-vouch-for-itself.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1f123571369372d6b03560664caee38b1c4846ada124fc3d471682f754380a71",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T10:55:12.172Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
