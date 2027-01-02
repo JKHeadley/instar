@@ -7035,6 +7035,8 @@ export interface MessagingAdapterConfig {
 }
 
 export interface MonitoringConfig {
+  /** Log synchronous work during a gap by default. Does not change the wake verdict. */
+  blockingDiagnosis?: boolean;
   /** Optional consecutive failed Lifeline probes for a still-live server, including wake. Integer 2–29. */
   lifelineLiveServerMissLimit?: number;
   /** Enable quota tracking */

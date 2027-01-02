@@ -5,23 +5,20 @@ author: "echo"
 parent-principle: "Cross-Machine Coherence — One Agent, Robust Under Degraded Conditions"
 eli16-overview: "lease-git-off-event-loop.eli16.md"
 status: "approved"
-approved: true
-approved-by: "echo, 2026-11-29 05:39 PT: own spec, not a constitution or protected-list amendment; approved after reading the convergence report (13 rounds over two cycles; claim fix moved to CMT-088 under CoS 338b098e; remaining standards flags are threshold judgments listed in Left behind)"
 tier: 2
-parent-spec: "docs/specs/lease-lapse-deferred-role-restart.md"
+parent-spec: "docs/specs/lease-lapse-deferred-role-restart.md"  # the file's own name <!-- tracked: CMT-083 -->
 lessons-engaged:
   - "P20 Verify the State, Not Its Symbol: the Studio's '44s sleep' line is a label. This change records the synchronous waits the thread actually spent, and names them in the log, without letting that record change what the server does."
   - "Foundation audit (CMT-079 rounds 1-7, 2026-11-29): moving the lease's git work off the thread kept colliding with the shared working copy, the registry merge and the git-sync job. That redesign moves to its own spec on a dedicated lease ref (CMT-083). The claim-over-renewal fix, a live safety bug, also could not be separated safely from that foundation (narrow rounds 1-6) and goes to its own small PR (CMT-088). This spec keeps only the parts with no lease-claim risk."
   - "Round 6 finding: mergeRegistry breaks a same-epoch lease tie by signature bytes, so a merge can keep an older renewal."
-review-convergence: "2026-11-29T13:38:11.511Z"
-review-iterations: 13
-review-completed-at: "2026-11-29T13:38:11.511Z"
+approved: true
+approved-by: "Echo Agent Management, 2027-01-01: approved after the focused Codex and Constitutional reviews and the disposition of the conformance findings."
+cross-model-review: "codex-cli:gpt-6"
+review-convergence: "2027-01-01T23:45:39.096Z"
+review-iterations: 1
+review-completed-at: "2027-01-01T23:45:39.096Z"
 review-report: "docs/specs/reports/lease-git-off-event-loop-convergence.md"
-cross-model-review: "codex-cli:gpt-6.2-astra"
-single-run-completable: true
-frontloaded-decisions: 5
-cheap-to-change-tags: 0
-contested-then-cleared: 6
+related-work-review-sha256: a808c98405ed7ca374060c2f180753f8d3c027f4b7cf35f2206e169be3be6d55
 ---
 
 # Freeze diagnosis, newest-renewal merges, and bounded spawns
@@ -36,24 +33,28 @@ The in-flight marker (`withSyncOp`) cannot help. The detector's interval callbac
 
 **A registry merge can keep an older renewal.** `mergeLease` in `src/core/mergeRegistry.ts` keeps the higher epoch, and on a same-epoch tie keeps the lexically larger signature. That rule gives the same answer in any merge order, but the larger signature has nothing to do with which record is newer. Its only caller is `GitSync.resolveRegistryConflict`. So a git-sync conflict between two records of the same lease by the same holder can keep the older one. That older record can be a long planned-restart window, which `renewToTtlNow` deliberately replaced with a shorter one at the same epoch, because the store must never keep an unmarked long-expiry record (`LeaseCoordinator.ts` near 2327). It can also be a lease that its own tombstone (`expiresAt = now`) superseded.
 
-**Four spawn calls can block without bound.** Session spawn finished three seconds before the Studio froze. Its tmux calls are marked and carry timeouts, except four `new-session` calls with none (`SessionManager.ts` lines 5267, 5763, 8848 and 9476 at main 3b3ef4e5). None was running when the detector fired, so the spawn is not the cause on current evidence. An untimed call on the only thread is still the same class of risk (CoS ea5bedff).
+**Four spawn calls can block without bound.** Session spawn finished three seconds before the Studio froze. Its tmux calls are marked and carry timeouts, except four `new-session` calls with none (`SessionManager.ts` lines 5267, 5763, 8848 and 9476 at main 3b3ef4e5). It had finished before the freeze began, so the spawn is not the cause on current evidence. An untimed call on the only thread is still the same class of risk (CoS ea5bedff).
 
 ## 2. Design
 
 ### 2.1 Record blocking time, and name it in the log
 
-A new module, `BlockingIntervalLog`, keeps two things in memory:
+Every server enables `monitoring.blockingDiagnosis` by default at startup. An explicit setting survives updates. Set it to `false` and restart the server to disable collection. The server sends no notification.
 
-- **Per-tick accumulators.** For each kind (`git-network`, `git-local`, `tmux`) and each caller label, the total time and count of synchronous subprocess calls since the detector's last tick, with no lower threshold. Caller labels come from a fixed set of call sites, so this is bounded, and no caller's time is ever reported without its name.
-- **A ring of every call over 1 second since the detector's last tick, up to 256 entries.** Each entry holds the kind, a caller label, the start and end on the monotonic clock (wall clock for the log), and the outcome.
+Use the total to rule measured calls in or out as contributors. A small total rules them out as a full explanation. Even a large overlap cannot establish why a call took so long. Compare the existing freeze attribution report (`[event-loop] freeze`, from `eventLoopSpans`) for file and database work. It also includes program timings from `BlockingIntervalLog`, so adding the two reports can count the same work twice. A call that never returns contributes no completed duration.
 
-`SafeGitExecutor.execSync` and `readSync` are wrapped to write both, and so are the existing tmux `withSyncOp` sites. Async calls write neither, because they do not block the thread. `GitSyncManager.gitExec` today passes the same `operation` string for every call. It now takes a caller label from its caller, for example `lease.casWrite.push` or `registry-sync.push`.
+`BlockingIntervalLog` keeps two things in memory:
+
+- **Per-tick accumulators.** The log totals the duration and count of completed synchronous calls by kind and caller since the last detector tick. Even brief calls count.
+- **A bounded list of long calls.** The log keeps the first 256 calls lasting at least one second per tick, including the kind, caller, timing and outcome.
+
+`SafeGitExecutor.execSync` and `readSync` are wrapped to write both, and so are the existing tmux `withSyncOp` sites. Other programs started through that wrapper are recorded as kind `other`. Unlabelled calls share the name `withSyncOp`, which gives their time without identifying individual callers. Async calls write neither, because they do not block the thread. `GitSyncManager.gitExec` today passes the same `operation` string for every call. It now takes a caller label from its caller, for example `lease.casWrite.push` or `registry-sync.push`.
 
 When `SleepWakeDetector` sees a gap, it logs a diagnosis next to its existing verdict:
 
-- the time inside the gap that overlapped instrumented synchronous calls, and that fraction. This is overlap, not proof of cause: a starved or suspended process also overlaps whatever call was outstanding;
-- the per-label totals inside the gap, so a burst of short calls is named by caller, and the ring entries (calls over 1 second) that overlap it, with their start and end times;
-- how many named entries were lost if the ring wrapped since the last tick;
+- total recorded time and its fraction of the window. A process can be suspended or starved of CPU during a measured call;
+- up to six callers with the largest totals and up to six of the most recent retained long calls, with their start times and durations;
+- how many later entries were dropped after the list filled since the last tick. The totals still include those calls;
 - `blocking-interval: unknown` if the process started inside the gap;
 - when the fraction is low, the words `unattributed (CPU starvation, suspend, or synchronous work outside subprocess calls)`, so a reader is not misled by a small number.
 
@@ -63,7 +64,7 @@ Ring timestamps and the detector's gap are compared on the same monotonic clock.
 
 Lines, from the server process only (CLI commands print nothing new):
 
-- A synchronous network git call (`fetch`, `pull`, `push`, `ls-remote`) logs a start line and an end line with its duration, every time. A call the supervisor kills mid-way still leaves its start line.
+- Synchronous network Git calls (`fetch`, `pull`, `push`, `ls-remote`, `clone`) log a start and an end. If the server exits during a call, its start line can still help.
 - A synchronous local git call logs an end line only when it took longer than 2 seconds.
 
 ### 2.2 Same-epoch ties: one total order, latest re-sign wins
@@ -108,7 +109,7 @@ All four sites are inside `try` blocks today, so a thrown failure reaches the ex
 - **`BlockingIntervalLog` and `SleepWakeDetector` (unit, real module):**
   - a 44 s gap with 42 s of `git-network` time logs both ring entries and the covered fraction;
   - a run of 900 ms calls is counted in the fraction with no named entry;
-  - a wrapped ring and a just-started process are reported;
+  - a full list with later entries dropped and a just-started process are reported;
   - the verdict and wake recovery are identical with and without the log, on the same inputs.
 - **Lines (unit).** A synchronous `push` logs start and end. A local call over 2 s logs an end line. A CLI process logs nothing.
 - **`mergeLease` (unit).**
@@ -131,10 +132,10 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 ## 5. Rollout and observation
 
 - The merge fix and the spawn bounds ship on for everyone, with no switch.
-- The diagnosis is behind the dev-gated switch `monitoring.blockingDiagnosis`: omitted means live on development agents and dark on the fleet. It graduates to the fleet at the 2026-12-15 review on the evidence in the maturation plan. When dark, the wrapping and accumulators are skipped entirely, so the fleet pays nothing until it graduates.
+- Gap diagnosis is on by default for every server. Both new installations and updates retain explicit choices.
   - The merge fix keeps each holder's latest re-sign on upgraded machines.
   - The spawn timeouts bound calls that had no bound.
-- **Rollback** is a release revert. None of the parts writes new durable state, so a revert leaves nothing behind.
+- **Rollback.** Set `monitoring.blockingDiagnosis` to `false` and restart to disable diagnosis alone. Reverting the release alone may leave a saved default in place.
 - **Observation:**
   - diagnosis lines on the Studio and the fleet, whenever a gap is logged;
   - git-sync registry conflicts resolved, and how many were same-holder same-epoch ties;
@@ -145,7 +146,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 | decision point | classification | detail |
 |---|---|---|
 | Same-epoch lease order in mergeLease | invariant; basis: irreversible-consequence; evidence: the signature-bytes tie can keep an older re-sign (a long window the coordinator shortened, or a tombstoned lease), and a pairwise rule can diverge across three replicas | total order: epoch, holder, nonce, signature |
-| Blocking diagnosis | judgment-candidate; floor: no diagnosis; arbiter: per-kind and per-caller accumulators with no threshold, a ring of up to 256 timed entries over 1 s since the last tick, with a wrap count, covered fraction logged | changes nothing the server does |
+| Blocking diagnosis | judgment-candidate; floor: no diagnosis; arbiter: per-kind and per-caller accumulators with no threshold, the first 256 timed entries of at least one second since the last tick, with a count of later entries dropped, covered fraction logged | changes nothing the server does |
 | Line thresholds | judgment-candidate; floor: no line; arbiter: every synchronous network git call gets start and end lines, and local calls get an end line over 2 s | server process only |
 | Spawn client timeout | judgment-candidate; floor: today's unbounded wait; arbiter: 10 s creation and 5 s lookup, each SIGKILL-enforced (worst case 15 s on the thread, a quarter of the roughly 60 s supervisor window), then the attempt id decides success or unconfirmed; no recheck and no late kill | four new-session calls |
 | Spawn attempt identity | invariant; basis: enumerable-domain; evidence: the session either carries this attempt's id or it does not; a creation-time check cannot tell same-second or concurrent same-name sessions apart | INSTAR_SESSION_ID, already set at creation |
@@ -164,7 +165,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 2. The diagnosis changes no verdict and no recovery. Decided.
 3. `mergeLease` uses a total order: epoch, holder, nonce, signature. Decided.
 4. The spawn calls carry an attempt id and get a 10 s client timeout. The attempt id decides the result. There is no recheck sleep and no late kill. Decided (CoS ea5bedff).
-5. The merge fix and spawn bounds ship on with no switch. The diagnosis is dev-gated (`monitoring.blockingDiagnosis`) and graduates at the 2026-12-15 review. Decided.
+5. The merge fix and spawn bounds ship without switches. Gap diagnosis defaults to on and respects an explicit opt-out.
 
 ## Open questions
 
@@ -172,24 +173,21 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 
 ## Maturation plan
 
-- **dark-window:** the diagnosis is dark on the fleet until the 2026-12-15 review. The merge fix and the spawn bounds ship on, because they only keep the newest record or bound an unbounded call.
+- **dark-window:** The initial restriction to development agents has ended.
 - **test-agent-live:** three drills on throwaway agents. In the first, a deliberately slow synchronous git call (a wrapper that sleeps 20 seconds) freezes the thread with the diagnosis on, and the logged diagnosis names that call and its covered fraction. In the second, a tmux wrapper delays `new-session` past 10 s. In the third, `resolveRegistryConflict` runs on two real clones.
-- **dev-agent-live:** Echo's Studio and M5 from release. Check the first diagnosis line on the next logged gap.
-- **graduation criterion:** the diagnosis graduates when all of these hold:
+- **dev-agent-live:** The independent readings of 31 December 2026 found that measured calls did not explain the full pause and that the diagnostic named no cause. See the convergence report.
+- **graduation criterion:** Two independent readings confirmed that the isolated drill, measured cost and real gap met the requirements below.
   - the test-agent drill names the induced slow call correctly;
   - a unit benchmark measures the wrapping's cost per synchronous call directly, not inferred from load-sensitive latency. The reviewer judges it against the Studio's measured synchronous call rate. The floor is that total added time stays under 0.1 percent of wall time at that rate;
   - development agents have logged diagnosis lines on real gaps, and a reviewer has checked at least one against the server log around it.
 
-  A review on 2026-12-15, registered as a tracked commitment when the PR merges, decides it. Graduation needs two independent readings: Echo's, and a reviewer subagent from a different model family reading the same evidence. If the evidence is missing on that day (for example, no real gap has occurred), the review recurs weekly with the gap named, and is never closed by default. It also counts two things on development agents:
-  - diagnosis lines on logged gaps;
-  - same-holder same-epoch registry conflicts and which record was kept.
-- **fleet:** the merge fix and spawn bounds at release; the diagnosis when the 2026-12-15 review graduates it.
+- **fleet:** All servers enable diagnosis at startup unless explicitly disabled. The merge fix and spawn bounds remain independent.
 - **ladder:** monitoring.blockingDiagnosis
 
 ## 6. Applicability, alternatives and sunset
 
 - **Async lease git on the shared working copy (CMT-079 revisions 1 to 7).** Seven review rounds each found a new interaction between the lease and the shared working copy, the registry merge and the git-sync job. Round 7 found the git-sync job pushing this machine's own sequence number backwards. The design moves to CMT-083 on a dedicated lease ref. The full revision 7 is at commit e3bc53ca0, and its round log is in `docs/specs/reports/lease-git-off-event-loop-rounds-log.md`.
-- **Changing the sleep/stall verdict from the diagnosis.** Deferred to CMT-083. <!-- tracked: CMT-083 --> It needs operating-system suspend evidence, and on macOS the clock behaviour during sleep could not be measured during review. The diagnosis alone answers the question the 09:05 freeze left open.
+- **Changing the sleep/stall verdict from the diagnosis.** Deferred to CMT-083. <!-- tracked: CMT-083 --> Distinguishing suspension from a blocked call needs operating system evidence. The timing record alone cannot settle that question.
 - **The claim-over-renewal fix in this PR (narrow revisions 1 to 6).** Moved to CMT-088. Each round closed one gap and found another, all in the same place: the coordinator's liveness inputs (which have several readers, including the Chief of Staff's command check) and the shared working copy. Round 6 still found an empty decision view and a missed same-epoch acquisition slipping past the check, plus shared nonce maps suppressing tunnel freshness. The full narrow revision 6 is at commit 44486a6dc, and every finding is in the rounds log.
 - **Sunset:** none. These are permanent fixes.
 
@@ -198,7 +196,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 ## 7. Readers and handoffs
 
 - Post-Mortem reads the diagnosis lines when a freeze or a lease lapse is next investigated, alongside the PR 4106 lease-lapse records.
-- The Chief of Staff receives the 2026-12-15 review.
+- The graduation review covered the isolated delay, measurement overhead and a real gap.
 - CMT-088 (owner Echo, due 2026-12-03) carries the claim-over-renewal fix as its own small PR, starting from narrow revision 6 (44486a6dc) and the narrow rounds' findings.
 - CMT-083 (owner Echo, draft due 2026-12-04) carries the async lease write, starting from revision 7 and round 7's findings. Its first requirements are:
   - the git-sync job pushing this machine's sequence number backwards;
@@ -206,3 +204,188 @@ Every test file touched is run whole on the exact pushed tree before a test-line
   - a rejected claim commit that a later sync merges and publishes;
   - a claim push whose acknowledgment is lost.
 - Throughput owns the test line. The drills use throwaway agents and no shared test-line slot.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2027-01-01T21:48:31Z",
+  "paths": [
+    "src/core/BlockingIntervalLog.ts",
+    "docs/specs/lease-git-off-event-loop.md"
+  ],
+  "keywords": [
+    "blockingDiagnosis",
+    "freeze diagnosis",
+    "lease git"
+  ],
+  "mergedLookbackHours": 168,
+  "sources": {
+    "open-projects": {
+      "coverage": "partial",
+      "locator": "evidence:project-momentum/gap-final-1229/current-170.tsv",
+      "evidence": "Read the freeze-diagnosis row of the rollout inventory.",
+      "limit": "Scoped to the diagnostic owner and current rollout list.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "monitoring.blockingDiagnosis",
+          "decision": "extend",
+          "reason": "Graduate the existing diagnostic using its recorded criteria."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "locator": "repo:docs/specs/lease-git-off-event-loop.md",
+      "evidence": "Read the existing diagnostic design, alternatives and the two commitments it names (CMT-083 and CMT-088).",
+      "limit": "Scoped to the existing design and the two commitments it names.",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "lease-git-off-event-loop",
+          "decision": "extend",
+          "reason": "Keep timing attribution separate from the sleep or stall verdict."
+        },
+        {
+          "ref": "CMT-083",
+          "decision": "set-aside",
+          "reason": "Async lease writes change execution; this change only records timing."
+        },
+        {
+          "ref": "repo:docs/specs/event-loop-freeze-attribution.eli16.md",
+          "decision": "reuse",
+          "reason": "The existing freeze report receives these timings and can identify other work; this diagnostic adds the measured overlap and retained long calls."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "evidence": "Ran Instar claim-check on three changed paths and two diagnostic keywords with a seven-day merged search.",
+      "locator": "repo:src/commands/server.ts",
+      "limit": "Uses the claim-check result set. Shared-file matches were screened by title and do not establish line-level compatibility.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "#5842",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. fix(accounts): stopped sign-in repairs go on, and one owner mark can be checked addresses a separate behavior from freeze timing."
+        }
+      ]
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "evidence": "Ran Instar claim-check on three changed paths and two diagnostic keywords with a seven-day merged search.",
+      "locator": "repo:src/commands/server.ts",
+      "limit": "Uses the claim-check result set. Shared-file matches were screened by title and do not establish line-level compatibility.",
+      "matchCount": 18,
+      "matches": [
+        {
+          "ref": "#5841",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. fix(agent): Large files are checked and a stopped setup ends calmly addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5840",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. fix(agent): Promises and conversations find a session or computer in time addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5838",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. fix(telegram-origin): say when an answer waits on a machine that does not respond addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5837",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. fix(messages): a stop written in the app is judged as in Telegram addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5836",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. feat(owner): your phone shows the PIN, and your own project pages start and come back addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5832",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. fix(context-budget): the Context Budget page lets other requests through addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5826",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. fix(work): Work names waits as waits and shows recent work on every project addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5825",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. feat(agents): agents can check their time estimates, and reply checks keep a place addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5821",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. fix(agents): Daily jobs and project tracking go on when a computer changes over or sleeps addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5820",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. fix(agents): The check between computers covers two more lists, and a better number is progress addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5818",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. fix(messages): a letter that stopped waiting is sent again once, or its sender is told addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5815",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. fix(agents): A letter without an answer is noticed, and a request moves with its project addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5806",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. feat(work-board): record where an agent put away started work addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5799",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. feat(monitoring): let a quick model look first at long-running commands addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5797",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. fix(agent): open promises are handed on, and a session hears first of a takeover gap addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5796",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. feat(agent): answered questions leave the list, and a learned note can be taken out addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5795",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. fix(agent): long project histories stay readable, unfinished pairings are noted addresses a separate behavior from freeze timing."
+        },
+        {
+          "ref": "#5794",
+          "decision": "set-aside",
+          "reason": "Shared server composition path. fix(updates): wait for disk space before downloading a version addresses a separate behavior from freeze timing."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "partial",
+      "locator": "repo:src/data/feature-ladders.json",
+      "evidence": "Read the registered diagnostic and its graduation requirements.",
+      "limit": "Scoped to this feature’s registry entry.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "monitoring.blockingDiagnosis",
+          "decision": "reuse",
+          "reason": "Use the existing switch, detector and evidence criteria."
+        }
+      ]
+    }
+  }
+}
+```

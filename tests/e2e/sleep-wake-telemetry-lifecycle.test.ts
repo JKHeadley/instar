@@ -12,7 +12,7 @@
  *   5. Wiring integrity: server.ts actually passes sleepWakeDetector into AgentServer
  *      (the production call site — what makes #1 true in real boots, not just here).
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -22,6 +22,8 @@ import { fileURLToPath } from 'node:url';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SleepWakeDetector } from '../../src/core/SleepWakeDetector.js';
+import { applyDefaults, getMigrationDefaults } from '../../src/config/ConfigDefaults.js';
+import { configureBlockingIntervalLog, blockingStart, blockingEnd, __resetBlockingIntervalLog, __setBlockingClocks } from '../../src/core/BlockingIntervalLog.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -133,5 +135,39 @@ describe('SleepWakeDetector telemetry E2E lifecycle (feature is alive)', () => {
       await server2.stop();
       SafeFsExecutor.safeRmSync(tmp2, { recursive: true, force: true, operation: 'tests/e2e/sleep-wake-telemetry-lifecycle.test.ts:nodet' });
     }
+  });
+});
+
+describe('what an updated agent logs about a pause', () => {
+  afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); __resetBlockingIntervalLog(); });
+
+  // From the updated settings through the recorder to the line in the server's log.
+  const linesAfterUpdate = (own: { blockingDiagnosis?: boolean }) => {
+    const config: { monitoring: { blockingDiagnosis?: boolean } } = { monitoring: { ...own } };
+    applyDefaults(config, getMigrationDefaults('managed-project'));
+    vi.useFakeTimers();
+    let mono = 0;
+    __setBlockingClocks(() => mono, () => Date.now());
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    configureBlockingIntervalLog({ enabled: config.monitoring.blockingDiagnosis === true, log: () => undefined });
+    const detector = new SleepWakeDetector({ checkIntervalMs: 1000, driftThresholdMs: 5000, loadAvgProvider: () => [0, 0, 0] });
+    detector.start();
+    vi.advanceTimersByTime(1000);
+    const call = blockingStart('git-local', 'invented step');
+    mono += 9_000;
+    blockingEnd(call, 'ok');
+    vi.setSystemTime(Date.now() + 9_000);
+    vi.advanceTimersByTime(1000);
+    detector.stop();
+    return warn.mock.calls.map(([line]) => String(line)).filter(line => line.includes('gap diagnosis'));
+  };
+
+  it('names the measured step behind a pause without any setting', () => {
+    expect(linesAfterUpdate({})).toEqual([expect.stringContaining('git-local:invented step')]);
+  });
+
+  it('stays silent where the owner switched it off', () => {
+    expect(linesAfterUpdate({ blockingDiagnosis: false })).toEqual([]);
   });
 });

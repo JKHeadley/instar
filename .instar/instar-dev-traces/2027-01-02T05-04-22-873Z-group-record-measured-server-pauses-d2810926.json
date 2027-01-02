@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-record-measured-server-pauses",
+  "sessionId": "3b7c17aa-67f4-4a35-acb6-dfc23bcfbf58",
+  "timestamp": "2027-01-02T05:04:22.873Z",
+  "artifactPath": "upgrades/side-effects/group-record-measured-server-pauses.md",
+  "artifactSha256": "fb6772ee48f71c24d692ceaeeeaf9dcd9af0e129eb3fb92b99a2f170ba79b29e",
+  "specPath": "docs/specs/lease-git-off-event-loop.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/config/ConfigDefaults.ts",
+    "src/core/BlockingIntervalLog.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/data/awareness/gap-diagnosis.md",
+    "src/data/feature-ladders.json",
+    "tests/e2e/sleep-wake-telemetry-lifecycle.test.ts",
+    "tests/unit/blocking-interval-log.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "This updates the rollout policy for an existing diagnostic and its approved tier two specification.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "00e7ef7642b6de4fe4d17e05a499168f52fa1ddda7ef9128eb451065613dd04a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T05:04:23.537Z"
+  }
+}
