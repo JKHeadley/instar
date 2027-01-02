@@ -20155,7 +20155,6 @@ export async function startServer(options: StartOptions): Promise<void> {
       turnFinishedCloseoutChecks?: number;
       aggregateByTopic?: boolean;
       userOutputEnabled?: boolean;
-      maxUserOutputPerSweep?: number;
     };
     const sharedLlmQueue = new SharedLlmQueueCls({
       maxConcurrent: 3,
@@ -21699,13 +21698,6 @@ export async function startServer(options: StartOptions): Promise<void> {
           const escRawCfg = ((config as { monitoring?: { promiseBeacon?: { escalation?: Record<string, unknown> } } })
             .monitoring?.promiseBeacon?.escalation) ?? {};
           const escEnabled = resolveDevAgentGate(escRawCfg.enabled as boolean | undefined, config);
-          // ── C1+C2 "The Agent Carries the Loop" rollout (spec §4.8) ────────
-          // Dark-on-fleet / live-in-dryRun-on-dev via the developmentAgent gate;
-          // dryRun defaults true (the dark→live promotion is the operator's flip).
-          const aoftRawCfg = ((config as { commitments?: { agentOwnedFollowthrough?: Record<string, unknown> } })
-            .commitments?.agentOwnedFollowthrough) ?? {};
-          const aoftEnabled = resolveDevAgentGate(aoftRawCfg.enabled as boolean | undefined, config);
-          const aoftDryRun = aoftRawCfg.dryRun !== false;
           // I14 — spawn-surface idempotency: a duplicate revive for the SAME
           // attemptId (within the window) is a no-op, so a beacon-side marker
           // loss or a crash between persist and spawn cannot double-spawn.
@@ -21874,35 +21866,11 @@ export async function startServer(options: StartOptions): Promise<void> {
             // opted back in. Missing config is OFF, including on existing agents
             // before add-missing migration persists the new default.
             userOutputEnabled: promiseBeaconCfg.userOutputEnabled === true,
-            // CMT-2821: cap on user-facing items per sweep (beacon default 3).
-            maxUserOutputPerSweep: promiseBeaconCfg.maxUserOutputPerSweep,
             // B2 turn-finished detection — "is the session still generating now?"
             looksActivelyWorking: (frame: string, name: string) =>
               _beaconLooksGeneratingNow(frame, sessionManager.frameworkForSession(name)),
-            // ── C1+C2 "The Agent Carries the Loop" (§4.2/§4.4/§4.5/§4.8) ──
-            agentOwnedFollowthrough: () => ({ enabled: aoftEnabled, dryRun: aoftDryRun }),
-            externalBlockWindowMs: aoftRawCfg.externalBlockWindowMs as number | undefined,
-            externalBlockCeilingMs: aoftRawCfg.externalBlockCeilingMs as number | undefined,
-            externalBlockSweepMs: aoftRawCfg.externalBlockSweepMs as number | undefined,
-            holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true),
+            waitMachineId: () => _meshSelfId,
           });
-          // The aoft.* events have no other reader: keep them, with no message text (ids and reason codes only).
-          for (const [event, kind] of [
-            ['aoft.would-suppress', 'fired'], ['aoft.suppressed', 'fired'],
-            ['aoft.would-reroute-terminal', 'fired'], ['aoft.terminal-rerouted', 'fired'],
-            ['aoft.would-deadletter-external', 'fired'], ['aoft.deadlettered-external', 'fired'],
-            ['aoft.external-block-recorded-internal', 'held'],
-            ['aoft.graveyard-reconciled', 'fired'],
-            ['aoft.beacon-id-leak', 'error'],
-          ] as const) {
-            promiseBeacon.on(event, (e: { id?: string; topicId?: number | null; kind?: string; reason?: string; closed?: number; wouldClose?: number; dryRun?: boolean; terms?: unknown[] }) => {
-              featureEvidence.record('commitments.agentOwnedFollowthrough', {
-                kind,
-                reason: event.replace('aoft.', '') + (e?.reason ? `: ${e.reason}` : ''),
-                context: { commitmentId: e?.id ?? null, topicId: e?.topicId ?? null, sendKind: e?.kind ?? null, dryRun: event.includes('would-') || e?.dryRun === true, closed: e?.closed ?? null, wouldClose: e?.wouldClose ?? null, leakedTerms: Array.isArray(e?.terms) ? e.terms.length : null },
-              });
-            });
-          }
           promiseBeacon.start();
           sleepBeacon = promiseBeacon;
           (globalThis as Record<string, unknown>).__instarPromiseBeacon = promiseBeacon;

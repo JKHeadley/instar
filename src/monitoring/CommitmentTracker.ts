@@ -175,25 +175,12 @@ export interface Commitment {
   /**
    * For owner:'agent', blockedOn:'external': the last observable dependency-probe
    * recorded by the agent's own session (via POST /commitments/:id/probe). A
-   * fresh probe resets the external-block staleness window (§4.4); it never
-   * resets the absolute lifetime ceiling. Observation Needs Structure — the
-   * refused-without-it artifact that makes "monitoring" falsifiable.
+   * fresh probe postpones the next internal reminder by a day.
    */
   lastProbe?: { at: string; checked: string; readinessSignal: string };
-  /**
-   * Set when the external-block staleness governor (§4.4) has dead-lettered this
-   * commitment (raised the ONE operator Attention item). Dedupes the dead-letter
-   * so it fires once per stale episode. Cleared by a fresh recordProbe (a renewed
-   * genuine wait re-arms the governor).
-   */
-  externalBlockDeadLetteredAt?: string;
-  /**
-   * Names a newer commitment that supersedes this one. Objective close-evidence
-   * for the §4.5 graveyard reconciler: when the named superseder reaches a
-   * terminal-success status, this commitment is auto-closed as superseded (a
-   * disposition with evidence — NOT an "abandoned" auto-close). Settable at
-   * record() or via the guarded transition route.
-   */
+  /** Time the conversation last accepted a reminder, independent of actual probes. */
+  externalWaitHandedAt?: string;
+  /** A replacement reference alone never closes a promise. */
   supersededBy?: string;
   /** CMT-1132: exempts this row from both auto-expiry branches until cleared. */
   autoExpiryHold?: AutoExpiryHold;
@@ -1388,8 +1375,7 @@ export class CommitmentTracker extends EventEmitter {
    * dependency-probe on an owner:'agent', blockedOn:'external' commitment. The
    * agent's own session calls this (via POST /commitments/:id/probe) when it
    * checks the external dependency; a fresh probe RESETS the staleness window
-   * (but never the absolute lifetime ceiling). This is the "Observation Needs
-   * Structure" artifact that makes "monitoring" falsifiable. No-op (returns
+   * for a full day. No-op (returns
    * null) on a missing commitment, a terminal status, or a commitment that is
    * not currently an external-block — a probe only means something for the
    * state it governs.
@@ -1407,56 +1393,16 @@ export class CommitmentTracker extends EventEmitter {
     const updated = this.mutateSync(id, c => ({
       ...c,
       lastProbe: { at: new Date().toISOString(), checked, readinessSignal },
-      // A fresh probe re-arms the governor: clear any prior dead-letter mark so a
-      // future re-stale fires again (a renewed genuine wait, not a stuck one).
-      externalBlockDeadLetteredAt: undefined,
     }));
     this.emit('probe-recorded', updated);
     return updated;
   }
 
-  /**
-   * C1+C2 §4.5 — evidence-gated graveyard reconciler. Auto-closes a pending
-   * commitment ONLY on objective evidence: its `supersededBy` names a commitment
-   * that has reached a terminal-SUCCESS status (verified | delivered). It NEVER
-   * closes a row that merely looks stale — "abandoned" is never an auto-close
-   * (CMT-1101 scar); evidence-less stale rows route to agent-drive / surface via
-   * the give-up + the external-block governor. Bounded by maxClosesPerPass;
-   * dryRun computes the close set without mutating. Each close writes a
-   * disposition-evidence resolution. (Verification-method passes are handled by
-   * the continuous verify() sweep, not here — this adds the supersession
-   * evidence type + the bounded, dry-run-able, feature/lease-gated drain.)
-   */
-  reconcileGraveyard(opts: { maxClosesPerPass?: number; dryRun?: boolean } = {}): {
-    closed: string[];
-    wouldClose: string[];
-    scanned: number;
-  } {
-    const max = opts.maxClosesPerPass ?? 25;
-    const dryRun = opts.dryRun ?? false;
-    const TERMINAL_SUCCESS = new Set<CommitmentStatus>(['verified', 'delivered']);
-    const closed: string[] = [];
-    const wouldClose: string[] = [];
-    let scanned = 0;
-    for (const c of this.getActive()) {
-      if (closed.length >= max || wouldClose.length >= max) break;
-      if (c.status !== 'pending') continue;
-      if (!c.supersededBy) continue; // no objective evidence → NEVER auto-close
-      scanned++;
-      const superseder = this.store.commitments.find(s => s.id === c.supersededBy);
-      if (!superseder || !TERMINAL_SUCCESS.has(superseder.status)) continue; // evidence not present yet
-      if (dryRun) { wouldClose.push(c.id); continue; }
-      this.mutateSync(c.id, prev => ({
-        ...prev,
-        status: 'withdrawn' as CommitmentStatus,
-        resolvedAt: new Date().toISOString(),
-        resolution: `superseded-by-${c.supersededBy} (auto-reconciled: superseder is ${superseder.status})`,
-      }));
-      closed.push(c.id);
-      this.emit('graveyard-reconciled', { id: c.id, supersededBy: c.supersededBy, superseder: superseder.id });
-    }
-    return { closed, wouldClose, scanned };
-  }
+  /** Counts against the pickup budget from start admission through receipt persistence. */
+  externalStartPending = false;
+  /** Wired by the same server that owns check-in pickup and stop checks. */
+  handOffExternalWait?: (row: Commitment, brief: string, stillDue: () => boolean) =>
+    Promise<'started' | 'submitted' | false>;
 
   // ── Promise review + priority (docs/specs/promise-review-and-priority.md) ──
 
@@ -1596,7 +1542,7 @@ export class CommitmentTracker extends EventEmitter {
     }
     // An order's state comes from its own history, so it is given again, not reopened here.
     if (endedByTime && existing.order) return { ok: false, error: 'reopen-order' };
-    // A card superseded it: the graveyard reconciler would re-close it, and the card owns the work.
+    // A card superseded it: the card owns the work.
     if (existing.supersededBy && !existing.reviewSetSupersededBy) {
       return { ok: false, error: 'reopen-superseded' };
     }
@@ -1646,8 +1592,7 @@ export class CommitmentTracker extends EventEmitter {
       reopenReason: why,
       reopenCount: (c.reopenCount ?? 0) + 1,
       lastReviewedAt: at,
-      // The review wrote supersededBy; left in place the graveyard reconciler
-      // would silently re-close the reopened row. Undo means undo.
+      // Undo the replacement link written by the review.
       ...(c.reviewSetSupersededBy ? { supersededBy: undefined, reviewSetSupersededBy: undefined } : {}),
       evidenceRef: undefined,
       evidenceRefResolved: undefined,

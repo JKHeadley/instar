@@ -278,15 +278,16 @@ describe('PromiseBeacon — topic aggregation', () => {
     beacon.stop();
   });
 
-  it('rechecks owner visibility before flush so an agent-owned representative cannot suppress user-owned siblings', async () => {
+  it('keeps both updates in one opted-in batch after an ownership change', async () => {
     const lead = record(tracker, 'lead');
     const ownerChanges = record(tracker, 'becomes-agent-owned');
     const staysVisible = record(tracker, 'stays-user-owned');
     for (const commitment of [lead, ownerChanges, staysVisible]) {
       await tracker.mutate(commitment.id, previous => ({ ...previous, owner: 'user' }));
     }
+    const retired = { agentOwnedFollowthrough: () => ({ enabled: true, dryRun: false }) };
     const beacon = new PromiseBeacon({
-      userOutputEnabled: true,
+      ...retired, userOutputEnabled: true,
       stateDir: dir,
       commitmentTracker: tracker,
       llmQueue: new LlmQueue({ maxDailyCents: 100 }),
@@ -296,7 +297,6 @@ describe('PromiseBeacon — topic aggregation', () => {
       isSessionAlive: () => true,
       sendMessage: async (topicId, text) => { sent.push({ topicId, text }); },
       generateStatusLine: async promise => `news for ${promise}`,
-      agentOwnedFollowthrough: () => ({ enabled: true, dryRun: false }),
       minCadenceMs: 1,
       now: () => now,
     });
@@ -313,8 +313,7 @@ describe('PromiseBeacon — topic aggregation', () => {
 
     expect(sent).toHaveLength(2);
     expect(sent[1].text).toContain('news for promise stays-user-owned');
-    expect(sent[1].text).not.toContain('news for promise becomes-agent-owned');
-    expect(sent[1].text).not.toContain('promise becomes-agent-owned');
+    expect(sent[1].text).toContain('news for promise becomes-agent-owned');
     beacon.stop();
   });
 });

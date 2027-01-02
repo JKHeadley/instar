@@ -4218,13 +4218,6 @@ export interface InstarConfig {
       highRereviewAfterDays?: number;
       reopenWindowDays?: number;
     };
-    agentOwnedFollowthrough?: {
-      enabled?: boolean;
-      dryRun?: boolean;
-      externalBlockWindowMs?: number;
-      externalBlockCeilingMs?: number;
-      externalBlockSweepMs?: number;
-    };
   };
   evolutionActions?: {
     autoExpiry?: EvolutionManagerConfig['autoExpiry'];

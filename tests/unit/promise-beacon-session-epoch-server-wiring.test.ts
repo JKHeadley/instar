@@ -29,7 +29,7 @@ describe('server-boot wiring: PromiseBeacon session epoch (CMT-2821)', () => {
     const ctor = src.slice(start, end);
     expect(ctor).toContain('getSessionEpoch: (name) => sessionEpochForName(name)');
     expect(ctor).toContain('legacyEpochViolation: false');
-    expect(ctor).toContain('maxUserOutputPerSweep: promiseBeaconCfg.maxUserOutputPerSweep');
+    expect(ctor).toContain('waitMachineId: () => _meshSelfId');
   });
 
   it('stamps sessionEpoch at commitment creation through the tracker resolver', () => {
