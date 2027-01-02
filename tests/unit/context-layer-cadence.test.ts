@@ -10,12 +10,18 @@ import path from 'node:path';
 import { TopicLayerBudget, tickDue, tickInterval, buildTickDigest, readTranscriptTail, TICK_MAX_CHARS, DEFAULT_TICK_BASE_MS } from '../../src/monitoring/contextLayers/layerCadence.js';
 import { projectAwareness, phasePresent, layerFreshness } from '../../src/monitoring/contextLayers/layerProjection.js';
 import { wireLayerCapture } from '../../src/monitoring/contextLayers/layerCaptureWiring.js';
-import { LayerTicker, dropLockWindows } from '../../src/monitoring/contextLayers/layerTicker.js';
+import { LayerTicker, dropLockWindows, DEFAULT_SILENCE_MS, type LayerSilenceEvent } from '../../src/monitoring/contextLayers/layerTicker.js';
 import { LayerStore } from '../../src/monitoring/contextLayers/LayerStore.js';
 import { renderTopicIntentBriefing } from '../../src/core/TopicIntentBriefing.js';
 import { phaseBoundaryFrom } from '../../src/monitoring/contextLayers/h3Builder.js';
 import type { TopicAwarenessState } from '../../src/core/TopicAwareness.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { captureTurn } from '../../src/core/TopicIntentCapture.js';
+import { FeatureEvidenceLog, featureEvidence, type FeatureEvidenceRow } from '../../src/monitoring/FeatureEvidenceLog.js';
+import { buildContextLayers, CONTEXT_LAYERS_FEATURE_ID } from '../../src/monitoring/contextLayers/contextLayersBoot.js';
+import { TopicIntentStore } from '../../src/core/TopicIntent.js';
+import { TopicIntentExtractor, createLlmExtractFn } from '../../src/core/TopicIntentExtractor.js';
+import { LlmQueueAdmissionError } from '../../src/monitoring/LlmQueue.js';
 
 const OP = 'tests/unit/context-layer-cadence.test.ts';
 const dirs: string[] = [];
@@ -306,6 +312,188 @@ describe('LayerTicker', () => {
     await ticker.pass();
     expect(ticker.status().passes).toBe(3);
   });
+
+  it('an exhausted allowance records one error after an hour and one held row when notes resume', async () => {
+    const f = transcript(tmp(), 1);
+    const start = Date.UTC(2025, 3, 14, 8, 0, 0);
+    let now = start;
+    const events: LayerSilenceEvent[] = [];
+    const budget = new TopicLayerBudget({ limits: () => ({ perTopicDailyInputTokens: 20_000, componentDailyInputTokens: 40_000 }), now: () => now });
+    expect(budget.admit('501', 16_500)).toEqual({ ok: true });
+    const ticker = new LayerTicker({
+      sessions: () => [{ topicId: 501, sessionKey: 'maple', transcriptPath: f, tmuxSession: 'maple-pane' }],
+      midTurn: () => false, budget, now: () => now, baseMs: 60_000,
+      onSilence: (e) => events.push(e),
+      ingest: async () => 'updated' as const,
+    });
+    await ticker.pass();
+    fs.appendFileSync(f, JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'pruned branches' }] } }) + '\n');
+    now = start + 180_000;
+    await ticker.pass();
+    expect(ticker.status()).toMatchObject({ ticks: 1, updated: 1, lastNoteAt: start + 180_000, silentSince: null });
+    fs.appendFileSync(f, JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'watered beds' }] } }) + '\n');
+    const exhaustedAt = start + 450_000;
+    now = exhaustedAt;
+    await ticker.pass();
+    expect(ticker.status().skipped.budget).toBe(1);
+    expect(events).toEqual([]);
+    now = exhaustedAt + DEFAULT_SILENCE_MS;
+    await ticker.pass();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ kind: 'started', evidenceKind: 'error', line: expect.stringContaining('no call was answered'), since: exhaustedAt, lastNoteAt: start + 180_000 });
+    expect(ticker.status().silentSince).toBe(exhaustedAt);
+    now = exhaustedAt + 86_400_001;
+    await ticker.pass();
+    expect(ticker.status()).toMatchObject({ updated: 2, silentSince: null });
+    expect(events[1].evidenceKind).toBe('held');
+    expect(events.map((e) => e.kind)).toEqual(['started', 'ended']);
+  });
+
+  it('a quiet night without transcript growth emits no silence line', async () => {
+    const f = transcript(tmp(), 1);
+    const start = Date.UTC(2025, 3, 14, 22, 0, 0);
+    let now = start;
+    const events: LayerSilenceEvent[] = [];
+    const ticker = new LayerTicker({
+      sessions: () => [{ topicId: 502, sessionKey: 'willow', transcriptPath: f, tmuxSession: 'willow-pane' }],
+      midTurn: () => false, budget: new TopicLayerBudget({ now: () => now }), now: () => now, baseMs: 60_000,
+      onSilence: (e) => events.push(e),
+      ingest: async () => 'updated' as const,
+    });
+    await ticker.pass();
+    fs.appendFileSync(f, JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'locked shed' }] } }) + '\n');
+    now = start + 10 * 60_000;
+    await ticker.pass();
+    expect(ticker.status().updated).toBe(1);
+    for (let h = 1; h <= 8; h++) {
+      now = start + h * 3_600_000;
+      await ticker.pass();
+    }
+    expect(events).toEqual([]);
+    expect(ticker.status().silentSince).toBeNull();
+  });
+
+  it('a restricted conversation is never named in the silence line', async () => {
+    const f = transcript(tmp(), 1);
+    const start = Date.UTC(2025, 3, 14, 10, 0, 0);
+    let now = start;
+    let outcome: 'failed' | 'updated' = 'failed';
+    const events: LayerSilenceEvent[] = [];
+    const ticker = new LayerTicker({
+      sessions: () => [{ topicId: 91234, sessionKey: 'hidden-room-key', transcriptPath: f, tmuxSession: 'hidden-room-chat' }],
+      midTurn: () => false, budget: new TopicLayerBudget({ now: () => now }), now: () => now, baseMs: 60_000,
+      onSilence: (e) => events.push(e),
+      ingest: async () => outcome,
+    });
+    await ticker.pass();
+    fs.appendFileSync(f, JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'sorted seeds' }] } }) + '\n');
+    now = start + 10 * 60_000;
+    await ticker.pass();
+    now = start + 70 * 60_000;
+    await ticker.pass();
+    outcome = 'updated';
+    now = start + 80 * 60_000;
+    await ticker.pass();
+    expect(events.map((e) => e.kind)).toEqual(['started', 'ended']);
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain('91234');
+    expect(serialized).not.toContain('hidden-room-key');
+    expect(serialized).not.toContain('hidden-room-chat');
+    expect(serialized).not.toContain(path.basename(f));
+  });
+
+  it('two hours of silence emit one line, not two, and one line when notes resume', async () => {
+    const f = transcript(tmp(), 1);
+    const start = Date.UTC(2025, 3, 14, 11, 0, 0);
+    let now = start;
+    let outcome: 'failed' | 'updated' = 'failed';
+    const events: LayerSilenceEvent[] = [];
+    const ticker = new LayerTicker({
+      sessions: () => [{ topicId: 504, sessionKey: 'alder', transcriptPath: f, tmuxSession: 'alder-pane' }],
+      midTurn: () => false, budget: new TopicLayerBudget({ now: () => now }), now: () => now, baseMs: 60_000,
+      onSilence: (e) => events.push(e),
+      ingest: async () => outcome,
+    });
+    await ticker.pass();
+    fs.appendFileSync(f, JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'stacked wood' }] } }) + '\n');
+    now = start + 10 * 60_000;
+    await ticker.pass();
+    for (const mins of [70, 100, 130, 160]) {
+      now = start + mins * 60_000;
+      await ticker.pass();
+    }
+    expect(events).toHaveLength(1);
+    expect(events[0].kind).toBe('started');
+    outcome = 'updated';
+    now = start + 190 * 60_000;
+    await ticker.pass();
+    expect(events.map((e) => e.kind)).toEqual(['started', 'ended']);
+    expect(ticker.status().silentSince).toBeNull();
+  });
+
+  it('a restart in the middle emits no false silence and never counts from epoch zero', async () => {
+    const f = transcript(tmp(), 1);
+    const start = Date.UTC(2025, 3, 14, 8, 0, 0);
+    let now = start;
+    let outcome: 'updated' | 'failed' = 'updated';
+    const firstEvents: LayerSilenceEvent[] = [];
+    const first = new LayerTicker({
+      sessions: () => [{ topicId: 505, sessionKey: 'cedar', transcriptPath: f, tmuxSession: 'cedar-pane' }],
+      midTurn: () => false, budget: new TopicLayerBudget({ now: () => now }), now: () => now, baseMs: 60_000,
+      onSilence: (e) => firstEvents.push(e),
+      ingest: async () => outcome,
+    });
+    await first.pass();
+    fs.appendFileSync(f, JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'initial note' }] } }) + '\n');
+    now = start + 5 * 60_000;
+    await first.pass();
+    const noteAt = first.status().lastNoteAt!;
+    expect(noteAt).toBe(start + 5 * 60_000);
+    outcome = 'failed';
+    fs.appendFileSync(f, JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'before restart' }] } }) + '\n');
+    now = start + 45 * 60_000;
+    await first.pass();
+    expect(firstEvents).toEqual([]);
+    const secondEvents: LayerSilenceEvent[] = [];
+    const second = new LayerTicker({
+      sessions: () => [{ topicId: 505, sessionKey: 'cedar', transcriptPath: f, tmuxSession: 'cedar-pane' }],
+      midTurn: () => false, budget: new TopicLayerBudget({ now: () => now }), now: () => now, baseMs: 60_000,
+      initialLastNoteAt: noteAt,
+      onSilence: (e) => secondEvents.push(e),
+      ingest: async () => 'failed' as const,
+    });
+    now = start + 46 * 60_000;
+    await second.pass();
+    fs.appendFileSync(f, JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'after restart' }] } }) + '\n');
+    const growAt = start + 50 * 60_000;
+    now = growAt;
+    await second.pass();
+    now = start + 70 * 60_000;
+    await second.pass();
+    expect(secondEvents).toEqual([]);
+    expect(second.status().silentSince).toBeNull();
+    now = growAt + DEFAULT_SILENCE_MS;
+    await second.pass();
+    expect(secondEvents).toHaveLength(1);
+    expect(secondEvents[0]).toMatchObject({ kind: 'started', since: growAt, lastNoteAt: noteAt });
+    const coldEvents: LayerSilenceEvent[] = [];
+    let coldNow = start;
+    const cold = new LayerTicker({
+      sessions: () => [{ topicId: 506, sessionKey: 'larch', transcriptPath: f, tmuxSession: 'larch-pane' }],
+      midTurn: () => false, budget: new TopicLayerBudget({ now: () => coldNow }), now: () => coldNow, baseMs: 60_000,
+      initialLastNoteAt: null,
+      onSilence: (e) => coldEvents.push(e),
+      ingest: async () => 'failed' as const,
+    });
+    await cold.pass();
+    fs.appendFileSync(f, JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'cold start' }] } }) + '\n');
+    coldNow = start + 5 * 60_000;
+    await cold.pass();
+    coldNow = start + 30 * 60_000;
+    await cold.pass();
+    expect(coldEvents).toEqual([]);
+    expect(cold.status().silentSince).toBeNull();
+  });
 });
 
 describe('briefing freshness stamp', () => {
@@ -445,4 +633,131 @@ it('a Codex session with only its resident helper reaches the extractor through 
     expect(fed[0]).toContain('seedlings counted');
     expect(live.ticker.status()).toMatchObject({ ticks: 1, codexSkipped: 0 });
   } finally { live.stop(); clock.mockRestore(); }
+});
+
+it('a refused tick through startTicker returns failed without consuming growth, and retries on the next due pass', async () => {
+  const home = tmp();
+  const stateDir = tmp();
+  const intentDir = tmp();
+  const dir = path.join(home, 'sessions', '2025', '05', '12');
+  fs.mkdirSync(dir, { recursive: true });
+  const id = '019cf121-2222-7000-8888-222222222221';
+  const rollout = path.join(dir, 'rollout-2025-05-12T00-00-00-' + id + '.jsonl');
+  fs.writeFileSync(rollout, '');
+  let now = Date.UTC(2025, 4, 12, 9, 0, 0);
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+  const layers = buildContextLayers({ stateDir, now: () => now });
+  const intentStore = new TopicIntentStore(intentDir);
+  let calls = 0;
+  const extractor = new TopicIntentExtractor(intentStore, createLlmExtractFn({
+    async evaluate() {
+      calls++;
+      if (calls === 1) throw new LlmQueueAdmissionError('component-budget', 'component ceiling reached', 'budget');
+      return '[]';
+    },
+  }));
+  const capture = wireLayerCapture({
+    machine: 'bench',
+    projectDir: home,
+    store: intentStore,
+    layers,
+    sessions: {
+      listRunningSessions: () => [{ tmuxSession: 'orchard-tick', framework: 'codex-cli', claudeSessionId: id, telegramTopicId: 6105 }],
+      getCodexMoveRollout: () => rollout,
+      checkSessionWorkState: async () => 'idle',
+    },
+  });
+  const live = capture.startTicker({ store: intentStore, extractor, now: () => now }, { baseMs: 1_000 });
+  try {
+    await live.ticker.pass();
+    fs.appendFileSync(rollout, responseItem('custom_tool_call_output', { output: 'checked roof ridge' }) + '\n');
+    now += 1_500;
+    await live.ticker.pass();
+    expect(calls).toBe(1);
+    expect(live.ticker.status()).toMatchObject({ ticks: 0, failed: 1 });
+    expect(layers.spend.byDay(7)[0].tick).toMatchObject({
+      attempts: 1,
+      calls: 0,
+      refused: 1,
+      refusedByKind: { 'component-budget': 1 },
+    });
+    // No new transcript bytes: the unconsumed growth retries once the interval passes.
+    now += 1_500;
+    await live.ticker.pass();
+    expect(calls).toBe(2);
+    expect(live.ticker.status()).toMatchObject({ ticks: 1, failed: 1 });
+    expect(layers.spend.byDay(7)[0].tick).toMatchObject({
+      attempts: 2,
+      calls: 1,
+      refused: 1,
+      refusedByKind: { 'component-budget': 1 },
+    });
+  } finally {
+    live.stop();
+    clock.mockRestore();
+  }
+});
+
+async function silenceRows(refuseTurn: boolean) {
+  const home = tmp();
+  const dir = path.join(home, 'sessions', '2025', '05', '12');
+  fs.mkdirSync(dir, { recursive: true });
+  const id = '019cf121-3333-7000-8888-333333333331';
+  const rollout = path.join(dir, 'rollout-2025-05-12T00-00-00-' + id + '.jsonl');
+  fs.writeFileSync(rollout, '');
+  let now = Date.UTC(2025, 4, 12, 9);
+  const log = new FeatureEvidenceLog({ projectDir: home, machine: 'bench', instarVersion: 'test', now: () => now });
+  const store = new TopicIntentStore(tmp());
+  const layers = buildContextLayers({ stateDir: tmp(), now: () => now });
+  const capture = wireLayerCapture({
+    machine: 'bench', projectDir: home, layers, store,
+    sessions: {
+      listRunningSessions: () => [{ tmuxSession: 'private-orchard', framework: 'codex-cli', claudeSessionId: id, telegramTopicId: 72 }],
+      getCodexMoveRollout: () => rollout,
+      checkSessionWorkState: async () => 'idle',
+    },
+  });
+  const extractor = new TopicIntentExtractor(store, createLlmExtractFn({ async evaluate() { return '[]'; } }));
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+  const sink = vi.spyOn(featureEvidence, 'record').mockImplementation(log.record.bind(log));
+  const live = capture.startTicker({ store, extractor, now: () => now }, { baseMs: 1_000 });
+  try {
+    await live.ticker.pass();
+    for (let i = 0; i < 3; i++) {
+      now += i === 0 ? 2_000 : 30 * 60_000;
+      fs.appendFileSync(rollout, responseItem('custom_tool_call_output', { output: 'inspected row ' + i }) + '\n');
+      await live.ticker.pass();
+      if (i === 0) {
+        await captureTurn({
+          store, ...capture.captureDeps, now: () => now,
+          extractor: refuseTurn ? new TopicIntentExtractor(store, createLlmExtractFn(undefined)) : extractor,
+        }, { topicId: 72, messageId: '17', fromUser: true, timestamp: now, text: 'We chose to plant pears along the fence.' });
+      }
+    }
+    live.ticker.noteTopicUpdate(72);
+    if (!fs.existsSync(log.filePath)) return [];
+    return fs.readFileSync(log.filePath, 'utf8').trim().split('\n')
+      .map((line): FeatureEvidenceRow => JSON.parse(line))
+      .filter((row) => row.featureId === CONTEXT_LAYERS_FEATURE_ID && row.context?.silence);
+  } finally {
+    live.stop();
+    sink.mockRestore();
+    clock.mockRestore();
+  }
+}
+
+it('records held evidence when every tick and turn was answered without a change', async () => {
+  const rows = await silenceRows(false);
+  expect(rows.map((row) => row.kind)).toEqual(['held', 'held']);
+  expect(rows[0].reason).toContain('4 calls answered without a change');
+  expect(rows[1].context?.silence).toBe('ended');
+  expect(JSON.stringify(rows)).not.toContain('private-orchard');
+});
+
+it('records error evidence for a refused turn among answered ticks and held evidence on recovery', async () => {
+  const rows = await silenceRows(true);
+  expect(rows.map((row) => row.kind)).toEqual(['error', 'held']);
+  expect(rows[0].reason).toContain('3 calls answered without a change');
+  expect(rows[0].reason).toContain('1 attempt refused');
+  expect(rows[1].context?.silence).toBe('ended');
 });

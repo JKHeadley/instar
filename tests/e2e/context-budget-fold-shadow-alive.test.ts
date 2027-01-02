@@ -23,6 +23,10 @@ import type { ShadowRunnerDeps, LiveTopicSession } from '../../src/monitoring/fo
 import { buildFoldCoordinator } from '../../src/monitoring/foldCoordinatorBoot.js';
 import { FoldRecordStore } from '../../src/monitoring/FoldCoordinator.js';
 import { LayerStore, rowRefFor, type LayerMeta } from '../../src/monitoring/contextLayers/LayerStore.js';
+import { buildContextLayers } from '../../src/monitoring/contextLayers/contextLayersBoot.js';
+import { TopicLayerBudget } from '../../src/monitoring/contextLayers/layerCadence.js';
+import { LayerTicker, DEFAULT_SILENCE_MS } from '../../src/monitoring/contextLayers/layerTicker.js';
+import { computeContextBudgetMetrics } from '../../src/monitoring/contextBudgetMetrics.js';
 import { foldMarkerPath, listFoldMarkers } from '../../src/monitoring/foldMarker.js';
 import { listStagedFoldPackets } from '../../src/monitoring/foldPacket.js';
 import { foldAnswersFile, readShadowFolds, summarizeShadowFolds } from '../../src/monitoring/foldShadowLog.js';
@@ -193,5 +197,46 @@ describe('the shadow fold runner on the production trigger path', () => {
     const ticker = src.indexOf('_layerTicker = layerWiring.startTicker(');
     expect(ticker).toBeGreaterThan(0);
     expect(src.slice(ticker, ticker + 900)).toContain('lockWindows: (topicId) => readLockWindowsForTicker(config.stateDir, String(topicId))');
+  });
+
+  it('readout reports refused call kinds, last note time, and active silence without naming a conversation', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'readout-')); dirs.push(root);
+    const stateDir = path.join(root, '.instar');
+    fs.mkdirSync(stateDir);
+    let now = Date.UTC(2025, 3, 14, 9, 0, 0);
+    const layers = buildContextLayers({ stateDir, now: () => now });
+    const transcriptFile = path.join(root, 'birch.jsonl');
+    fs.writeFileSync(transcriptFile, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash' }] } }) + '\n');
+    const firstNoteAt = now;
+    layers.spend.recordAttempt('turn', { called: true, updated: true, deferred: false, error: false });
+    layers.spend.recordAttempt('tick', { called: true, updated: false, deferred: false, error: false, refused: true, refusalKind: 'no-answer' });
+    let outcome: 'failed' | 'updated' = 'failed';
+    const ticker = new LayerTicker({
+      sessions: () => [{ topicId: 73456, sessionKey: 'birch-private-key', transcriptPath: transcriptFile, tmuxSession: 'birch-private' }],
+      midTurn: () => false,
+      budget: new TopicLayerBudget({ now: () => now }),
+      now: () => now,
+      baseMs: 60_000,
+      initialLastNoteAt: layers.spend.lastNoteAt(),
+      ingest: async () => outcome,
+    });
+    layers.attachTicker(ticker);
+    await ticker.pass();
+    fs.appendFileSync(transcriptFile, JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'mended fence' }] } }) + '\n');
+    const growAt = now + 5 * 60_000;
+    now = growAt;
+    await ticker.pass();
+    now = growAt + DEFAULT_SILENCE_MS;
+    await ticker.pass();
+    const silent = computeContextBudgetMetrics({ layers, stateDir, ledger: null, now: () => now });
+    expect(silent.extractorByDay[0].tick).toMatchObject({ attempts: 1, calls: 0, refused: 1, refusedByKind: { 'no-answer': 1 } });
+    expect(silent.layerUpdate).toMatchObject({ lastNoteAt: firstNoteAt, silentSince: growAt });
+    expect(JSON.stringify(silent.layerUpdate)).not.toMatch(/73456|birch-private/);
+    outcome = 'updated';
+    const resumedAt = now + 10 * 60_000;
+    now = resumedAt;
+    await ticker.pass();
+    const resumed = computeContextBudgetMetrics({ layers, stateDir, ledger: null, now: () => now });
+    expect(resumed.layerUpdate).toMatchObject({ lastNoteAt: resumedAt, silentSince: null });
   });
 });

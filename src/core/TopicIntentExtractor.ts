@@ -32,6 +32,25 @@ import {
   type TopicAwarenessState,
 } from './TopicAwareness.js';
 import type { IntelligenceProvider } from './types.js';
+import { LlmQueueAdmissionError, type LlmQueueAdmissionCode } from '../monitoring/LlmQueue.js';
+
+/** Closed list of refusal kinds reported when a model call returns without an answer. */
+export type ExtractRefusalKind = 'no-provider' | LlmQueueAdmissionCode | 'timeout' | 'error';
+
+const QUEUE_ADMISSION_CODES: ReadonlySet<LlmQueueAdmissionCode> = new Set<LlmQueueAdmissionCode>([
+  'daily-spend-cap',
+  'lane-reserve',
+  'component-budget',
+]);
+
+function classifyExtractRefusal(err: unknown): ExtractRefusalKind {
+  if (err instanceof LlmQueueAdmissionError && QUEUE_ADMISSION_CODES.has(err.code)) return err.code;
+  const name = err && typeof err === 'object' && 'name' in err && typeof (err as { name?: unknown }).name === 'string'
+    ? (err as { name: string }).name
+    : '';
+  if (/timeout/i.test(name)) return 'timeout';
+  return 'error';
+}
 
 /** Allowed proposition kinds an extractFn may propose (validated at translate). */
 const VALID_REF_KINDS: ReadonlySet<RefKind> = new Set<RefKind>(['fact', 'decision', 'method', 'audience', 'goal']);
@@ -76,6 +95,11 @@ export interface ExtractorInput {
    * extractor. The stub rides THIS call; it is never a second call.
    */
   referentCandidates?: ReferentCandidate[];
+  /**
+   * Optional per-call callback fired when `createLlmExtractFn` gets no answer
+   * (no provider, queue admission refusal, timeout, or provider error).
+   */
+  onRefused?: (kind: ExtractRefusalKind) => void;
 }
 
 /**
@@ -542,6 +566,9 @@ export function createLlmExtractFn(
   return async (input: ExtractorInput): Promise<SignalProposal[] | ExtractorAnalysis> => {
     if (!intelligence) {
       try { onDegrade?.('no-intelligence', input.topicId); } catch { /* metering best-effort */ }
+      try { input.onRefused?.('no-provider'); } catch {
+        // @silent-fallback-ok — a refusal observer cannot interrupt the existing empty result.
+      }
       return [];
     }
     const { systemPrompt, userPrompt, judged } = buildExtractorPrompt(input);
@@ -586,13 +613,17 @@ export function createLlmExtractFn(
           optionsPresented: ['new-ref', 'reref', 'affirm', 'contradict'],
         },
       });
-    } catch {
+    } catch (err) {
+      // @silent-fallback-ok — the degradation and refusal observers report this failed extraction.
       // network/timeout/provider failure / LlmQueue cap breach → degrade to no
       // capture for this turn (acceptance #4: cap breach degrades to a counter tick).
       // @llm-fallback-ok — extraction is advisory and never gates an action;
       // production wires onDegrade to a per-topic capture metric before this
       // fail-open result, so the provider failure is observable rather than silent.
       try { onDegrade?.('error', input.topicId); } catch { /* metering best-effort */ }
+      try { input.onRefused?.(classifyExtractRefusal(err)); } catch {
+        // @silent-fallback-ok — a refusal observer cannot interrupt the existing empty result.
+      }
       return [];
     }
     return wantsReferentStub(input) ? parseExtractorAnalysis(raw, { referentStub: true }) : parseExtractorAnalysis(raw);

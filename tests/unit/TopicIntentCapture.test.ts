@@ -33,6 +33,7 @@ import {
   runPreFilterCanary,
   createQueuedIntelligence,
   captureTurn,
+  captureTick,
   createCaptureLoop,
   TOPIC_INTENT_CAPTURE_COST_CENTS,
   MAX_PROMPT_REFS,
@@ -40,6 +41,9 @@ import {
   type CaptureLoopDeps,
 } from '../../src/core/TopicIntentCapture.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
+import { LlmQueueAdmissionError } from '../../src/monitoring/LlmQueue.js';
+import { buildContextLayers } from '../../src/monitoring/contextLayers/contextLayersBoot.js';
+import { wireLayerCapture } from '../../src/monitoring/contextLayers/layerCaptureWiring.js';
 
 let tempDir: string;
 let store: TopicIntentStore;
@@ -382,5 +386,125 @@ describe('bounded refs in the extraction prompt', () => {
     expect(selectPromptRefs(refs, 4).map(r => r.refId)).toEqual(['auth', 'tent-a', 'tent-b', 'new-obs']);
     expect(selectPromptRefs(refs, 10)).toBe(refs);
     expect(selectPromptRefs(refs, 0)).toEqual([]);
+  });
+});
+
+describe('refusal accounting through real layer wiring', () => {
+  const NOW = Date.UTC(2025, 4, 12, 9, 0, 0);
+
+  function wired(extractor: TopicIntentExtractor, over: Partial<CaptureLoopDeps> = {}) {
+    const layersDir = path.join(tempDir, 'layers');
+    fs.mkdirSync(layersDir, { recursive: true });
+    const layers = buildContextLayers({ stateDir: layersDir, now: () => NOW });
+    const wiring = wireLayerCapture({
+      layers,
+      store,
+      sessions: { listRunningSessions: () => [], checkSessionWorkState: async () => 'idle' },
+      machine: 'bench',
+      projectDir: tempDir,
+    });
+    const deps: CaptureLoopDeps = {
+      extractor,
+      store,
+      topicMemory: null,
+      ...wiring.captureDeps,
+      now: () => NOW,
+      ...over,
+    };
+    return { layers, deps };
+  }
+
+  it('captureTick with a queue admission error carries its code word and records refused 1, calls 0', async () => {
+    const provider: IntelligenceProvider = {
+      async evaluate() { throw new LlmQueueAdmissionError('daily-spend-cap', 'daily cap reached'); },
+    };
+    const extractor = new TopicIntentExtractor(store, createLlmExtractFn(provider));
+    const { layers, deps } = wired(extractor);
+
+    const outcome = await captureTick(deps, 6101, '[transcript-growth tick: 1 of 1 recent tool results sampled]\nchecked workshop tiles');
+
+    expect(outcome.status).toBe('captured');
+    expect(outcome.refusedKind).toBe('daily-spend-cap');
+    expect(layers.spend.byDay(7)[0].tick).toMatchObject({
+      attempts: 1,
+      calls: 0,
+      refused: 1,
+      refusedByKind: { 'daily-spend-cap': 1 },
+      deferred: 0,
+      errors: 0,
+    });
+  });
+
+  it('captureTurn with no provider carries no-provider and records refused 1, calls 0', async () => {
+    const extractor = new TopicIntentExtractor(store, createLlmExtractFn(undefined));
+    const { layers, deps } = wired(extractor);
+
+    const outcome = await captureTurn(deps, {
+      messageId: 'turn-no-prov',
+      topicId: 6102,
+      text: 'We chose cedar shingles for the north wall.',
+      fromUser: true,
+      timestamp: NOW,
+    });
+
+    expect(outcome.status).toBe('captured');
+    expect(outcome.refusedKind).toBe('no-provider');
+    expect(layers.spend.byDay(7)[0].turn).toMatchObject({
+      attempts: 1,
+      calls: 0,
+      refused: 1,
+      refusedByKind: { 'no-provider': 1 },
+      deferred: 0,
+      errors: 0,
+    });
+  });
+
+  it('an ordinary answer that changes no note counts as a call, not a refusal', async () => {
+    const provider: IntelligenceProvider = { async evaluate() { return '[]'; } };
+    const extractor = new TopicIntentExtractor(store, createLlmExtractFn(provider));
+    const { layers, deps } = wired(extractor);
+
+    const turnOut = await captureTurn(deps, {
+      messageId: 'turn-noop',
+      topicId: 6103,
+      text: 'We finished stacking the spare planks in the shed.',
+      fromUser: true,
+      timestamp: NOW,
+    });
+    const tickOut = await captureTick(deps, 6103, '[transcript-growth tick: 1 of 1 recent tool results sampled]\nstacked planks');
+
+    expect(turnOut.status).toBe('captured');
+    expect(turnOut.refusedKind).toBeUndefined();
+    expect(tickOut.status).toBe('captured');
+    expect(tickOut.refusedKind).toBeUndefined();
+    expect(layers.spend.byDay(7)[0].turn).toMatchObject({ attempts: 1, calls: 1, updated: 0, refused: 0, refusedByKind: {} });
+    expect(layers.spend.byDay(7)[0].tick).toMatchObject({ attempts: 1, calls: 1, updated: 0, refused: 0, refusedByKind: {} });
+  });
+
+  it('a deferred attempt counts under deferred only, and a degraded one under errors only', async () => {
+    const extractor = new TopicIntentExtractor(store, async () => { throw new Error('unexpected failure'); });
+    const { layers, deps } = wired(extractor);
+
+    const budgetOut = await captureTurn(
+      { ...deps, layerBudget: { admit: () => ({ ok: false, reason: 'topic-ceiling' }) } },
+      { messageId: 'turn-budget', topicId: 6104, text: 'Let us inspect the south gable next.', fromUser: true, timestamp: NOW },
+    );
+    const shedOut = await captureTick({ ...deps, shouldShed: () => true }, 6104, 'shed digest');
+    const degradedOut = await captureTurn(deps, {
+      messageId: 'turn-err',
+      topicId: 6104,
+      text: 'Replace the rusted hinge on the side door.',
+      fromUser: true,
+      timestamp: NOW,
+    });
+
+    expect(budgetOut.status).toBe('deferred-budget');
+    expect(budgetOut.refusedKind).toBeUndefined();
+    expect(shedOut.status).toBe('skipped-shed');
+    expect(shedOut.refusedKind).toBeUndefined();
+    expect(degradedOut.status).toBe('degraded');
+    expect(degradedOut.refusedKind).toBeUndefined();
+    expect(layers.spend.byDay(7)[0].turn).toMatchObject({ attempts: 2, calls: 0, deferred: 1, refused: 0, refusedByKind: {}, errors: 1 });
+    expect(layers.spend.byDay(7)[0].tick).toMatchObject({ attempts: 1, calls: 0, deferred: 1, refused: 0, refusedByKind: {}, errors: 0 });
   });
 });
