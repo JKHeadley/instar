@@ -16,7 +16,9 @@ import { TokenLedger, reworkKey } from '../../src/monitoring/TokenLedger.js';
 import { claudeTranscriptRoots } from '../../src/monitoring/claudeTranscriptRoots.js';
 import { costWeigh, reworkWithFreshness, computeContextBudgetMetrics, parseMetricsQuery, COST_WEIGHTS, POLLER_LAG_TOLERANCE_MS } from '../../src/monitoring/contextBudgetMetrics.js';
 import { buildContextLayers } from '../../src/monitoring/contextLayers/contextLayersBoot.js';
+import { TopicLayerBudget } from '../../src/monitoring/contextLayers/layerCadence.js';
 import { LayerSpendLog } from '../../src/monitoring/contextLayers/layerSpendLog.js';
+import { LayerTicker, DEFAULT_SILENCE_MS } from '../../src/monitoring/contextLayers/layerTicker.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import Database from 'better-sqlite3';
 
@@ -311,5 +313,70 @@ describe('context budget metrics — unit', () => {
     const empty = computeContextBudgetMetrics({ layers, stateDir: sd, ledger: l, now: () => now }, { topicId: 6262 });
     expect(empty.topics[0].cost).toEqual({ unavailable: 'no-session-in-window' });
     expect(empty.topics[0].rework).toEqual({ unavailable: 'no-session-in-window' });
+  });
+
+  it('layer spend log reads an old counter file without the new fields and counts refused calls by kind instead of as ordinary calls', () => {
+    const sd = tmp('cbm-old-');
+    const file = path.join(sd, 'spend.json');
+    fs.writeFileSync(file, JSON.stringify({
+      schema: 'layer-spend/1',
+      days: [{
+        day: '2025-04-14',
+        turn: { attempts: 3, calls: 2, updated: 1, deferred: 1, errors: 0, measuredCalls: 2, tokensIn: 900, tokensOut: 60, tokensCached: 0 },
+        tick: { attempts: 1, calls: 1, updated: 0, deferred: 0, errors: 0, measuredCalls: 1, tokensIn: 400, tokensOut: 20, tokensCached: 0 },
+      }],
+    }));
+    let now = Date.UTC(2025, 3, 14, 12, 0, 0);
+    const log = new LayerSpendLog({ file, now: () => now });
+    expect(log.lastNoteAt()).toBeNull();
+    expect(log.byDay(7)[0].turn).toMatchObject({ attempts: 3, calls: 2, updated: 1, refused: 0, refusedByKind: {} });
+    log.recordAttempt('tick', { called: true, updated: false, deferred: false, error: false, refused: true, refusalKind: 'quota-refused' });
+    log.recordAttempt('tick', { called: true, updated: false, deferred: false, error: false, refusalKind: 'no-answer' });
+    now += 60_000;
+    log.recordAttempt('tick', { called: true, updated: true, deferred: false, error: false });
+    const reloaded = new LayerSpendLog({ file, now: () => now });
+    expect(reloaded.lastNoteAt()).toBe(now);
+    expect(reloaded.byDay(7)[0].tick).toMatchObject({
+      attempts: 4,
+      calls: 2,
+      updated: 1,
+      refused: 2,
+      refusedByKind: { 'quota-refused': 1, 'no-answer': 1 },
+    });
+  });
+
+  it('metrics readout reports when the last note was written and since when there is none, without naming any conversation', async () => {
+    const sd = tmp('cbm-silent-');
+    let now = Date.UTC(2025, 3, 14, 8, 0, 0);
+    const layers = buildContextLayers({ stateDir: sd, now: () => now });
+    const transcriptFile = path.join(sd, 'session.jsonl');
+    fs.writeFileSync(transcriptFile, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash' }] } }) + '\n');
+    const noteAt = now;
+    layers.spend.recordAttempt('turn', { called: true, updated: true, deferred: false, error: false });
+    const ticker = new LayerTicker({
+      sessions: () => [{ topicId: 8123, sessionKey: 'private-vault-key', transcriptPath: transcriptFile, tmuxSession: 'private-vault' }],
+      midTurn: () => false,
+      budget: new TopicLayerBudget({ now: () => now }),
+      now: () => now,
+      baseMs: 60_000,
+      initialLastNoteAt: layers.spend.lastNoteAt(),
+      ingest: async () => 'failed' as const,
+    });
+    layers.attachTicker(ticker);
+    await ticker.pass();
+    const before = computeContextBudgetMetrics({ layers, stateDir: sd, ledger: null, now: () => now });
+    expect(before.layerUpdate).toMatchObject({ lastNoteAt: noteAt, silentSince: null });
+    fs.appendFileSync(transcriptFile, JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'checked roof' }] } }) + '\n');
+    const growAt = now + 5 * 60_000;
+    now = growAt;
+    await ticker.pass();
+    now = growAt + DEFAULT_SILENCE_MS;
+    await ticker.pass();
+    const during = computeContextBudgetMetrics({ layers, stateDir: sd, ledger: null, now: () => now });
+    expect(during.layerUpdate).toMatchObject({ lastNoteAt: noteAt, silentSince: growAt });
+    const readout = JSON.stringify(during.layerUpdate);
+    expect(readout).not.toContain('8123');
+    expect(readout).not.toContain('private-vault-key');
+    expect(readout).not.toContain('private-vault');
   });
 });
