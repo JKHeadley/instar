@@ -35,13 +35,18 @@ export interface ClaimFinding {
   reason?: RefusalReason;
   why?: string;
   outcome?: ResolveOutcome;
-  strength?: RecordStrength | 'imported';
+  strength?: RecordStrength | 'imported' | 'unverified';
   relation: ClaimRelation;
   ref?: SourceRef;
   /** The source was attached after the claim first appeared. The trace shows this. */
   attachedLater?: boolean;
   /** Machines that did not answer while resolving this claim's source. */
   failed?: string[];
+}
+
+/** A model retry cannot supply missing sender or recipient evidence. */
+export function canRetryFinding(finding: ClaimFinding): boolean {
+  return finding.strength !== 'imported' && finding.strength !== 'unverified';
 }
 
 export interface CheckResult {
@@ -85,6 +90,7 @@ export interface AttributionServiceDeps {
   judge: AttributionJudge | ((surface: AttributionSurface) => AttributionJudge);
   resolve: (ref: SourceRef) => Promise<ResolveResult>;
   identity: IdentityMap;
+  verifiedTopicUid?: (topicId: number) => string | null;
   ledger: AttributionLedger;
   /** A pin or earlier ledger row already holds this ref, so it may stand without a live row. */
   knownRef?: (ref: SourceRef) => boolean;
@@ -194,13 +200,20 @@ export class AttributionService {
       }
       if (usesMarker) markersChecked += 1;
 
-      const person = claim.person ?? 'unnamed';
+      // Resolve the addressee before looking up lineage. The cited topic can be different.
+      const pronoun = claim.person?.toLowerCase();
+      const addressed = !claim.labelled && (pronoun === 'you' || pronoun === 'your');
+      const uid = addressed && context.surface === 'send' && context.topicId !== undefined
+        ? this.deps.verifiedTopicUid?.(context.topicId) : null;
+      const recipient = uid ? this.deps.identity('telegram', uid, { conversation: String(context.topicId) }) : null;
+      const person = recipient || (claim.person ?? 'unnamed');
       const existingId = this.deps.ledger.claimIdFor(person, claim.span);
       const editParent = context.oldText ? this.deps.ledger.parentInText(person, context.oldText) : null;
       const parentClaimId = editParent && editParent !== existingId ? editParent : undefined;
       const lineageRoot = parentClaimId ?? existingId;
 
-      const finding = await this.judgeClaim(claim, markers, text, scanned, context, judge, lineageRoot);
+      const finding = await this.judgeClaim(recipient ? { ...claim, person: recipient } : claim, markers, text, scanned, context, judge, lineageRoot,
+        addressed ? { uid: recipient ? uid! : null } : undefined);
       findings.push(finding);
       record({
         ...(existingId ? { claimId: existingId } : {}),
@@ -252,6 +265,8 @@ export class AttributionService {
     context: CheckContext,
     judge: AttributionJudge,
     lineageRoot: string | null,
+    /** Set when the claim speaks to its reader: the reader's verified Telegram id, or null when nobody is verified. */
+    addressee?: { uid: string | null },
   ): Promise<ClaimFinding> {
     const base = { span: claim.span, person: claim.person };
     if (claim.labelled) {
@@ -282,6 +297,13 @@ export class AttributionService {
     }
     const row = resolved.row!;
     if (claim.person === null) return { ...withRef, verdict: 'refuse', reason: 'unsourced', relation: 'unsourced' };
+    if (addressee?.uid === null) {
+      return { ...withRef, verdict: 'unchecked', relation: 'unconfirmed', strength: 'unverified', why: 'No verified addressee.' };
+    }
+    // A shared first name must not let another Telegram sender stand in for the recipient.
+    if (addressee && ref.channel === 'telegram' && String(row.telegramUserId) !== addressee.uid) {
+      return { ...withRef, verdict: 'refuse', reason: 'record-not-theirs', why: 'not-this-person', relation: 'unsourced' };
+    }
     const authorship = resolved.authorship ?? this.deps.authorship?.(ref, row);
     const eligibility = checkEligibility({
       channel: ref.channel,
@@ -292,6 +314,9 @@ export class AttributionService {
       authorship,
     });
     if (!eligibility.eligible) {
+      if (eligibility.reason === 'missing-provenance') {
+        return { ...withRef, verdict: 'unchecked', relation: 'unconfirmed', strength: 'unverified', why: eligibility.reason };
+      }
       const reason: RefusalReason = eligibility.reason === 'identity-unverified' ? 'identity-unverified' : 'record-not-theirs';
       return { ...withRef, verdict: 'refuse', reason, why: eligibility.reason, relation: 'unsourced' };
     }

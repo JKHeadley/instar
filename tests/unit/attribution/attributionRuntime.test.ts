@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { TopicOperatorStore } from '../../../src/users/TopicOperatorStore.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AttributionRuntime, ROUTE_BUDGET_MS, refusalText, type AttributionRuntimeDeps } from '../../../src/core/attribution/attributionRuntime.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
@@ -142,6 +143,90 @@ describe('AttributionRuntime', () => {
     expect(stored).toMatchObject({ verdict: 'unchecked', kind: 'unchecked-text' });
     expect(stored.context?.text).toContain('Justin corrected me');
     expect(runtime.budget.snapshot().counters).toMatchObject({ unchecked: 1, judgeErrors: 1 });
+  });
+
+  function citation(person: string, provenance: string | null = 'user', sender = 42, faithful = true) {
+    const words = 'Use violet tabs for this batch.';
+    const span = person === 'your' ? 'Your instruction' : person + (faithful ? ' said' : ' always require violet tabs');
+    const text = span + ': "' + words + '" [source: telegram 12/23 2025-04-03]';
+    const entry = {
+      messageId: 23, topicId: 12, telegramUserId: sender, text: words, fromUser: true, forwarded: false,
+      timestamp: '2025-04-03T12:00:00.000Z', ...(provenance === null ? {} : { provenance }),
+    };
+    fs.writeFileSync(path.join(stateDir, 'telegram-messages.jsonl'), JSON.stringify(entry) + '\n');
+    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ threadline: { ownerName: 'Neris' } }));
+    const topics = new TopicOperatorStore(path.join(stateDir, 'state'));
+    const operator = { platform: 'telegram', uid: '42', displayName: 'Neris' };
+    topics.setAuthenticatedOperator(34, operator, {
+      kind: 'authenticated-inbound', ingress: 'telegram-polling', authorization: 'telegram-is-authorized-sender',
+      senderUid: operator.uid, messageId: '7',
+    });
+    topics.setOperator(35, operator);
+    const evaluate = vi.fn(async (prompt: string) => prompt.includes('Exact-fact signals:')
+      ? JSON.stringify({ ownWords: 'own', faithful, why: 'One batch only.' })
+      : claims([credit({ span, person, markerIndex: 0 })]));
+    const runtime = make(evaluate);
+    const send = (topicId = 34) => runtime.checkText(text, { surface: 'send', topicId });
+    return { runtime, text, send, evaluate };
+  }
+
+  it('leaves an older inbound row without provenance unchecked without scheduling another audit', async () => {
+    const { runtime, text } = citation('Neris', null);
+    fs.writeFileSync(memory, text + '\n');
+    await runtime.runAudit([memory]);
+    expect(runtime.ledger.rows()[0]).toMatchObject({ verdict: 'unchecked', relation: 'unconfirmed' });
+    expect(runtime.audit.snapshot().retries).toBe(0);
+    expect(runtime.budget.snapshot().counters.unchecked).toBe(0);
+    expect(runtime.pins.size).toBe(0);
+  });
+
+  it('checks you and your against the verified destination even when the citation is from another topic', async () => {
+    for (const person of ['you', 'your']) {
+      const { send, evaluate } = citation(person);
+      const result = await send();
+      expect(result.verdict).toBe('pass');
+      expect(result.findings[0]).toMatchObject({ person: 'Neris', relation: 'origin' });
+      expect(evaluate.mock.calls.some(([prompt]) => prompt.includes('Exact-fact signals:'))).toBe(true);
+    }
+  });
+
+  it('leaves you unchecked in a note and in a send with only an asserted operator', async () => {
+    const { runtime, text, send } = citation('you');
+    expect((await runtime.checkText(text, { surface: 'note-write' })).verdict).toBe('unchecked');
+    expect((await send(35)).verdict).toBe('unchecked');
+    expect(runtime.budget.snapshot().counters.unchecked).toBe(0);
+    expect(runtime.pins.size).toBe(0);
+  });
+
+  it('still refuses you in a note when no source or no such message stands behind it', async () => {
+    citation('you');
+    const words = 'you said: "Use violet tabs for this batch."';
+    for (const [text, markerIndex, reason] of [
+      [words, null, 'unsourced'], [words + ' [source: telegram 12/99 2025-04-03]', 0, 'cannot-be-shown'],
+    ] as const) {
+      const runtime = make(async () => claims([credit({ span: 'you said', person: 'you', markerIndex })]));
+      // The second look must not take the first one's record for a known source.
+      for (let look = 0; look < 2; look++) {
+        expect((await runtime.checkText(text, { surface: 'note-write' })).findings[0]).toMatchObject({ verdict: 'refuse', reason });
+      }
+    }
+  });
+
+  it('still refuses explicit non-user provenance on an inbound row', async () => {
+    for (const tag of ['automation', 'agent']) {
+      const { send } = citation('Neris', tag);
+      expect((await send()).findings[0]).toMatchObject({ verdict: 'refuse', why: 'unproven-provenance' });
+    }
+  });
+
+  it('refuses a different sender as the source of you', async () => {
+    const { send } = citation('you', 'user', 56);
+    expect((await send()).verdict).toBe('refuse');
+  });
+
+  it('keeps a false standing rule attributed to you refused', async () => {
+    const { send } = citation('you', 'user', 42, false);
+    expect((await send()).verdict).toBe('refuse');
   });
 
   it('counts model gaps separately from unconfirmed imports', async () => {
