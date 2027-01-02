@@ -98,6 +98,33 @@ export class OrderStore {
       const shown = events.find(e => e.kind === 'handed-in' && e.recordShownAt && have.has(e.eventId));
       const history = shown ? c.order.history.map(e => e.kind === 'handed-in' && e.eventId === shown.eventId && !e.recordShownAt
         ? { ...e, recordShown: true, recordShownAt: shown.recordShownAt } : e) : c.order.history;
+      // Check local actions and forwarded actions against the assignment at write time.
+      if (c.order.kind === 'handover' || patch?.kind === 'handover') {
+        const view = replayOrder(c.order);
+        if (patch?.kind && patch.kind !== c.order.kind) throw new OrderError('handover-kind', 'Create a handover separately.', 409);
+        for (const e of fresh) {
+          if (e.kind === 'adopt' || e.kind === 'returned' || e.kind === 'handed-in') continue;
+          const actor = e.actor;
+          const receiver = actor.conversationKey === view.assigneeKey;
+          const giver = actor.conversationKey === c.order.issuer.conversationKey;
+          const builder = c.order.history.some(h => (h.kind === 'take' || h.kind === 'ready' || workerConfirmation(h)) && h.actor.session === actor.session);
+          if (fresh.length !== 1 || isClosed(view) || !actor.session || view.unconfirmed) {
+            throw new OrderError('handover-not-open', 'Use a running session on an open handover.', 409);
+          }
+          if (e.kind === 'take' || e.kind === 'ready' || workerConfirmation(e)) {
+            if (!receiver || (!e.evidence && !workerConfirmation(e))) throw new OrderError('handover-receiver', 'Only the receiver may take or report this work.', 409);
+            if (e.kind === 'ready' && e.assignment !== view.taken?.eventId) {
+              throw new OrderError('handover-card-changed', 'The card changed. Report the repair for the card that stands there now.', 409);
+            }
+          } else if (!giver || builder || !['deliver', 'withdraw', 'reassign', 'reschedule'].includes(e.kind) ||
+              (e.kind === 'deliver' && !e.evidence)) {
+            // The card proves that the work was taken over; the place seen proves that it is finished.
+            throw new OrderError('handover-giver', 'A different session in the giving conversation must check the repair and name where it worked.', 409);
+          }
+        }
+      } else if (fresh.some(e => e.kind === 'take' || e.kind === 'ready')) {
+        throw new OrderError('order-not-handover', 'Only handovers accept these actions.');
+      }
       // Recheck under the same mutation that appends, including a forwarded start.
       if (fresh.some(workerConfirmation)) {
         const event = fresh[0];

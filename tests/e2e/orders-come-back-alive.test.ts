@@ -124,6 +124,22 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
     } finally { await server.stop(); }
   });
 
+  it('keeps a handover open on the running server when its card computer cannot be reached', async () => {
+    const server = await bootServer();
+    try {
+      const app = server.getApp();
+      const post = (path: string) => request(app).post(path).set(auth()).set('X-Instar-Session-Id', sessions[0].id);
+      const given = await post('/orders').send({ assignee: 'telegram:11', kind: 'handover',
+        softDeadlineAt: new Date(Date.now() + 3600000).toISOString(), expectedResult: 'Restore preview' }).expect(201);
+      const path = '/orders/' + given.body.orderId;
+      const refused = await post(path + '/take').send({ workCard: 'absent:wc_0123456789abcdef' }).expect(503);
+      expect(refused.body.error).toBe('handover-unknown');
+      expect((await request(app).get(path).set(auth())).body).toMatchObject({ state: 'open', workCard: null });
+    } finally {
+      await server.stop();
+    }
+  });
+
   it('is alive on the real boot: routes answer 200 and the server armed the pass timer', async () => {
     const server = await bootServer();
     try {
