@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-quiet-telegram-progress-notes",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T07:54:11.345Z",
+  "artifactPath": "upgrades/side-effects/group-quiet-telegram-progress-notes.md",
+  "artifactSha256": "50de1d26030c022e8a01c38be0b1a5dd8c25658a45e84a588279487a62950ae5",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/TelegramRelay.ts",
+    "src/data/awareness/quiet-telegram-notes.md",
+    "src/messaging/NotificationSelectivityGate.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/server/routes.ts",
+    "src/templates/scripts/telegram-reply.sh",
+    "tests/e2e/answer-buttons-alive.test.ts",
+    "tests/integration/telegram-reply-end-to-end.test.ts",
+    "tests/unit/relay-kind-forward.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The change uses the existing reply path, waiting record and Telegram sound option. It changes notification behavior without adding a service or permission.",
+  "eli16Path": "upgrades/side-effects/quiet-telegram-progress-notes.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-quiet-telegram-progress-notes.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "93094156dbcb9f00d22d9b9f7907ccb21e6a45c9f72cb9ec0b6db5f5cd3f1d5f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T07:54:11.954Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
