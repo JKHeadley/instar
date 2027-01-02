@@ -129,7 +129,7 @@ describe('overdue promise follow-through (feature is alive)', () => {
     } finally { await running.stop(); }
   }, 25_000);
 
-  it('the timer silently starts a session once for a next update without a beacon or session epoch', async () => {
+  async function checkSilentStart(developmentAgent: boolean) {
     const { tmpDir, stateDir } = makeHome();
     const sends = stubTelegramHttp();
     const transport = globalThis.fetch;
@@ -139,7 +139,9 @@ describe('overdue promise follow-through (feature is alive)', () => {
         : transport(input, init));
     const startConversation = vi.fn(async () => ({ started: true, reason: 'started' }));
     const telegram = new TelegramAdapter({ token: 't', chatId: '-1' } as never, stateDir);
-    const running = await boot(makeConfig(tmpDir, stateDir, { dryRun: false }), stateDir, telegram, { startConversation });
+    const config = makeConfig(tmpDir, stateDir, developmentAgent ? { dryRun: false } : {});
+    config.developmentAgent = developmentAgent;
+    const running = await boot(config, stateDir, telegram, { startConversation });
     try {
       const nextUpdateDueAt = new Date(Date.now() + 23 * 3600_000).toISOString();
       const c = running.tracker.record({
@@ -155,7 +157,10 @@ describe('overdue promise follow-through (feature is alive)', () => {
     } finally {
       await running.stop();
     }
-  }, 25_000);
+  }
+
+  it('the timer silently starts a session once for a next update without a beacon or session epoch', () => checkSilentStart(true), 25_000);
+  it('an ordinary agent silently starts one session by default', () => checkSilentStart(false), 25_000);
 
   it('the server timer tells the person once when a promised time passes; an old backlog promise is left alone; no session is spawned', async () => {
     const { tmpDir, stateDir } = makeHome();
@@ -209,7 +214,16 @@ describe('overdue promise follow-through (feature is alive)', () => {
     });
     expect(created.status).toBe(201);
     expect(created.body.dateMissing?.found).toMatch(/^before \d{1,2}:\d{2} (AM|PM)$/i);
-    const iso = created.body.dateMissing.suggestedSoftDeadlineAt as string;
+    const iso = created.body.dateMissing.suggestedNextUpdateDueAt as string;
+    expect(iso).toMatch(/Z$/);
+    for (const field of ['nextUpdateDueAt', 'hardDeadlineAt']) {
+      const internal = await request(app).patch(`/commitments/${created.body.id}`).set(auth).send({ [field]: iso });
+      expect(internal.status).toBe(200);
+      expect(internal.body[field]).toBe(iso);
+      expect(internal.body.followThroughOptOutReason).toBe('test fixture');
+      expect(internal.body.beaconEnabled).toBe(false);
+    }
+    // Explicitly choosing a soft deadline still replaces the opt-out.
     const patched = await request(app).patch(`/commitments/${created.body.id}`).set(auth).send({ softDeadlineAt: iso });
     expect(patched.status).toBe(200);
     expect(patched.body.softDeadlineAt).toBe(iso);

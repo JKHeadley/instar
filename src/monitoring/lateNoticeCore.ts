@@ -126,7 +126,7 @@ export function pickupKey(c: Commitment): string | null {
 }
 
 /** Internal only. A beacon date can move and is never evidence for a late notice. */
-export function pickupTime(c: Commitment, now: number, self?: string | null): number | null {
+export function pickupTime(c: Commitment, now: number, self?: string | null, horizon = DAY_MS, history = 7 * DAY_MS): number | null {
   if (c.order || commonGate(c, now, self, true)) return null;
   // A conversation can warrant an internal reminder without authorizing a start.
   if (!pickupKey(c) && !c.boundTuple) {
@@ -137,7 +137,21 @@ export function pickupTime(c: Commitment, now: number, self?: string | null): nu
   const due = dates.nextUpdateDueAt ? Date.parse(dates.nextUpdateDueAt)
     : Math.min(...[dates.hardDeadlineAt, dates.softDeadlineAt, dates.checkInAt]
       .map(value => Date.parse(value ?? '')).filter(Number.isFinite));
-  return Number.isFinite(due) && due >= now - 7 * DAY_MS && due <= now + DAY_MS ? due : null;
+  return Number.isFinite(due) && due >= now - history && due <= now + horizon ? due : null;
+}
+
+// Wake for the start window, then for the live handoff. A past deadline
+// must not keep the server awake indefinitely.
+export function nextPickupAt(rows: readonly Commitment[], now: number, self?: string | null): number | null {
+  let next = Infinity;
+  for (const row of rows) {
+    const due = pickupTime(row, now, self, Infinity);
+    if (due === null || due <= now || row.dueSoonNudgeFor === new Date(due).toISOString()) continue;
+    const start = due - DAY_MS;
+    const lead = due - DUE_SOON_LEAD_MS;
+    next = Math.min(next, start > now ? start : lead > now ? lead : now);
+  }
+  return Number.isFinite(next) ? next : null;
 }
 
 export function recentPickups(c: Commitment, now: number) {
@@ -310,7 +324,8 @@ export function buildPromiseHandoffText(opts: {
 
 export interface DateMissingHint {
   found: string;
-  suggestedSoftDeadlineAt: string;
+  suggestedSoftDeadlineAt?: string;
+  suggestedNextUpdateDueAt?: string;
   suggestedLocal: string;
   ask: string;
 }
@@ -321,17 +336,27 @@ export interface DateMissingHint {
  * ASK; the recording session decides the date. Never writes anything.
  */
 export function buildDateMissingHint(
-  c: Pick<Commitment, 'id' | 'topicId' | 'softDeadlineAt' | 'checkInAt' | 'agentResponse' | 'originMachineId'>,
+  c: Pick<Commitment, 'id' | 'topicId' | 'softDeadlineAt' | 'checkInAt' | 'agentResponse' | 'originMachineId'
+    | 'followThroughOptOutReason' | 'nextUpdateDueAt' | 'hardDeadlineAt'>,
   nowMs: number,
   detect: (text: string, nowMs: number, tz?: string | null) => { dueAtMs: number; phrase: string } | null,
   timeZone?: string | null,
 ): DateMissingHint | null {
   if (typeof c.topicId !== 'number' || c.softDeadlineAt || c.checkInAt) return null;
+  if (c.followThroughOptOutReason && (c.nextUpdateDueAt || c.hardDeadlineAt)) return null;
   const found = detect(c.agentResponse ?? '', nowMs, timeZone);
   if (!found) return null;
   const iso = new Date(found.dueAtMs).toISOString();
   const phrase = found.phrase.replace(/[.\s]+$/, '');
   const q = c.originMachineId ? `?origin=${encodeURIComponent(c.originMachineId)}` : '';
+  if (c.followThroughOptOutReason) {
+    return {
+      found: phrase,
+      suggestedNextUpdateDueAt: iso,
+      suggestedLocal: formatPromisedTime(iso, timeZone),
+      ask: `This promise mentions "${phrase}". If that is when it is due, record the time for the session without enabling a reminder to the person. PATCH /commitments/${c.id}${q} {"nextUpdateDueAt": "${iso}"}.`,
+    };
+  }
   return {
     found: phrase,
     suggestedSoftDeadlineAt: iso,

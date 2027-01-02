@@ -197,7 +197,7 @@ export class CheckInReminderTicker {
 
   private recordLedger(report: CheckInReminderPassReport): void {
     const now = this.nowMs();
-    const key = [...report.dueIds].sort().join(',');
+    const key = [...report.dueIds].sort().join(',') + JSON.stringify(report.pickup ?? null);
     const acted = report.sent > 0 || report.failed > 0 || report.gaveUp > 0;
     if (!acted && key === this.lastLedgerKey && now - this.lastLedgerAt < LEDGER_HEARTBEAT_MS) return;
     this.lastLedgerKey = key;
@@ -205,6 +205,7 @@ export class CheckInReminderTicker {
     const row = {
       ts: new Date(now).toISOString(),
       dryRun: report.dryRun,
+      pickup: report.pickup,
       scanned: report.scanned,
       due: report.due,
       wouldSend: report.wouldSend,
