@@ -2490,6 +2490,66 @@ describe('card source message navigation', () => {
     expect(doc.body.textContent).not.toContain('private-fallback.png');
   });
 
+  async function searchLayout(height: number) {
+    const { doc, page } = await sourcePage(() => reply(['source-event']));
+    await vi.waitFor(() => expect(doc.querySelector('[data-id="source-event"]')).toBeTruthy());
+    const panel = doc.querySelector<HTMLDetailsElement>('.chat-open .chat-search-panel')!;
+    panel.open = true;
+    const search = page.search;
+    search.input.value = 'fernspire';
+    search.input.focus();
+    search.modes.hidden = false;
+    const box = (y: number, size: number) => new dom.window.DOMRect(0, y, 320, size);
+    panel.getBoundingClientRect = () => box(0, height);
+    Object.defineProperty(panel.firstElementChild!, 'offsetHeight', { value: 44 });
+    const place = (node: Element, y: number, size: number, compactY = y) => {
+      node.getBoundingClientRect = () => box((search.el.classList.contains('answer-first') ? compactY : y) - panel.scrollTop, size);
+    };
+    place(search.input.form, 96, 44);
+    place(search.modes, 196, 44);
+    place(search.status, 248, 21);
+    return { doc, panel, search, place };
+  }
+
+  it('keeps the search form in sight while searching with expanded filters', async () => {
+    const { doc, panel, search, place } = await searchLayout(198);
+    search.filters.open = true;
+    place(search.modes, 396, 44, 173);
+    place(search.status, 448, 21, 144);
+    search.say('Searching…');
+    expect(search.status.getBoundingClientRect().bottom).toBeLessThanOrEqual(panel.getBoundingClientRect().bottom);
+    expect(search.input.form.getBoundingClientRect().top).toBeGreaterThanOrEqual(44);
+    expect(doc.activeElement).toBe(search.input);
+  });
+
+  it('keeps the search form in sight without scrolling when nothing is found', async () => {
+    const { panel, search } = await searchLayout(304);
+    search.paint({ results: [] }, {});
+    expect(search.status.textContent).toBe('Nothing found.');
+    expect(panel.scrollTop).toBe(0);
+    // A previous result may have scrolled the field behind the sticky heading.
+    panel.scrollTop = 150;
+    search.paint({ results: [] }, {});
+    expect(panel.scrollTop).toBe(52);
+  });
+
+  it('keeps the first match visible in tall and short panels and names missing coverage', async () => {
+    const { panel, search, place } = await searchLayout(340);
+    const ref = 'app:' + UUID;
+    search.paint({ results: [{ ref, platform: 'app', title: 'Sprouts', messageId: 'sprout-hit', snippet: 'fernspire' }],
+      failedMachines: ['ridge'] }, { ridge: 'Hilltop' });
+    expect(search.gaps.textContent).toContain('Could not search Hilltop.');
+    const hit = search.results.firstElementChild!;
+    place(hit, 290, 70);
+    for (const height of [340, 180]) {
+      panel.getBoundingClientRect = () => new dom.window.DOMRect(0, 0, 320, height);
+      panel.scrollTop = 0;
+      search.revealAnswer();
+      expect(hit.getBoundingClientRect().top).toBeGreaterThanOrEqual(44);
+      expect(hit.getBoundingClientRect().bottom).toBeLessThanOrEqual(height);
+    }
+  });
+
   it('opens an older search hit in the current conversation', async () => {
     const ref = 'app:' + UUID;
     const { doc } = await sourcePage(c => c.url.includes('before=') ? reply(['earlier-hit']) : reply(['source-event'], 'older'),
