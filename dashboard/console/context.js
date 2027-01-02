@@ -44,7 +44,7 @@ export async function renderContext(main, ctx) {
     ? markNeed(el('div', { class: 'need-card' }, page.needs.map((n) => [
       el('span', { class: 'need-title', text: n.title }),
       el('span', { class: 'need-sub', text: n.detail }),
-      askLink(n.ask, 'Ask the agent what to do'),
+      n.requiresUserAction === false ? askLink(n.ask) : askLink(n.ask, 'Ask the agent what to do'),
     ]), page.needsStale ? el('span', { class: 'need-sub', text: `As of the watcher’s last check${page.lastCheck ? `, ${page.lastCheck}` : ''}; it may have changed since.` }) : null), 'context')
     : page.needsUnreadable ? note('The watcher answered in a form this page does not understand, so it can’t tell whether anything is stuck.') : null;
 
