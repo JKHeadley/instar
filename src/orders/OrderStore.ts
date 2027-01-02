@@ -35,6 +35,15 @@ const STATUS_FOR: Record<OrderState, CommitmentStatus> = {
 export class OrderStore {
   constructor(private readonly tracker: CommitmentTracker) {}
 
+  measureRecent(now: number, machine: string) {
+    this.tracker.measureRecentDeliveries(now, machine);
+  }
+
+  promises(): Commitment[] { return this.tracker.getAll().filter(c => !c.order); }
+  deliveredPromises() {
+    return this.tracker.getAll().filter(c => !c.order && c.type === 'one-time-action' && c.status === 'delivered');
+  }
+
   /** Every order row on this machine, newest view of each. */
   listLocal(): LocalOrder[] {
     const out: LocalOrder[] = [];
@@ -92,6 +101,10 @@ export class OrderStore {
       if (!c.order) return c;
       const have = new Set(c.order.history.map((e) => e.eventId));
       const fresh = events.filter((e) => !have.has(e.eventId));
+      // A remote letter may have arrived before the notice that named the order and showed its history.
+      const shown = events.find(e => e.kind === 'handed-in' && e.recordShownAt && have.has(e.eventId));
+      const history = shown ? c.order.history.map(e => e.kind === 'handed-in' && e.eventId === shown.eventId && !e.recordShownAt
+        ? { ...e, recordShown: true, recordShownAt: shown.recordShownAt } : e) : c.order.history;
       // Recheck under the same mutation that appends, including a forwarded start.
       if (fresh.some(workerConfirmation)) {
         const event = fresh[0];
@@ -113,7 +126,7 @@ export class OrderStore {
       const block: OrderBlock = {
         ...c.order,
         ...(applyPatch ? (patch ?? {}) : {}),
-        history: [...c.order.history, ...fresh].slice(-ORDER_HISTORY_MAX),
+        history: [...history, ...fresh].slice(-ORDER_HISTORY_MAX),
       };
       if (applyPatch && patch && 'adoptedBy' in patch && patch.adoptedBy === undefined) delete block.adoptedBy;
       return projectRow(c, block);

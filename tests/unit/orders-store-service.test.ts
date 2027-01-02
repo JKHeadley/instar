@@ -6,6 +6,10 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
+import { FollowThroughPass } from '../../src/orders/FollowThroughPass.js';
+import { SentLedger } from '../../src/orders/SentLedger.js';
+import Database from 'better-sqlite3';
+import { UsageLedger } from '../../src/monitoring/UsageLedger.js';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -452,6 +456,297 @@ describe('elapsed time since the worker started', () => {
   };
   const done = (svc: OrderService, id: string) => svc.act(id, 'deliver', { evidence: 'planted' }, worker);
 
+  function ledger(series: number[][], origin = NOW) {
+    const dbPath = path.join(tmpDir, 'server-data', 'usage-ledger.db');
+    const usage = new UsageLedger({ dbPath, machineId: 'm_self', agentId: 'garden', agentHomes: [tmpDir] });
+    try {
+      series.forEach((_, i) => usage.recordBinding({ sessionId: 'plot' + i, framework: i ? 'codex-cli' : 'claude-code',
+        sessionKind: 'interactive', cwd: tmpDir, topicId: '2', jobSlug: null, runId: null, accountId: null, validFrom: origin }));
+    } finally { usage.close(); }
+    const db = new Database(dbPath);
+    try {
+      const insert = db.prepare(`INSERT INTO usage_events
+        (observation_id, grain, ts, source, framework, machine_id, session_id, session_kind, topic_id, status)
+        VALUES (?, 'request', ?, ?, ?, 'm_self', ?, 'interactive', ?, 'counted')`);
+      series.forEach((points, i) => points.forEach((m, k) => insert.run(i + '-' + k, origin + m * 60_000,
+        i ? 'codex-rollout' : 'claude-transcript', i ? 'codex-cli' : 'claude-code', 'plot' + i, i ? null : '2')));
+    } finally { db.close(); }
+    return dbPath;
+  }
+
+  async function pass(minutes: number, origin = NOW) {
+    const now = () => origin + minutes * 60_000;
+    const report = await new FollowThroughPass({
+      now, stateDir: tmpDir, store: new OrderStore(tracker), ledger: new SentLedger(tmpDir, now),
+      holdsLease: () => false, selfMachineId: () => 'm_self', digestHour: 9,
+      readOrders: async () => { throw new Error('unexpected pool read'); },
+      locateSession: async () => ({ state: 'none' }), send: async () => ({ ok: false }),
+    }).run();
+    expect(report).toMatchObject({ skipped: 'not-lease-holder', failures: 0 });
+  }
+
+  const closingOf = async (svc: OrderService, id: string) => (await svc.read(id))!.view.closingEvent!;
+
+  it('freezes two stretches around a long quiet build and keeps three clocks through replay', async () => {
+    const file = ledger([[0, 5, 50, 52]]);
+    const { svc, advance } = setup();
+    const { block } = await svc.create(input, issuer);
+    advance();
+    await begin(svc, block.orderId, 7);
+    for (let i = 1; i < 52; i++) advance();
+    await done(svc, block.orderId);
+    await pass(54);
+    const closing = await closingOf(svc, block.orderId);
+    const timing = { calendarMinutes: 52, elapsedMinutes: 51, countedOnceMinutes: 7, observedMinutes: 7, coverage: 'observed', sharedWith: 0 };
+    expect(closing).toMatchObject({ timing });
+    expect(validatePeerEvent(closing, NOW + 52 * 60_000)).toMatchObject({ timing });
+    const db = new Database(file);
+    try { db.prepare('UPDATE usage_events SET topic_id = ?').run('9'); } finally { db.close(); }
+    tracker = new CommitmentTracker({ stateDir: tmpDir, liveConfig: new LiveConfig(tmpDir), originMachineId: 'm_self' });
+    await pass(60);
+    const reloaded = service().svc;
+    for (let n = 0; n < 2; n++) expect((await reloaded.read(block.orderId))?.view.closingEvent).toMatchObject({ timing });
+  });
+
+  it('unites overlapping sessions and gives simultaneous deliveries one interval', async () => {
+    ledger([[0, 1, 4], [2, 6]]);
+    const { svc, advance } = setup();
+    const { block } = await svc.create(input, issuer);
+    await begin(svc, block.orderId, 3);
+    advance();
+    const second = await svc.create({ ...input, retryId: 'second' }, issuer);
+    for (let i = 1; i < 6; i++) advance();
+    for (const id of [block.orderId, second.block.orderId]) {
+      await done(svc, id);
+    }
+    await pass(8);
+    for (const id of [block.orderId, second.block.orderId]) {
+      expect(await closingOf(svc, id)).toMatchObject({ timing: { observedMinutes: id === block.orderId ? 6 : 5, sharedWith: 1 } });
+    }
+    expect((await svc.calibration()).groups[0]).toMatchObject({ observedMinutes: { count: 0 },
+      sharedUpperBoundMinutes: { count: 2 }, observedGapShare: { count: 0 }, countedOnceMinutes: { count: 1 } });
+  });
+
+  it('counts a missing ledger sample without turning it into zero activity', async () => {
+    ledger([[]]);
+    const { svc } = setup();
+    const { block } = await svc.create(input, issuer);
+    await done(svc, block.orderId);
+    await pass(2);
+    expect(await closingOf(svc, block.orderId)).toMatchObject({ timing: { observedMinutes: 'unknown', coverage: 'no rows' } });
+    expect((await svc.calibration()).groups[0]).toMatchObject({ unknownActivity: 1, observedGapShare: { count: 0 } });
+  });
+
+  it('rejects one event and a surviving suffix after pruning as evidence of a gap', async () => {
+    ledger([[1, 2]]);
+    const { svc, advance } = setup();
+    const a = await svc.create(input, issuer);
+    const b = await svc.create({ ...input, retryId: 'suffix' }, issuer);
+    advance();
+    await done(svc, a.block.orderId);
+    await pass(3);
+    expect(await closingOf(svc, a.block.orderId)).toMatchObject({ timing: { observedMinutes: 'unknown', coverage: 'too few events' } });
+    advance();
+    await done(svc, b.block.orderId);
+    await pass(4);
+    expect(await closingOf(svc, b.block.orderId)).toMatchObject({ timing: { observedMinutes: 'unknown', coverage: 'partial' } });
+  });
+
+  it('counts a late first request and a quiet end as gaps, and scores them without a recorded start', async () => {
+    ledger([[0, 1, 40, 44]]);
+    const { svc, advance } = setup();
+    for (let i = 0; i < 10; i++) advance();
+    const { block } = await svc.create(input, issuer);
+    await svc.act(block.orderId, 'confirm', { estimateMinutes: 2 }, worker);
+    for (let i = 10; i < 60; i++) advance();
+    await done(svc, block.orderId);
+    await pass(62);
+    expect(await closingOf(svc, block.orderId)).toMatchObject({ timing: {
+      calendarMinutes: 50, elapsedMinutes: 'unknown', observedMinutes: 4, coverage: 'observed', sharedWith: 0 } });
+    expect((await svc.calibration()).groups[0]).toMatchObject({ noStart: 1, countedOnceToEstimate: { early: { count: 1 } } });
+  });
+
+  it('does not borrow local rows for an order delivered on another machine', async () => {
+    ledger([[0, 1]]);
+    const { svc, advance } = setup();
+    const { block } = await svc.create(input, issuer);
+    advance();
+    const out = await svc.applyForwarded({ op: 'events', orderId: block.orderId, hop: 1, origin: 'peer', verifiedSender: 'peer',
+      events: [{ eventId: 'other', kind: 'deliver', actor: worker, at: new Date(NOW + 60_000).toISOString(),
+        evidence: 'picked', originMachineId: 'peer' }] });
+    expect(out.kind).toBe('applied');
+    await pass(3);
+    expect(await closingOf(svc, block.orderId)).not.toHaveProperty('timing');
+    expect((await svc.calibration()).groups[0]).toMatchObject({ countedUnknownReasons: { 'not recorded': 1 } });
+  });
+
+  it('separates legacy estimates and scores individual observations against work estimates', async () => {
+    ledger([Array.from({ length: 10 }, (_, i) => [i * 20, i * 20 + 2, i * 20 + 10, i * 20 + 12]).flat()]);
+    const { svc, advance } = setup();
+    for (let i = 0; i < 10; i++) {
+      const { block } = await svc.create({ ...input, retryId: 'bed' + i }, issuer);
+      await begin(svc, block.orderId, 2);
+      for (let n = 0; n < 12; n++) advance();
+      await done(svc, block.orderId);
+      for (let n = 0; n < 8; n++) advance();
+    }
+    await pass(200);
+    expect(svc.historyLine(input.assignee, 'routine', worker.session)).toContain('10 estimates made within five observed minutes, median allocated activity / estimate 2.00');
+    expect((await svc.calibration()).groups[0]).toMatchObject({ calendarMinutes: { median: 12 }, observedMinutes: { median: 4 },
+      observedGapShare: { median: 1 - 4 / 12 }, estimateAtStart: { medianRatio: 6 },
+      countedOnceToEstimate: { early: { median: 2 }, unspecified: { count: 0 } } });
+    const first = tracker.getAll().find(c => c.order)!;
+    await tracker.mutate(first.id, c => ({ ...c, order: { ...c.order!, history: c.order!.history.map(e => ({ ...e, estimateKind: undefined })) } }));
+    expect((await svc.calibration()).groups[0]).toMatchObject({ countedOnceToEstimate: { early: { count: 9 }, unspecified: { count: 1 } } });
+  });
+
+  it('measures a promise from creation even when blocker tracking is disabled', async () => {
+    const promise = tracker.record({ type: 'one-time-action', topicId: 2, userRequest: 'Count seedlings', agentResponse: 'Counting seedlings',
+      verificationMethod: 'manual' });
+    const origin = Date.parse(promise.createdAt);
+    ledger([[0, 3]], origin);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(origin + 3 * 60_000);
+      tracker.deliver(promise.id);
+      await pass(5, origin);
+      expect(tracker.getAll().find(c => c.id === promise.id)).toMatchObject({ timing: {
+        calendarMinutes: 3, elapsedMinutes: 'unknown', observedMinutes: 3, countedOnceMinutes: 3 } });
+      expect(await service().svc.calibration()).toMatchObject({ localPromises: { delivered: 1, observedMinutes: { count: 1 } } });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('waits for ingestion and measures a short delivery without the lease only once', async () => {
+    const { svc, advance } = setup();
+    const { block } = await svc.create(input, issuer);
+    advance();
+    await done(svc, block.orderId);
+    await pass(2);
+    expect(await closingOf(svc, block.orderId)).not.toHaveProperty('timing');
+    ledger([[0, 0.5, 1]]);
+    await pass(5);
+    const first = await closingOf(svc, block.orderId);
+    expect(first).toMatchObject({ timing: { countedOnceMinutes: 1 } });
+    await pass(10);
+    expect(await closingOf(svc, block.orderId)).toEqual(first);
+  });
+
+  it('counts disjoint activity for two open orders even across a stretch at delivery', async () => {
+    ledger([[0, 3, 5, 7]]);
+    const { svc, advance } = setup();
+    const a = await svc.create(input, issuer);
+    const b = await svc.create({ ...input, retryId: 'other' }, issuer);
+    for (let i = 0; i < 4; i++) advance();
+    await done(svc, a.block.orderId);
+    for (let i = 0; i < 3; i++) advance();
+    await done(svc, b.block.orderId);
+    await pass(10);
+    expect(await closingOf(svc, a.block.orderId)).toMatchObject({ timing: { countedOnceMinutes: 3, sharedWith: 1 } });
+    expect(await closingOf(svc, b.block.orderId)).toMatchObject({ timing: { countedOnceMinutes: 3, observedMinutes: 7 } });
+  });
+
+  it('keeps only the last interval of a long order around five shorter deliveries', async () => {
+    ledger([Array.from({ length: 13 }, (_, i) => i)]);
+    const { svc, advance } = setup();
+    const long = await svc.create(input, issuer);
+    for (let i = 0; i < 5; i++) {
+      const short = await svc.create({ ...input, retryId: 'pot' + i }, issuer);
+      advance();
+      advance();
+      await done(svc, short.block.orderId);
+    }
+    await pass(12);
+    advance();
+    advance();
+    await done(svc, long.block.orderId);
+    await pass(15);
+    expect(await closingOf(svc, long.block.orderId)).toMatchObject({ timing: {
+      calendarMinutes: 12, observedMinutes: 12, sharedWith: 5, countedOnceMinutes: 2 } });
+  });
+
+  it('excludes activity before the assignment reached the session', async () => {
+    ledger([[0, 1, 4, 21, 23]]);
+    const { svc, advance } = setup();
+    const { block } = await svc.create(input, issuer, { unconfirmed: true });
+    for (let i = 0; i < 20; i++) advance();
+    await svc.confirmLetter(block.orderId, { messageId: 'tray', told: true, received: true, shown: true, session: worker.session }, issuer);
+    for (let i = 0; i < 4; i++) advance();
+    await done(svc, block.orderId);
+    await pass(26);
+    expect(await closingOf(svc, block.orderId)).toMatchObject({ timing: { calendarMinutes: 24, countedOnceMinutes: 2 } });
+  });
+
+  it('keeps ten near-delivery estimates without starts out of the early history', async () => {
+    ledger([Array.from({ length: 101 }, (_, i) => i)]);
+    const { svc, advance } = setup();
+    for (let i = 0; i < 10; i++) {
+      const { block } = await svc.create({ ...input, retryId: 'seed' + i }, issuer);
+      for (let j = 0; j < 9; j++) advance();
+      await svc.act(block.orderId, 'confirm', { estimateMinutes: 5 }, worker);
+      advance();
+      await done(svc, block.orderId);
+    }
+    await pass(102);
+    expect((await svc.calibration()).groups[0]).toMatchObject({ noStart: 10,
+      countedOnceToEstimate: { early: { count: 0 }, late: { count: 10, median: 2 } } });
+    expect(svc.historyLine(input.assignee, 'routine', worker.session)).toContain('0 estimates made within five observed minutes, too few to say');
+  });
+
+  it('says in the history line how many compared estimates may overlap other work', async () => {
+    ledger([Array.from({ length: 41 }, (_, i) => i)]);
+    const { svc, advance } = setup();
+    for (let i = 0; i < 10; i++) {
+      const one = await svc.create({ ...input, retryId: 'pot' + i }, issuer);
+      const two = await svc.create({ ...input, retryId: 'tray' + i }, issuer);
+      await begin(svc, one.block.orderId, 2);
+      await begin(svc, two.block.orderId, 2);
+      for (let n = 0; n < 3; n++) advance();
+      await done(svc, one.block.orderId);
+      advance();
+      await done(svc, two.block.orderId);
+    }
+    await pass(42);
+    expect(svc.historyLine(input.assignee, 'routine', worker.session)).toContain(
+      '20 estimates made within five observed minutes, 20 may overlap other work, median allocated activity / estimate 1.00');
+  });
+
+  it('includes exactly five active minutes and counts missing evidence apart', async () => {
+    ledger([[0, 4, 6]]);
+    const { svc, advance } = setup();
+    const { block } = await svc.create(input, issuer);
+    for (let i = 0; i < 5; i++) advance();
+    await svc.act(block.orderId, 'confirm', { estimateMinutes: 3 }, worker);
+    advance();
+    await done(svc, block.orderId);
+    advance();
+    const next = await svc.create({ ...input, retryId: 'empty' }, issuer);
+    await svc.act(next.block.orderId, 'confirm', { estimateMinutes: 3 }, worker);
+    advance();
+    await done(svc, next.block.orderId);
+    await pass(10);
+    expect((await svc.calibration()).groups[0]).toMatchObject({
+      countedOnceToEstimate: { early: { count: 1 }, late: { count: 0 }, missingActivity: { unknown: 1 } } });
+  });
+
+  it('uses a promise as the previous delivery and leaves expired measurements absent', async () => {
+    ledger([[0, 2, 4, 6]]);
+    const { svc, advance } = setup();
+    const { block } = await svc.create(input, issuer);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(NOW);
+      const p = tracker.record({ type: 'one-time-action', topicId: 2, userRequest: 'Sort bulbs',
+        agentResponse: 'Sorting bulbs', verificationMethod: 'manual' });
+      vi.setSystemTime(NOW + 4 * 60_000);
+      tracker.deliver(p.id);
+      for (let i = 0; i < 6; i++) advance();
+      await done(svc, block.orderId);
+      await pass(1446);
+      expect(tracker.getAll().find(c => c.id === p.id)).not.toHaveProperty('timing');
+      expect(await closingOf(svc, block.orderId)).toMatchObject({ timing: { countedOnceMinutes: 2 } });
+    } finally { vi.useRealTimers(); }
+  });
+
   it('accepts safe estimates beyond a year and rejects unsafe integers', async () => {
     const { svc } = setup();
     const { block } = await svc.create(input, issuer);
@@ -558,6 +853,63 @@ describe('elapsed time since the worker started', () => {
     }
   });
 
+  it('labels one comparable case apart from ten other orders and caches the calendar medians', async () => {
+    const { svc, store, advance } = setup();
+    for (let i = 0; i < 11; i++) {
+      const { block } = await svc.create({ ...input, retryId: 'tray-' + i, kind: i ? 'routine' : 'emergency' }, issuer);
+      await begin(svc, block.orderId, 2);
+      advance();
+      await done(svc, block.orderId);
+    }
+    const read = vi.spyOn(store, 'listLocal');
+    expect(typeof svc.historyLine).toBe('function');
+    const rare = svc.historyLine(input.assignee, 'emergency', worker.session);
+    expect(rare).toContain('emergency, interactive, sample-one, sample');
+    expect(rare).toContain('1 case so far, too few to say, 0 estimates made within five observed minutes, too few to say. All orders here, 11 cases');
+    const line = svc.historyLine(input.assignee, 'routine', worker.session);
+    expect(line).toContain('10 cases, median 1.0 min given to delivered');
+    expect(line).toContain('before the original due date');
+    expect(line).not.toContain('calendar/estimate');
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the long cases beside the median and keeps the history when a machine cannot be read', async () => {
+    const { svc, advance } = setup();
+    for (let i = 0; i < 12; i++) {
+      const { block } = await svc.create({ ...input, retryId: 'bed-' + i }, issuer);
+      await begin(svc, block.orderId, 2);
+      for (let n = 0; n < (i < 9 ? 1 : 40 + i); n++) advance();
+      await done(svc, block.orderId);
+    }
+    expect(typeof svc.cacheHistory).toBe('function');
+    svc.cacheHistory(() => undefined);
+    const line = svc.historyLine(input.assignee, 'routine', worker.session);
+    expect(line).toContain('12 cases, median 1.0 min given to delivered, one in four 49.0 min or more, one in ten 50.0 min or more');
+    for (let n = 0; n < 4; n++) advance();
+    svc.cacheHistory(() => undefined);
+    expect(svc.historyLine(input.assignee, 'routine', worker.session)).toBe(line);
+  });
+
+  it('retains one receipt across reload and counts a peer delivery without inventing a start', async () => {
+    const { svc } = setup();
+    const { block } = await svc.create(input, issuer, { unconfirmed: true });
+    const sent = { messageId: 'tray', told: true, received: true, shown: true, session: worker.session };
+    await svc.confirmLetter(block.orderId, sent, issuer);
+    tracker = new CommitmentTracker({ stateDir: tmpDir, liveConfig: new LiveConfig(tmpDir), originMachineId: 'm_self' });
+    const { svc: holder } = service();
+    await holder.confirmLetter(block.orderId, sent, issuer);
+    const local = (await holder.read(block.orderId))!.block;
+    expect(local.history.filter(e => String(e.kind) === 'handed-in')).toHaveLength(1);
+    const peer = service({ store: new OrderStore(new CommitmentTracker({ stateDir: path.join(tmpDir, 'peer'),
+      liveConfig: new LiveConfig(tmpDir), originMachineId: 'm_peer' })), selfMachineId: () => 'm_peer',
+      readPeers: async () => ({ copies: [{ machineId: 'm_self', local: false, block: (await holder.read(block.orderId))!.block }], unreadable: [] }),
+      forward: (_machine, payload) => holder.applyForwarded({ ...payload, verifiedSender: 'm_peer' }) }).svc;
+    await peer.act(block.orderId, 'reschedule', { newTime: due, reason: 'weather', estimateMinutes: 6 }, worker);
+    await peer.act(block.orderId, 'deliver', { evidence: 'sprouted', estimateMinutes: 9 }, worker);
+    expect((await holder.calibration()).groups[0]).toMatchObject({ handedIn: 1, measured: 0, noStart: 1,
+      informed: 1, beforeDelivery: 1, laterEstimates: 1, atDelivery: 1, calendarAgainstFirst: { count: 1 } });
+  });
+
   it('names the session header and real order id in the optional start instruction', () => {
     const line = closeOrderLine('ord_orchard').split('Close it')[0];
     expect(line).toContain('/orders/ord_orchard/confirm');
@@ -587,7 +939,8 @@ describe('elapsed time since the worker started', () => {
     await begin(svc, id, 3);
     advance();
     const again = await begin(svc, id, 7);
-    expect(again.block.history.filter(e => e.worker).map(e => e.estimateMinutes)).toEqual([undefined, 3]);
+    expect(again.block.history.filter(e => e.worker && e.worker !== 'estimate').map(e => e.estimateMinutes)).toEqual([undefined, 3]);
+    expect(again.block.history.at(-1)).toMatchObject({ worker: 'estimate', estimateMinutes: 7 });
     await done(svc, id);
     expect((await svc.calibration()).groups[0]).toMatchObject({ estimateAfterStart: { count: 1, status: 'too few' }, estimateAtStart: { count: 0 } });
   });
@@ -644,7 +997,7 @@ describe('elapsed time since the worker started', () => {
     advance();
     await move(input.assignee);
     await svc.act(id, 'reschedule', { newTime: due, reason: 'weather' }, issuer);
-    expect((await begin(svc, id, 2)).block.history.filter(e => e.worker)).toHaveLength(1);
+    expect((await begin(svc, id, 2)).block.history.filter(e => e.worker === 'start')).toHaveLength(1);
     advance();
     await move('telegram:3');
     await expect(requestStart(svc, id)).rejects.toMatchObject({ status: 409 });
