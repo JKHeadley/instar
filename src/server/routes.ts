@@ -263,6 +263,8 @@ import { activeClaudeKeyHealth } from '../core/ClaudeKeyHealth.js';
 import { createHash, createHmac, timingSafeEqual, randomBytes, randomUUID } from 'node:crypto';
 import { isSlackConversationKey } from '../core/SlackForwardBridge.js';
 import { conversationKeys } from '../core/conversationKeys.js';
+import type { HolderRequest } from '../core/MeshRpc.js';
+import { meshFenceRefusesTo } from '../core/meshVerbFenceClass.js';
 import { getAppPoolMoves } from '../core/appConversationMove.js';
 import { cleanConversationTitle, newAppConversationKey } from '../core/appConversationText.js';
 import { requestIdAgeOk } from '../core/MobileChatRequests.js';
@@ -489,7 +491,7 @@ import { PlaywrightSeatLease } from '../core/PlaywrightSeatLease.js';
 import { writeConfigAtomic, readSelfKnowledgeFlags } from '../core/BootSelfKnowledge.js';
 import { buildViewTunnelUrl } from './viewTunnelUrl.js';
 import { relayFollowMeAction, type FollowMeAction } from '../core/followMeAction.js';
-import { rateLimiter, OUTBOUND_GATE_REVIEW_BUDGET_MS, resolveFollowMeBudgets, FOLLOWME_SIMPLE_RELAY_FETCH_MS, bearerMatches, MOBILE_SESSION_ACTION_TIMEOUT_MS, MOBILE_SESSION_MOVE_TIMEOUT_MS } from './middleware.js';
+import { rateLimiter, OUTBOUND_GATE_REVIEW_BUDGET_MS, resolveFollowMeBudgets, FOLLOWME_SIMPLE_RELAY_FETCH_MS, bearerMatches, POOL_TRANSFER_TIMEOUT_MS, MOBILE_SESSION_ACTION_TIMEOUT_MS, MOBILE_SESSION_MOVE_TIMEOUT_MS } from './middleware.js';
 import { relayHoldHours, relayRetryHint } from '../threadline/relayVerdict.js';
 import {
   buildPeerDarkSentence,
@@ -31700,14 +31702,50 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
   });
 
+  type PoolReply = { status(code: number): PoolReply; json(body: Record<string, unknown>): void };
+
+  // Choose the transport once. Only a direct version report bound to the current
+  // pairing can identify a known pre-change build. Unknown versions go signed.
+  async function askHolder(url: string, request: HolderRequest) {
+    const holder = ctx.coordinator?.currentLeaseHolder();
+    if (!holder || holder === ctx.meshSelfId) throw new Error('No remote lease holder');
+    const version = ctx.machinePoolRegistry?.lastReportedVersion?.(holder);
+    const legacy = version && /^1\.3\.(0|[1-9]\d*)$/.test(version) && Number(version.split('.')[2]) <= 3300;
+    if (legacy) {
+      if (ctx.resolveRouterUrl?.() !== url || meshFenceRefusesTo(holder, { type: 'holder-request', request })) {
+        throw new Error('Legacy holder unavailable');
+      }
+      const { operation, ...body } = request;
+      const auth = { Authorization: `Bearer ${ctx.config.authToken}` };
+      const response = request.operation === 'placement'
+        ? await fetch(`${url}/pool/placement?topic=${encodeURIComponent(request.topic)}`, { headers: auth, redirect: 'error' })
+        : await fetch(`${url}/pool/${operation}`, {
+          method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, redirect: 'error', body: JSON.stringify(body),
+        });
+      if (request.operation === 'placement' && !response.ok) throw new Error('Legacy placement unavailable');
+      return { status: response.status, body: await response.json() as Record<string, unknown> };
+    }
+    if (!ctx.meshSignedRead) throw new Error('Signed transport unavailable');
+    const reply = await ctx.meshSignedRead(holder, { type: 'holder-request', request },
+      request.operation === 'transfer' ? POOL_TRANSFER_TIMEOUT_MS : 30_000);
+    if (!reply.ok) return { status: reply.status, body: { error: reply.reason ?? 'Holder request refused' } as Record<string, unknown> };
+    const result = reply.result as { status: number; body: Record<string, unknown> } | undefined;
+    if (!result || !Number.isInteger(result.status) || result.status < 200 || result.status > 599
+        || !result.body || typeof result.body !== 'object' || Array.isArray(result.body)) {
+      throw new Error('Unclear holder response');
+    }
+    return result;
+  }
+
   // GET /pool/placement?topic=N — authoritative "which machine is this topic running
   // on, and WHY (deliberately pinned vs. load-placed)" + the current lease-holder.
   // Answerable from ANY machine: a non-holder PROXIES to the holder, whose local pin
   // store is authoritative for the pinned-vs-placed distinction. Closes the gap where
   // a standby session could only INFER its placement and narrate a guess as fact.
   // Read-only — never moves a session. 503 when the pool isn't wired (dark/single).
-  router.get('/pool/placement', async (req, res) => {
-    const topicRaw = req.query.topic;
+  router.get('/pool/placement', (req, res) => poolPlacement(req.query.topic, res, false));
+  async function poolPlacement(input: unknown, res: PoolReply, localOnly: boolean) {
+    const topicRaw = input;
     const topicId =
       typeof topicRaw === 'string'
         ? topicRaw.trim()
@@ -31723,22 +31761,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     // Proxy to the holder when this machine isn't it (its pin store is authoritative).
-    const holderUrl = ctx.resolveRouterUrl?.() ?? null;
+    const holderUrl = localOnly ? null : ctx.resolveRouterUrl?.() ?? null;
     if (holderUrl) {
       try {
-        const r = await fetch(`${holderUrl}/pool/placement?topic=${encodeURIComponent(topicId)}`, {
-          headers: { Authorization: `Bearer ${ctx.config.authToken}` },
-        });
-        if (r.ok) {
-          const j = (await r.json()) as Record<string, unknown>;
-          res.json({ ...j, answeredBy: 'holder-proxy' });
-          return;
-        }
-        // proxy returned non-2xx → fall through to a labelled local best-effort answer
+        const { status, body: j } = await askHolder(holderUrl, { operation: 'placement', topic: topicId });
+        res.status(status).json({ ...j, answeredBy: 'holder-proxy' });
+        return;
       } catch {
-        // @silent-fallback-ok — holder unreachable → fall through to the local best-effort
-        // answer, which is explicitly labelled `answeredBy: 'local-fallback'` in the response
-        // (the caller sees it is degraded; nothing is silently masked).
+        // @silent-fallback-ok — unreachable leader: return the labelled local view below.
       }
     }
     const sync = ctx.coordinator ? ctx.coordinator.getSyncStatus() : null;
@@ -31826,7 +31856,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       ...(ownershipLeaseState ? { ownershipLeaseState } : {}),
       answeredBy: holderUrl ? 'local-fallback' : 'local',
     });
-  });
+  }
 
   // GET /pool/placement/preview — resource-aware placement §6: a READ-ONLY dry run of
   // PlacementExecutor.decide() for a piece of work of the given weight, on this
@@ -31990,8 +32020,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // next message re-places onto the target. A non-holder PROXIES to the holder (whose
   // pin store drives routing). This is the reliable lever a session can call directly
   // instead of hoping a phrase is recognized. 503 when the pool isn't wired (dark).
-  router.post('/pool/transfer', async (req, res) => {
-    const body = (req.body ?? {}) as { topic?: unknown; to?: unknown; confirm?: unknown; confirmationChallenge?: unknown };
+  router.post('/pool/transfer', (req, res) => poolTransfer(req.body, res, false));
+  async function poolTransfer(input: unknown, res: PoolReply, localOnly: boolean) {
+    const body = (input ?? {}) as { topic?: unknown; to?: unknown; confirm?: unknown; confirmationChallenge?: unknown };
     const topicId = body.topic != null ? String(body.topic).trim() : '';
     const to = typeof body.to === 'string' ? body.to.trim() : '';
     if (!topicId || !to) {
@@ -32024,24 +32055,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     // The holder's pin store drives routing — proxy there when this machine isn't it.
-    const holderUrl = ctx.resolveRouterUrl?.() ?? null;
+    const holderUrl = localOnly ? null : ctx.resolveRouterUrl?.() ?? null;
+    if (!localOnly && !holderUrl && ctx.coordinator?.enabled && !ctx.coordinator.holdsLease()) {
+      res.status(409).json({ error: 'not-lease-holder' });
+      return;
+    }
     if (holderUrl) {
       try {
-        const r = await fetch(`${holderUrl}/pool/transfer`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            topic: topicId,
-            to,
-            confirm: body.confirm === true,
-            ...(typeof body.confirmationChallenge === 'string'
-              ? { confirmationChallenge: body.confirmationChallenge }
-              : {}),
-          }),
+        const { status, body: j } = await askHolder(holderUrl, {
+          operation: 'transfer', topic: topicId, to, confirm: body.confirm === true,
+          ...(typeof body.confirmationChallenge === 'string' ? { confirmationChallenge: body.confirmationChallenge } : {}),
         });
-        // @silent-fallback-ok — if the holder's body isn't JSON we still forward its
-        // status code with an empty object; the status is the signal, not the body.
-        const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
         // A proxied transfer returns before the holder-only implementation below,
         // so the machine that received the operator request must also arm the
         // acquire carrier after the holder proves the seat moved. This is
@@ -32051,18 +32075,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // single-flight/rate limiting. Bind the kick to the holder-authored target
         // rather than the caller's nickname so a forged/misresolved request cannot
         // fetch a different topic onto this machine.
-        if (r.ok && j.seatMoved === true && typeof j.targetMachine === 'string') {
+        if (status >= 200 && status < 300 && j.seatMoved === true && typeof j.targetMachine === 'string') {
           const topicNum = Number(topicId);
           if (Number.isFinite(topicNum)) {
             try { ctx.kickWorkingSetOnMachine?.(j.targetMachine, topicNum); }
             catch { /* @silent-fallback-ok — transfer already completed; bounded carrier retries and the manual fetch reflex remain available */ }
           }
         }
-        res.status(r.status).json({ ...j, handledBy: 'holder-proxy' });
-      } catch (err) {
-        // @silent-fallback-ok — NOT silent: a failed proxy surfaces an explicit 502 with the
-        // reason to the caller (the transfer did not happen), rather than masking the failure.
-        res.status(502).json({ error: `could not reach lease-holder to perform transfer: ${operatorError(err, res.app?.locals?.stateDir)}` });
+        res.status(status).json({ ...j, handledBy: 'holder-proxy' });
+      } catch {
+        // @silent-fallback-ok — report uncertainty without relaying transport errors or retrying a possible move.
+        res.status(502).json({ error: 'The lead machine did not confirm the result. Check placement before trying again.' });
       }
       return;
     }
@@ -32558,37 +32581,36 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       ...(drainLeg.attempted ? { drain: drainLeg } : {}),
       ...(escalationHintFiled ? { escalationHintFiled: true } : {}),
     });
-  });
+  }
 
   // POST /pool/bring-back — "Bring it back here" (app-conversations-in-the-pool §2.2): the operator's
   // explicit, confirmed takeover of a moved app conversation whose machine isn't answering. A
   // non-holder proxies to the holder. Body: { conversation: "app:<key>", confirm? }.
-  router.post('/pool/bring-back', async (req, res) => {
-    const body = (req.body ?? {}) as { conversation?: unknown; confirm?: unknown };
+  router.post('/pool/bring-back', (req, res) => poolBringBack(req.body, res, false));
+  async function poolBringBack(input: unknown, res: PoolReply, localOnly: boolean) {
+    const body = (input ?? {}) as { conversation?: unknown; confirm?: unknown };
     const keys = conversationKeys(body.conversation);
     if (!keys || keys.kind !== 'app') { res.status(400).json({ error: 'conversation must be an app conversation reference, e.g. {"conversation":"app:<key>"}' }); return; }
     const pool = getAppPoolMoves();
     if (!pool || !pool.active()) { res.status(503).json({ error: 'session pool not available (dark / single-machine install)' }); return; }
-    const holderUrl = ctx.resolveRouterUrl?.() ?? null;
+    const holderUrl = localOnly ? null : ctx.resolveRouterUrl?.() ?? null;
+    if (!localOnly && !holderUrl && ctx.coordinator?.enabled && !ctx.coordinator.holdsLease()) {
+      res.status(409).json({ error: 'not-lease-holder' });
+      return;
+    }
     if (holderUrl) {
       try {
-        const r = await fetch(`${holderUrl}/pool/bring-back`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ conversation: keys.ref, confirm: body.confirm === true }),
-        });
-        // @silent-fallback-ok — the status is the signal when the holder's body isn't JSON.
-        const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
-        res.status(r.status).json({ ...j, handledBy: 'holder-proxy' });
-      } catch (err) {
-        // @silent-fallback-ok — NOT silent: an explicit 502 with the reason; nothing was taken over.
-        res.status(502).json({ error: `could not reach lease-holder: ${operatorError(err, ctx.config.stateDir)}` });
+        const { status, body: j } = await askHolder(holderUrl, { operation: 'bring-back', conversation: keys.ref, confirm: body.confirm === true });
+        res.status(status).json({ ...j, handledBy: 'holder-proxy' });
+      } catch {
+        // @silent-fallback-ok — report uncertainty without relaying transport errors or retrying a possible move.
+        res.status(502).json({ error: 'The lead machine did not confirm the result. Check placement before trying again.' });
       }
       return;
     }
     const answer = pool.bringBack({ conversationKey: keys.id, confirmed: body.confirm === true });
     res.status(answer.status).json(answer.body);
-  });
+  }
 
   // POST /pool/unpin — U4.1 §2B: the deliberate UNPIN surface. Body: { topic }.
   // Clears the topic's placement pin through the one-HLC tombstone funnel
@@ -32597,8 +32619,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // (the live defect-2 bug — `buildTopicPinTombstone` had ZERO callers). A
   // non-holder PROXIES to the holder (whose pin store drives routing), exactly
   // like POST /pool/transfer. 503 when the pool isn't wired (dark / single).
-  router.post('/pool/unpin', async (req, res) => {
-    const body = (req.body ?? {}) as { topic?: unknown };
+  router.post('/pool/unpin', (req, res) => poolUnpin(req.body, res, false));
+  async function poolUnpin(input: unknown, res: PoolReply, localOnly: boolean) {
+    const body = (input ?? {}) as { topic?: unknown };
     const topicId = body.topic != null ? String(body.topic).trim() : '';
     if (!topicId) {
       res.status(400).json({ error: 'topic is required, e.g. {"topic":13481}' });
@@ -32608,22 +32631,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(503).json({ error: 'session pool not available (dark / single-machine install)' });
       return;
     }
-    const holderUrl = ctx.resolveRouterUrl?.() ?? null;
+    const holderUrl = localOnly ? null : ctx.resolveRouterUrl?.() ?? null;
+    if (!localOnly && !holderUrl && ctx.coordinator?.enabled && !ctx.coordinator.holdsLease()) {
+      res.status(409).json({ error: 'not-lease-holder' });
+      return;
+    }
     if (holderUrl) {
       try {
-        const r = await fetch(`${holderUrl}/pool/unpin`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ topic: topicId }),
-        });
-        // @silent-fallback-ok — if the holder's body isn't JSON we still forward its
-        // status code with an empty object; the status is the signal, not the body.
-        const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
-        res.status(r.status).json({ ...j, handledBy: 'holder-proxy' });
-      } catch (err) {
-        // @silent-fallback-ok — NOT silent: a failed proxy surfaces an explicit 502 with
-        // the reason (the unpin did not happen), never a masked failure.
-        res.status(502).json({ error: `could not reach lease-holder to unpin: ${operatorError(err, res.app?.locals?.stateDir)}` });
+        const { status, body: j } = await askHolder(holderUrl, { operation: 'unpin', topic: topicId });
+        res.status(status).json({ ...j, handledBy: 'holder-proxy' });
+      } catch {
+        // @silent-fallback-ok — report uncertainty without relaying transport errors or retrying a possible move.
+        res.status(502).json({ error: 'The lead machine did not confirm the result. Check placement before trying again.' });
       }
       return;
     }
@@ -32635,9 +32654,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       );
       res.json({ topic: topicId, unpinned: true, hadPin: r.hadPin, tombstoneReplicated: r.hlc !== undefined });
     } catch (err) {
-      res.status(500).json({ error: `unpin failed: ${operatorError(err, res.app?.locals?.stateDir)}` });
+      res.status(500).json({ error: `unpin failed: ${operatorError(err, ctx.config.stateDir)}` });
     }
-  });
+  }
 
   // GET /pool/pin-quarantine — U4.1 §2C: the sticky skew-quarantine set (read-only)
   // + the fold view's status. 503 when the pin fold isn't wired (dark).
@@ -32936,6 +32955,28 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
   });
 
+  async function handleHolderRequest(request: HolderRequest, sender: string) {
+    if (!ctx.meshSelfId || sender === ctx.meshSelfId || !ctx.coordinator?.holdsLease()
+        || ctx.coordinator.currentLeaseHolder() !== ctx.meshSelfId) {
+      return { status: 409, body: { error: 'not-lease-holder' } };
+    }
+    // Invoke the same validation and mutation once, without resolving another hop.
+    let status = 200;
+    let body: Record<string, unknown> | undefined;
+    const reply: PoolReply = {
+      status(code) { status = code; return this; },
+      json(value) { body = value; },
+    };
+    switch (request?.operation) {
+      case 'placement': await poolPlacement(request.topic, reply, true); break;
+      case 'transfer': await poolTransfer(request, reply, true); break;
+      case 'bring-back': await poolBringBack(request, reply, true); break;
+      case 'unpin': await poolUnpin(request, reply, true); break;
+      default: return { status: 400, body: { error: 'Unknown holder operation' } };
+    }
+    return { status, body };
+  }
+
   // POST /mesh/rpc — the MeshRpc receive endpoint (§L0). Body = a signed,
   // recipient-bound MeshEnvelope. The dispatcher runs verify→RBAC→nonce-burn→
   // handler and returns a typed reason + HTTP status (401/403 auth, 409 freshness,
@@ -32952,7 +32993,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     try {
-      const r = await ctx.meshRpcDispatcher.dispatch(env as import('../core/MeshRpc.js').MeshEnvelope);
+      const r = await ctx.meshRpcDispatcher.dispatch(env as import('../core/MeshRpc.js').MeshEnvelope, handleHolderRequest);
       // A CGNAT source address is not a Tailscale node identity. Keep recording
       // it as non-authoritative telemetry only until the listener can bind a
       // verified tailnet node credential to the asserted machineId.

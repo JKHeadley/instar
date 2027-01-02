@@ -256,6 +256,24 @@ describe('MeshRpc — dispatcher (receive side)', () => {
     return { d, recorded, rejected, handled };
   }
 
+  it('admits a holder request from an active sibling exactly once', async () => {
+    const used = new Set<string>();
+    let active = true;
+    let calls = 0;
+    const { d } = makeDispatcher({
+      verify: verifyDeps('B', { isRegisteredPeer: s => active && s === 'A', seenNonce: (_, n) => used.has(n) }),
+      recordNonce: (_, n) => used.add(n),
+      handlers: { 'holder-request': () => ++calls },
+    });
+    const command = { type: 'holder-request', request: { operation: 'unpin', topic: '42' } } as const;
+    const envelope = envFrom({ sender: 'A', recipient: 'B', command });
+    expect(await d.dispatch(envelope)).toMatchObject({ ok: true, result: 1 });
+    expect(await d.dispatch(envelope)).toMatchObject({ reason: 'replayed-nonce' });
+    active = false;
+    expect(await d.dispatch(envFrom({ sender: 'A', recipient: 'B', command, nonce: 'fresh' }))).toMatchObject({ reason: 'unknown-sender' });
+    expect(calls).toBe(1);
+  });
+
   it('accepts → records nonce → dispatches to the handler → returns result', async () => {
     const { d, recorded, handled } = makeDispatcher();
     const env = envFrom({ sender: 'ROUTER', recipient: 'B', command: { type: 'place', session: 's', machine: 'm' } });

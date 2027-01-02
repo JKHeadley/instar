@@ -15,6 +15,8 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import os from 'node:os';
+import { MeshRpcDispatcher } from '../../src/core/MeshRpc.js';
+import { MeshRpcClient } from '../../src/core/MeshRpcClient.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SessionManager } from '../../src/core/SessionManager.js';
@@ -88,6 +90,15 @@ describe('E2E: pool placement + transfer routes are ALIVE through the real Agent
       sessionOwnershipRegistry: ownReg,
       topicPinStore: pinStore,
       meshSelfId: SELF,
+      meshRpcDispatcher: new MeshRpcDispatcher({
+        verify: {
+          selfMachineId: SELF, now: Date.now, seenNonce: () => false,
+          verify: (bytes, signature) => signature === 'fixture:' + bytes,
+          isRegisteredPeer: id => id === PEER,
+        },
+        rbac: { routerHolder: () => null, ownerOf: () => null, placementTargetOf: () => null },
+        handlers: {}, recordNonce: () => {},
+      }),
       resolveRouterUrl: () => null, // single node acting as holder
       resolvePeerUrls: () => [{ machineId: PEER, url: `http://127.0.0.1:${(peer.address() as AddressInfo).port}`, kind: 'lan' }],
     });
@@ -156,6 +167,19 @@ describe('E2E: pool placement + transfer routes are ALIVE through the real Agent
     }
     sessions = [];
     expect((await back(504)).status).toBe(200);
+  });
+
+  it('a signed move without a current leader stops at the receiving server', async () => {
+    const client = new MeshRpcClient({ selfMachineId: PEER, sign: bytes => 'fixture:' + bytes, nonce: () => 'once' });
+    const reply = await client.send({ machineId: SELF, url: base }, {
+      type: 'holder-request', request: { operation: 'transfer', topic: '503', to: 'Laptop', confirm: false },
+    }, 0);
+    expect(reply).toMatchObject({ ok: true, result: { status: 409, body: { error: 'not-lease-holder' } } });
+    const denied = await fetch(base + '/pool/transfer', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic: 503, to: 'Laptop' }),
+    });
+    expect([401, 403]).toContain(denied.status);
+    expect(pinStore.get('503')).toBeFalsy();
   });
 
   it('routes sit behind auth (401/403 without a Bearer token) — proves the real middleware stack', async () => {
