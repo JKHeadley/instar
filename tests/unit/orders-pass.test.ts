@@ -13,6 +13,7 @@ import { buildTopicStartPath } from '../../src/orders/orderBridge.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
+import { buildOrderRuntime } from '../../src/orders/orderWiring.js';
 import { OrderStore } from '../../src/orders/OrderStore.js';
 import { OrderService } from '../../src/orders/OrderService.js';
 import { SentLedger, SENT_MAX_ATTEMPTS, SENT_MAX_REFUSALS } from '../../src/orders/SentLedger.js';
@@ -312,6 +313,72 @@ describe('FollowThroughPass', () => {
     expect(starts).toHaveLength(0);
   });
 
+  it('keeps a delivery accepted between the pool read and the adoption mark', async () => {
+    const previous = rig();
+    const { block } = await previous.svc.create(order(), issuer);
+    const dir = path.join(tmpDir, 'orchard');
+    const next = buildOrderRuntime({
+      tracker: new CommitmentTracker({ stateDir: dir, liveConfig: new LiveConfig(dir), originMachineId: 'orchard' }),
+      stateDir: dir, selfMachineId: () => 'orchard', leaseHolder: () => 'orchard', holdsLease: () => true,
+      conversationKnown: () => true, enabled: () => true, now: () => now, digestHour: () => 8, timeZone: () => 'UTC',
+      readPeers: async () => ({ copies: [{ block, machineId: 'm_self', local: false }], unreadable: [] }),
+      forward: async (_, payload) => {
+        await previous.svc.act(block.orderId, 'deliver', { evidence: 'Crates counted' }, issuer);
+        return previous.svc.applyForwarded(payload);
+      },
+      locateSession: async () => ({ state: 'none' }),
+      send: async (to, msg) => { sends.push({ to, ...msg }); return { ok: true }; },
+      startConversation: async (key, brief) => { starts.push({ key, brief }); return startAnswer; },
+    });
+    now += 5 * H;
+    const report = await next.pass.run();
+    expect(report.errors).toEqual([]);
+    expect(previous.store.findLocal(block.orderId)?.block.adoptedBy).toBe('orchard');
+    const current = next.store.findLocal(block.orderId)!;
+    expect(current.view.state).toBe('delivered');
+    expect(current.block.adoptedBy).toBeUndefined();
+    expect(current.block.history.filter(e => e.kind === 'deliver')).toHaveLength(1);
+    expect(starts).toEqual([]);
+    expect(sends).toEqual([]);
+  });
+
+  it('writes an adopted order once when the other machine answers with nothing but the mark', async () => {
+    const previous = rig();
+    const { block } = await previous.svc.create(order(), issuer);
+    const dir = path.join(tmpDir, 'orchard');
+    const next = buildOrderRuntime({
+      tracker: new CommitmentTracker({ stateDir: dir, liveConfig: new LiveConfig(dir), originMachineId: 'orchard' }),
+      stateDir: dir, selfMachineId: () => 'orchard', leaseHolder: () => 'orchard', holdsLease: () => true,
+      conversationKnown: () => true, enabled: () => true, now: () => now, digestHour: () => 8, timeZone: () => 'UTC',
+      readPeers: async () => ({ copies: [{ block, machineId: 'm_self', local: false }], unreadable: [] }),
+      forward: async (_, payload) => previous.svc.applyForwarded(payload),
+      locateSession: async () => ({ state: 'none' }),
+      send: async () => ({ ok: true }),
+      startConversation: async () => startAnswer,
+    });
+    const write = next.store.replaceBlock.bind(next.store);
+    let writes = 0;
+    next.store.replaceBlock = async (...args) => { writes++; return write(...args); };
+    now += 5 * H;
+    expect((await next.pass.run()).errors).toEqual([]);
+    expect(previous.store.findLocal(block.orderId)?.block.adoptedBy).toBe('orchard');
+    expect(writes).toBe(1);
+  });
+
+  it('recovers a delivery held only in the local marker when taking the order back', async () => {
+    const { svc, pass, store } = rig();
+    const { block } = await svc.create(order(), issuer);
+    await svc.act(block.orderId, 'deliver', { evidence: 'Labels printed' }, issuer);
+    await svc.applyForwarded({ op: 'adopt-mark', orderId: block.orderId, origin: 'orchard', hop: 1 });
+    expect((await pass.run()).orders).toBe(0);
+    peers = [{ block, machineId: 'orchard', local: false }];
+    expect((await pass.run()).adopted).toBe(1);
+    const current = store.findLocal(block.orderId)!;
+    expect(current.view.state).toBe('delivered');
+    expect(current.block.adoptedBy).toBeUndefined();
+    expect(current.block.history.filter(e => e.kind === 'create')).toHaveLength(1);
+  });
+
   it('adopts an order held only on another machine and marks the peer copy', async () => {
     const marks: string[] = [];
     const { svc, pass, store } = rig({ markAdoptedOnPeer: async (m, id) => { marks.push(`${m}:${id}`); return true; } });
@@ -329,7 +396,8 @@ describe('FollowThroughPass', () => {
     const delivered = { ...block, history: [...block.history, { eventId: 'ev_d', originMachineId: 'm_old', kind: 'deliver' as const, at: new Date(T0 + 4.5 * H).toISOString(), actor: { verified: false }, evidence: 'x' }] };
     peers = [{ block: delivered, machineId: 'm_old', local: false }];
     now = T0 + 5 * H;
-    await pass.run();
+    const report = await pass.run();
+    expect(report.errors).toContain(`${block.orderId}: adoption marker not yet accepted by m_old`);
     // merged copy is closed: nothing started
     expect(starts).toHaveLength(0);
     expect(deriveOrderId('telegram:1', 'r1')).toBe(block.orderId);

@@ -10,7 +10,7 @@
 import type { CommitmentTracker, Commitment, CommitmentStatus } from '../monitoring/CommitmentTracker.js';
 import {
   workerProgress, workerConfirmation, ORDER_HOLD_REASON, ORDER_OPT_OUT_REASON, ORDER_HISTORY_MAX,
-  orderExternalKey, replayOrder, isClosed,
+  orderExternalKey, replayOrder, isClosed, mergeOrderCopies,
   type OrderBlock, type OrderEvent, type OrderView, type OrderState,
 } from './orderModel.js';
 
@@ -85,13 +85,18 @@ export class OrderStore {
    * (by id) are skipped (and, for an order action, its patch too), so a retried
    * write changes nothing.
    */
-  async appendEvents(orderId: string, events: OrderEvent[], patch?: Partial<Pick<OrderBlock, 'creationNotice' | 'adoptedBy' | 'expectedResult' | 'kind' | 'sourceMessageId'>>, opts: { patchOnlyWithNewEvents?: boolean } = {}): Promise<LocalOrder> {
+  async appendEvents(orderId: string, events: OrderEvent[], patch?: Partial<Pick<OrderBlock, 'creationNotice' | 'adoptedBy' | 'expectedResult' | 'kind' | 'sourceMessageId'>>, opts: { patchOnlyWithNewEvents?: boolean; requireLive?: boolean } = {}): Promise<LocalOrder> {
     const found = this.findLocal(orderId);
     if (!found) throw new OrderError('order-not-found', `no order ${orderId} on this machine`, 404);
     const updated = await this.tracker.mutate(found.commitment.id, (c) => {
       if (!c.order) return c;
       const have = new Set(c.order.history.map((e) => e.eventId));
       const fresh = events.filter((e) => !have.has(e.eventId));
+      // Serialize the holder check with adoption. An already stored action can still be acknowledged.
+      if (opts.requireLive && c.order.adoptedBy) {
+        if (events.length && !fresh.length) return c;
+        throw new OrderError('order-adopted', 'Another machine now holds this order', 409);
+      }
       // Recheck under the same mutation that appends, including a forwarded start.
       if (fresh.some(workerConfirmation)) {
         const event = fresh[0];
@@ -122,11 +127,12 @@ export class OrderStore {
     return { commitment: updated, block, view: replayOrder(block) };
   }
 
-  /** Replace a local copy's block with a merged one (adoption, copy settlement). */
-  async replaceBlock(orderId: string, block: OrderBlock): Promise<LocalOrder> {
+  /** During takeover, include the current row even if it was a marker or changed since the pool read. */
+  async replaceBlock(orderId: string, block: OrderBlock, includeCurrent = false): Promise<LocalOrder> {
     const found = this.findLocal(orderId);
     if (!found) throw new OrderError('order-not-found', `no order ${orderId} on this machine`, 404);
-    const updated = await this.tracker.mutate(found.commitment.id, (c) => projectRow(c, block));
+    const updated = await this.tracker.mutate(found.commitment.id, (c) =>
+      projectRow(c, includeCurrent && c.order ? mergeOrderCopies([block, c.order]) : block));
     return { commitment: updated, block: updated.order!, view: replayOrder(updated.order!) };
   }
 }
