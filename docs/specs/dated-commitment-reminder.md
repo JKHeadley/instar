@@ -106,6 +106,8 @@ cadence input with existing semantics (it moves as the beacon nudges). A field
 that both drives cadence and pins a one-time reminder would make each behaviour
 a side effect of the other.
 
+With the beacon off, an explicit opt-out can carry nextUpdateDueAt for the agent's own reminder. This time does not schedule a check-in to the person.
+
 ### 2.3 Firing, and what a reminder is allowed to be
 
 **The full eligibility predicate** (all clauses must hold — stated completely

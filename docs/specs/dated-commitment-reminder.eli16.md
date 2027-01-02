@@ -28,6 +28,8 @@ The message says what I promised and that the date has come. It deliberately
 does **not** say the work is done — a reminder that implies completion is worse
 than no reminder, because it closes the question instead of reopening it.
 
+I can save a separate time to remind myself about the work without scheduling a message to you.
+
 ## Two choices worth explaining
 
 **Why one watcher instead of one alarm per promise.** The obvious approach is to
@@ -84,3 +86,7 @@ in, a short message in that conversation saying so.
 
 Not a status update. Not a claim of progress. Just the date arriving, out loud,
 so it's yours to act on rather than mine to remember.
+
+## Note on private reminders (2 January)
+
+Your agent can also save a time only for itself. Then the working session gets a note to look again, and you get no message about it.

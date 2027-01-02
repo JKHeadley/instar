@@ -310,7 +310,8 @@ export function buildPromiseHandoffText(opts: {
 
 export interface DateMissingHint {
   found: string;
-  suggestedSoftDeadlineAt: string;
+  suggestedSoftDeadlineAt?: string;
+  suggestedNextUpdateDueAt?: string;
   suggestedLocal: string;
   ask: string;
 }
@@ -321,17 +322,27 @@ export interface DateMissingHint {
  * ASK; the recording session decides the date. Never writes anything.
  */
 export function buildDateMissingHint(
-  c: Pick<Commitment, 'id' | 'topicId' | 'softDeadlineAt' | 'checkInAt' | 'agentResponse' | 'originMachineId'>,
+  c: Pick<Commitment, 'id' | 'topicId' | 'softDeadlineAt' | 'checkInAt' | 'agentResponse' | 'originMachineId'
+    | 'followThroughOptOutReason' | 'nextUpdateDueAt' | 'hardDeadlineAt'>,
   nowMs: number,
   detect: (text: string, nowMs: number, tz?: string | null) => { dueAtMs: number; phrase: string } | null,
   timeZone?: string | null,
 ): DateMissingHint | null {
   if (typeof c.topicId !== 'number' || c.softDeadlineAt || c.checkInAt) return null;
+  if (c.followThroughOptOutReason && (c.nextUpdateDueAt || c.hardDeadlineAt)) return null;
   const found = detect(c.agentResponse ?? '', nowMs, timeZone);
   if (!found) return null;
   const iso = new Date(found.dueAtMs).toISOString();
   const phrase = found.phrase.replace(/[.\s]+$/, '');
   const q = c.originMachineId ? `?origin=${encodeURIComponent(c.originMachineId)}` : '';
+  if (c.followThroughOptOutReason) {
+    return {
+      found: phrase,
+      suggestedNextUpdateDueAt: iso,
+      suggestedLocal: formatPromisedTime(iso, timeZone),
+      ask: `This promise mentions "${phrase}". If that is when it is due, record the time for the session without enabling a reminder to the person. PATCH /commitments/${c.id}${q} {"nextUpdateDueAt": "${iso}"}.`,
+    };
+  }
   return {
     found: phrase,
     suggestedSoftDeadlineAt: iso,
