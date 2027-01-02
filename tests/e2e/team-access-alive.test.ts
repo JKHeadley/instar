@@ -51,7 +51,8 @@ async function boot() {
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
   sessionManager.spawnInteractiveSession = async (message: string) => { spawned.push(message); return 'app-session-1'; };
-  sessionManager.injectMessage = () => true;
+  const injected: string[] = [];
+  sessionManager.injectMessage = (_session: string, text: string) => { injected.push(text); return true; };
   sessionManager.config = privacy;
   sessionManager.memoryPrivacyWiring = {
     privacy: { get enabled() { return privacy.on; }, isMultiPerson: () => false, ownerUserId: () => null },
@@ -71,7 +72,7 @@ async function boot() {
   }) as unknown as typeof fetch;
   server.mobilePairing!.deps.ownerDM = async (text) => { dms.push(text); return 1; };
   server.mobilePairing!.deps.telegramOwnerPresent = () => true;
-  return { server, app, privacy, changed, spawned, dms };
+  return { server, app, privacy, changed, spawned, injected, dms };
 }
 
 let clock = Date.now();
@@ -89,7 +90,7 @@ const rid = () => `${Date.now()}-${crypto.randomUUID()}`;
 
 describe('team access — production wiring', () => {
   it('runs the whole journey on a real server', async () => {
-    const { server, app, privacy, changed, spawned, dms } = await boot();
+    const { server, app, privacy, changed, spawned, injected, dms } = await boot();
     const auth = (q: request.Test) => q.set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'team-e2e');
     expect(server.mobilePairing!.teamActionRunner).toBeTypeOf('function');
 
@@ -182,6 +183,22 @@ describe('team access — production wiring', () => {
     expect(JSON.stringify((await mia('GET', '/mobile/conversations?scope=pool')).body)).not.toContain('Words from before');
     expect(JSON.stringify((await owner('GET', '/mobile/conversations')).body)).toContain('Words from before');
     expect(server.mobilePairing!.deviceMayReadMessage(redeemed.body.deviceId, shared, 'held-msg')).toBe(false); // no push about it either
+    // She cannot answer it either, and hears the same as for a message that never was.
+    const answer = (who: typeof mia, eventId: string) => who('POST', `/mobile/chat/app/${shared}/reply`, { text: 'About that one', requestId: rid(), replyTo: { eventId } });
+    const refusedReply = await answer(mia, 'held-1');
+    expect(refusedReply.status).toBe(409);
+    expect(refusedReply.body.error).toBe('reply-source-unavailable');
+    expect((await answer(mia, 'never-was')).body).toEqual(refusedReply.body);
+    // The owner answers it. She reads the answer without a trace of what it is about, and so does the session that serves both.
+    const answered = await answer(owner, 'held-1');
+    expect(answered.status).toBe(200);
+    const row = async (who: typeof mia) => (await who('GET', `/mobile/chat/app/${shared}/messages`)).body.messages.find((x: { eventId?: string }) => x.eventId === answered.body.eventId).reply;
+    expect(await row(mia)).toEqual({ state: 'unavailable' });
+    expect(await row(owner)).toMatchObject({ state: 'available', eventId: 'held-1', preview: 'Words from before she joined' });
+    const told = [...spawned, ...injected].filter((s) => s.includes('About that one'));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain('its text is not available');
+    expect(told[0]).not.toContain('Words from before');
     // A push has no text, so a reply still on its way from a peer may announce itself, and a topic cannot be held.
     expect(server.mobilePairing!.deviceMayReadMessage(redeemed.body.deviceId, shared, 'not-here-yet')).toBe(true);
     expect(server.mobilePairing!.mayReadMessageId(server.mobilePairing!.personOfDevice(server.mobilePairing!.devices.get(redeemed.body.deviceId)!) as never, 'telegram:50', 'topic-50-1')).toBe(true);
