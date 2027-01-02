@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto';
 import type { Request, Response, Router } from 'express';
 import { needsViewer, type NeedsViewerRole } from './needsRoutes.js';
 import { ownerDeviceOf, ownerDeviceOnly } from './mobilePairingRoutes.js';
+import { sendWithSteadyTag } from './conversationPeerPages.js';
 import { doneItemCheckRef, isValidConversationKey } from '../core/ChiefOfStaffStore.js';
 import type { CheckNowResult } from '../core/ChiefOfStaffLoop.js';
 import { activeRegistryTopics, continuedTopics, openAfterClosing, registryTopicId, type RegistryProjectRow } from '../core/workFrontDoorsGraph.js';
@@ -841,7 +842,7 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
     const read = deps.milestones;
     const projects = await withSteps(answer.projects, snapshot.decisions, ctxNow(),
       read && (() => snapshot.milestones ??= read()));
-    res.json({ ...answer, projects, ...choices, viewer: { role } } satisfies ProjectsAnswer);
+    sendWithSteadyTag(res, { ...answer, projects, ...choices, viewer: { role } } satisfies ProjectsAnswer);
   };
   const settle = (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');

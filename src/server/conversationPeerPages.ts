@@ -46,16 +46,22 @@ interface PoolPart {
   asleepOrUnreachable?: ReadonlyArray<Record<string, unknown>>;
 }
 
+type AppWithTime = { summary: { asOf: unknown } };
+const hasTime = (app: unknown): app is AppWithTime => (app as Partial<AppWithTime> | null)?.summary?.asOf !== undefined;
+
 /**
- * Sends an answer over all machines with an ETag that changes only when something is new for the reader, who then gets 304
- * instead of the same rows. The ETag leaves out what moves by itself: when kept rows were read (that there are such rows
+ * Sends an answer, mostly one over all machines, with an ETag that changes only when something is new for the
+ * reader, who then gets 304 instead of the same rows. The ETag leaves out what moves by itself: when kept rows were read (that there are such rows
  * still counts), when a machine was last seen, who answered first, and for a machine named in `waiting` the reason.
  * A machine that is only late, with its rows in the answer, is nothing new either: the ETag of the same answer with that
- * machine there, or failed, still holds. Made from this reader's own answer, and weak, so the answer is still packed.
+ * machine there, or failed, still holds. For a project's app it leaves out when the summary was made, except for the hour: a
+ * page calls a summary older than a day "last updated" on a date, so the time a reader keeps must not fall that far behind
+ * while the summary is still made anew. Made from this reader's own answer, and weak, so the answer is still packed.
  */
-export function sendWithSteadyTag<B extends { pool: PoolPart }>(res: Response, body: B): void {
-  const rest = JSON.stringify({ ...body, pool: undefined });
-  const { waiting: named = [], readAgainMs: _followsFromTheStates, ...pool } = body.pool;
+export function sendWithSteadyTag<B extends { pool?: PoolPart; projects?: ReadonlyArray<{ apps?: unknown[] }> }>(res: Response, body: B): void {
+  const rest = JSON.stringify({ ...body, pool: undefined, projects: body.projects?.map((p) => ({ ...p,
+    apps: p.apps?.map((a) => hasTime(a) ? { ...a, summary: { ...a.summary, asOf: String(a.summary.asOf).slice(0, 13) } } : a) })) });
+  const { waiting: named = [], readAgainMs: _followsFromTheStates, ...pool }: PoolPart = body.pool ?? {};
   const others = <M extends { machineId?: unknown }>(list: readonly M[] | undefined) => list?.filter((m) => !named.some((w) => w.machineId === m.machineId));
   const tag = (waiting: WaitingMachine[]): void => {
     const parts = JSON.stringify([waiting.map((w) => ({ ...w, rowsAt: w.rowsAt !== null })), { ...pool,
