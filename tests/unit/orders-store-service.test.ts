@@ -387,6 +387,37 @@ describe('one writer', () => {
     expect(row.autoExpiryHold).toBeUndefined();
   });
 
+  it('keeps a marked order pending until its holder can accept the same closing letter', async () => {
+    const holder = service().svc;
+    const { block } = await holder.create(input, issuer);
+    const dir = path.join(tmpDir, 'reader');
+    const store = new OrderStore(new CommitmentTracker({ stateDir: dir, liveConfig: new LiveConfig(dir), originMachineId: 'reader' }));
+    let available = false;
+    const reader = service({
+      store, selfMachineId: () => 'reader',
+      readPeers: async () => ({
+        copies: available ? [{ block, machineId: 'm_self', local: false }] : [],
+        unreadable: available ? ['other'] : ['m_self'],
+      }),
+      forward: (_, payload) => holder.applyForwarded({ ...payload, verifiedSender: 'reader' }),
+    }).svc;
+    store.create({ ...block, adoptedBy: 'm_self' }, { userRequest: 'Check the orchard' });
+    const close = () => reader.closeByLetter(block.orderId,
+      { messageId: 'orchard', phase: 'delivered', receiverKey: issuer.conversationKey },
+      { conversationKey: input.assignee, verified: true });
+    await expect(close()).rejects.toMatchObject({ code: 'order-not-readable', status: 503 });
+    expect((await holder.read(block.orderId))?.view.state).toBe('open');
+    available = true;
+    await close();
+    expect((await holder.read(block.orderId))?.view.state).toBe('delivered');
+  });
+
+  it('refuses to declare an order absent without a marker when a peer is unreadable', async () => {
+    const { svc } = service({ readPeers: async () => ({ copies: [], unreadable: ['orchard'] }) });
+    await expect(svc.read('ord_0123456789abcdef0123')).rejects.toMatchObject({ code: 'order-not-readable', status: 503 });
+    expect((await svc.digestFor(issuer.conversationKey)).coverage).toEqual({ complete: false, unreadable: ['orchard'] });
+  });
+
   it('lists across machines, merging copies by id and naming unreadable peers', async () => {
     const { svc, store } = service();
     const { block } = await svc.create(input, issuer);
