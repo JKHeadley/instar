@@ -17,6 +17,9 @@ elif [[ ! -s $1 ]]; then
   exit 1
 fi
 
+# Stops on an unknown way, and on a stored key where npm's own connection is to be used.
+bash "$(dirname -- "${BASH_SOURCE[0]}")/npm-publish-way.sh" ordinary publish > /dev/null
+
 if [[ ${INSTAR_NPM_PUBLISH_HOLD_HINT:-} != true ]]; then
   exec npm publish "$@" --provenance --access public --tag fleet
 fi
