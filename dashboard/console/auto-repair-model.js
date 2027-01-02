@@ -25,7 +25,7 @@ const BLOCKER_WORDS = {
   'profile-directory-missing': 'its sign-in profile folder is missing here',
   'no-open-incident': 'the sign-in failure is not confirmed here yet',
   'device-limit-benched': 'it hit the provider’s device limit',
-  'feature-unavailable': 'repair is not running on this machine',
+  'feature-unavailable': 'repair is not running',
 };
 
 /** One plain sentence per result code (the table in spec §6). */
@@ -36,8 +36,8 @@ export function resultWords(r) {
     return r.restartRequested ? `${base} — restarting` : base;
   }
   switch (r.error) {
-    case 'route-missing': case 'delivery-refused': return 'This machine refused; it may need an Instar update.';
-    case 'target-unreachable': case 'delivery-failed': return 'Couldn’t reach this machine. Try again.';
+    case 'route-missing': case 'delivery-refused': return 'The request was refused. An Instar update may be needed.';
+    case 'target-unreachable': case 'delivery-failed': return 'Couldn’t connect. Try again.';
     case 'stale-config': return 'Its setting changed meanwhile; check the row and tap again.';
     case 'outcome-unknown': return 'May have applied; checking again.';
     // 'owner-must-enable-here' is the answer of a machine on an older Instar; 'operator-unlock-missing'
@@ -57,10 +57,10 @@ export function resultWords(r) {
  * the results from running together into one paragraph). `rows` gives each machine its name.
  */
 export function resultLines(results, rows) {
-  const names = new Map((Array.isArray(rows) ? rows : []).map((r) => [r.machineId, r.name]));
+  const names = new Map((Array.isArray(rows) ? rows : []).map((r) => [r.machineId, verifiedDisplayName(r.name, r.machineId)]));
   return (Array.isArray(results) ? results : []).map((x) => ({
     ok: Boolean(x && x.ok),
-    name: names.get(x && x.machineId) || 'A machine',
+    name: names.get(x && x.machineId) || 'that computer',
     words: resultWords(x),
   }));
 }
@@ -85,7 +85,7 @@ export function buildAutoRepair(relogin, { names = {}, blockers = [], poolMachin
     .map(machine => [machine.machineId, machine.nickname]));
   const verifiedName = (id, nick) => verifiedDisplayName(nick, id) || verifiedDisplayName(names[id], id) ||
     verifiedDisplayName(rosterNames.get(id), id);
-  const nameOf = (id, nick) => verifiedName(id, nick) || 'A machine';
+  const nameOf = (id, nick) => verifiedName(id, nick) || 'that computer';
   const rows = [];
   const seen = new Set();
   for (const c of configs) {
@@ -111,8 +111,8 @@ export function buildAutoRepair(relogin, { names = {}, blockers = [], poolMachin
     // 2026-11-10: every action for the agent from any dashboard).
     const canTurnOn = finalList !== null && finalList.length > 0;
     let blockedWhy = null;
-    if (finalList === null) blockedWhy = 'Couldn’t read this machine’s accounts.';
-    else if (finalList.length === 0) blockedWhy = 'No accounts on this machine yet.';
+    if (finalList === null) blockedWhy = 'Couldn’t read the account list.';
+    else if (finalList.length === 0) blockedWhy = 'No accounts yet.';
     rows.push({
       machineId: c.machineId, name: nameOf(c.machineId, c.machineNickname), self, mode,
       stateWords: STATE_WORDS[mode], revision: typeof c.revision === 'string' ? c.revision : null,
@@ -132,14 +132,14 @@ export function buildAutoRepair(relogin, { names = {}, blockers = [], poolMachin
     const name = nameOf(f.machineId);
     const timedOut = f.error === 'timeout';
     rows.push({ machineId: f.machineId, name, retryable: true,
-      unreadable: timedOut ? 'Still checking this machine.' : unreachableSentence(
+      unreadable: timedOut ? 'Still checking.' : unreachableSentence(
         verifiedName(f.machineId), poolMachine(poolMachines, f.machineId), f, now) });
   }
   for (const machine of [...(inventory ?? []), ...roster]) {
     const id = machine?.machineId;
     if (typeof id !== 'string' || !id || seen.has(id)) continue;
     seen.add(id);
-    rows.push({ machineId: id, name: nameOf(id, machine.nickname), retryable: true, unreadable: 'Still checking this machine.' });
+    rows.push({ machineId: id, name: nameOf(id, machine.nickname), retryable: true, unreadable: 'Still checking.' });
   }
   const unresolved = !readOk || (poolMachines !== null && inventory === null) ||
     rows.some(row => row.unreadable || row.finalList === null || !row.revision);

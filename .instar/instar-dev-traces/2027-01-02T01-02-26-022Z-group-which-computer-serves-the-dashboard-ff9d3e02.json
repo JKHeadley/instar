@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-which-computer-serves-the-dashboard",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-02T01:02:26.022Z",
+  "artifactPath": "upgrades/side-effects/group-which-computer-serves-the-dashboard.md",
+  "artifactSha256": "1d68ccedd68271d248d1d709634d3569df8b007f24289662267dddcb3abd8adc",
+  "coveredFiles": [
+    "dashboard/console/accounts-model.js",
+    "dashboard/console/accounts.js",
+    "dashboard/console/agents-model.js",
+    "dashboard/console/allowed-model.js",
+    "dashboard/console/allowed.js",
+    "dashboard/console/auto-repair-model.js",
+    "dashboard/console/chats-model.js",
+    "tests/unit/console-accounts.test.ts",
+    "tests/unit/console-agents.test.ts",
+    "tests/unit/console-allowed.test.ts",
+    "tests/unit/console-auto-repair-model.test.ts",
+    "tests/unit/console-chats-model.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only the labels and their regression cases change. The controls perform the same actions on the same records.",
+  "eli16Path": "upgrades/side-effects/which-computer-serves-the-dashboard.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-which-computer-serves-the-dashboard.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5427778b34306525ec6342e7abcc14a710ae38e029f46e8fd36192aff7558b5c",
+    "excludedPaths": [],
+    "withheldPathCount": 25,
+    "checkedAt": "2027-01-02T01:02:27.467Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

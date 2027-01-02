@@ -77,6 +77,12 @@ describe('the list', () => {
   });
 });
 
+it('locates the browser limit on the serving computer, not on the device that is being set up', () => {
+  const refusal = { error: 'too-many-browsers', deviceName: 'Pocket' };
+  expect(m.setupRefusal(409, refusal)).toBe('The computer serving this page already has the most browsers it allows. Remove one in People > Devices first.');
+  expect(m.setupRefusal(400, { error: 'not-secure-address' })).toContain('this computer at localhost');
+});
+
 describe('bubbles and the five origin verdicts', () => {
   const op = (extra: object) => ({ eventId: 'e1', messageId: 'msg-1', role: 'operator', text: 'hello', at: '2026-11-08T10:00:00Z', deliveryState: 'delivered', ...extra });
   it('verified: signed; from a browser; this browser; approved on dashboard', () => {
@@ -88,7 +94,7 @@ describe('bubbles and the five origin verdicts', () => {
   it('redacted, failed, unknown, none', () => {
     expect(m.bubble('app', op({ originVerified: 'redacted' })).mark.label).toBe('signed — an invite or desktop code was removed');
     expect(m.bubble('app', op({ originVerified: 'failed' })).mark).toMatchObject({ label: '⚠ signature does not check out', tone: 'bad' });
-    expect(m.bubble('app', op({ originVerified: 'unknown' })).mark.label).toBe('couldn\'t check on this machine');
+    expect(m.bubble('app', op({ originVerified: 'unknown' })).mark.label).toBe('couldn\'t be checked');
     expect(m.bubble('app', op({ originVerified: 'none' })).mark).toBeNull();
   });
   it('sides: operator right, agent left, Slack participants left with their name', () => {
@@ -915,7 +921,11 @@ describe('conversation inbox', () => {
     }));
     const result = m.inboxActivity({ sessions, pool: { machines: [{ machineId: 'desk', nickname: 'Desk', isSelf: true }], failed: [], truncated: ['other'] } }, now);
     expect([...result.times]).toEqual([['telegram:8', now]]);
-    expect(result.unchecked).toEqual(expect.arrayContaining(['Desk', 'another machine']));
+    expect(result.unchecked).toEqual(expect.arrayContaining(['Desk', 'another computer']));
+    const unknown = m.inboxActivity({ sessions: [], pool: { selfMachineId: 'local',
+      failed: [{ machineId: 'local' }, { machineId: 'away' }], truncated: ['other'],
+      machines: [{ machineId: 'local', nickname: 'local', isSelf: true }] } }, now);
+    expect(unknown.unchecked).toEqual(['the computer serving this dashboard', 'another computer']);
   });
 
   it('counts one working and three waiting projects beyond fifty newer chats and fills the row once', () => {

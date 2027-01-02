@@ -188,7 +188,7 @@ function acceptForm(r, refresh) {
     guardWrite(r, 'POST', { reason: reason.value.trim(), owner: owner.value.trim() }, `Accepted on ${r.where}. The check stays off and shows as an accepted risk.`, refresh);
   });
   return el('div', { class: 'sheet-block' },
-    el('p', { class: 'confirm-text', text: 'Nothing guards this right now. Accepting the risk records that you know, and stops the alarm on this machine.' }),
+    el('p', { class: 'confirm-text', text: `Nothing guards this right now. Accepting the risk records that you know and stops the alarm on ${r.where}.` }),
     reason, owner, go, status);
 }
 
