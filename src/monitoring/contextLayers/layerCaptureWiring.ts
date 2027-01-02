@@ -22,7 +22,7 @@ import { LAYER_UPDATE_COMPONENT, TopicLayerBudget } from './layerCadence.js';
 import { topicMessagePrecedes } from '../../core/topicMessageOrder.js';
 import { workNoteIsLater } from '../../core/TopicAwareness.js';
 import type { TopicIntentStore } from '../../core/TopicIntent.js';
-import type { ContextLayers } from './contextLayersBoot.js';
+import { CONTEXT_LAYERS_FEATURE_ID, type ContextLayers } from './contextLayersBoot.js';
 import { projectAwareness, projectWorkNote } from './layerProjection.js';
 import { LayerTicker, type TickSession } from './layerTicker.js';
 import { UserCorpus, type OperatorResolver, type UserCorpusRowSource } from './userCorpus.js';
@@ -204,12 +204,16 @@ export function wireLayerCapture(o: {
   // extractor's own rows) and one count in the per-day, per-trigger rollup.
   const onLayerOutcome = (_topicId: number, trigger: 'turn' | 'tick', outcome: CaptureOutcome) => {
     const updated = outcome.status === 'captured' && outcome.awarenessUpdated === true;
+    const note = outcome.status === 'captured' && outcome.workNoteUpdated === true;
     const deferred = outcome.status === 'deferred-budget' || outcome.status === 'skipped-shed';
     const error = outcome.status === 'degraded';
-    // A degraded attempt may have failed before the extractor ran: it counts as an error, never as a call.
-    o.layers.spend.recordAttempt(trigger, { called: outcome.status === 'captured', updated, note: outcome.workNoteUpdated === true, deferred, error });
+    const refusedKind = outcome.status === 'captured' ? outcome.refusedKind : undefined;
+    // A refused attempt never counts as an ordinary call.
+    o.layers.spend.recordAttempt(trigger, { called: outcome.status === 'captured' && !refusedKind, updated, note, deferred, error, ...(refusedKind ? { refused: true, refusalKind: refusedKind } : {}) });
+    if (updated || note) ticker?.recordNoteWritten();
+    else if (trigger === 'turn') ticker?.recordAttempt(outcome.status === 'captured' && !refusedKind);
     try {
-      getFeatureMetricsRecorder()?.record({ feature: LAYER_UPDATE_COMPONENT, kind: 'event', outcome: error ? 'error' : deferred ? 'shed' : updated ? 'fired' : 'noop' });
+      getFeatureMetricsRecorder()?.record({ feature: LAYER_UPDATE_COMPONENT, kind: 'event', outcome: error ? 'error' : (deferred || refusedKind) ? 'shed' : (updated || note) ? 'fired' : 'noop' });
     } catch { /* @silent-fallback-ok — the feature row is a side channel; the rollup above already counted the attempt */ }
   };
   const onExtractUsage: LayerCaptureWiring['onExtractUsage'] = (input, usage) => {
@@ -257,11 +261,16 @@ export function wireLayerCapture(o: {
         budget: new TopicLayerBudget(),
         baseMs: opts.baseMs,
         liveSecrets: opts.liveSecrets,
+        initialLastNoteAt: o.layers.spend?.lastNoteAt?.() ?? null,
+        onSilence: (e) => {
+          try { featureEvidence.record(CONTEXT_LAYERS_FEATURE_ID, { kind: e.evidenceKind, reason: e.line, context: { silence: e.kind, since: e.since, lastNoteAt: e.lastNoteAt, growingSessions: e.growingSessions } }); } catch { /* @silent-fallback-ok — silence evidence is a side channel; ticker status holds the same facts */ }
+        },
         ...(opts.lockWindows ? { lockWindows: opts.lockWindows } : {}),
         ingest: async (s, digest) => {
           const r = await captureTick(deps, s.topicId, digest.text);
           if (r.status === 'skipped-shed') return 'shed';
           if (r.status !== 'captured') return 'failed';
+          if (r.refusedKind) return 'failed';
           if (!r.awarenessUpdated && !r.workNoteUpdated) return 'no-update';
           project(s.topicId, s.sessionKey, digest.sampled);
           return 'updated';

@@ -13,6 +13,7 @@ import {
   type ExtractorInput,
 } from '../../src/core/TopicIntentExtractor.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
+import { LlmQueueAdmissionError } from '../../src/monitoring/LlmQueue.js';
 
 function makeInput(opts: Partial<ExtractorInput> & { topicId: number }): ExtractorInput {
   return {
@@ -63,6 +64,61 @@ describe('createLlmExtractFn', () => {
     const provider: IntelligenceProvider = { async evaluate() { throw new Error('timeout'); } };
     const out = await createLlmExtractFn(provider)(makeInput({ topicId: 3 }));
     expect(out).toEqual([]);
+  });
+
+  it('reports closed refusal kinds through onRefused without changing [] return or onDegrade', async () => {
+    const seen: string[] = [];
+    const degraded: Array<[string, number]> = [];
+    const onDegrade = (r: 'no-intelligence' | 'error', t: number) => degraded.push([r, t]);
+
+    expect(await createLlmExtractFn(undefined, onDegrade)({
+      ...makeInput({ topicId: 11 }),
+      onRefused: (k) => seen.push(k),
+    })).toEqual([]);
+
+    for (const code of ['daily-spend-cap', 'lane-reserve', 'component-budget'] as const) {
+      const provider: IntelligenceProvider = {
+        async evaluate() { throw new LlmQueueAdmissionError(code, 'refused by queue'); },
+      };
+      expect(await createLlmExtractFn(provider, onDegrade)({
+        ...makeInput({ topicId: 12 }),
+        onRefused: (k) => seen.push(k),
+      })).toEqual([]);
+    }
+
+    const namedTimeout = Object.assign(new Error('model stalled'), { name: 'TimeoutError' });
+    expect(await createLlmExtractFn({ async evaluate() { throw namedTimeout; } }, onDegrade)({
+      ...makeInput({ topicId: 13 }),
+      onRefused: (k) => seen.push(k),
+    })).toEqual([]);
+
+    // Error message text mentioning timeout is never matched as 'timeout'.
+    expect(await createLlmExtractFn({ async evaluate() { throw new Error('timeout waiting for reply'); } }, onDegrade)({
+      ...makeInput({ topicId: 14 }),
+      onRefused: (k) => seen.push(k),
+    })).toEqual([]);
+
+    // A throwing onRefused callback never breaks the degrade-safe [] return.
+    expect(await createLlmExtractFn({ async evaluate() { throw new Error('socket closed'); } })({
+      ...makeInput({ topicId: 15 }),
+      onRefused: () => { throw new Error('observer bug'); },
+    })).toEqual([]);
+
+    // An ordinary answer does not trigger onRefused.
+    expect(await createLlmExtractFn({ async evaluate() { return '[]'; } }, onDegrade)({
+      ...makeInput({ topicId: 16 }),
+      onRefused: (k) => seen.push(k),
+    })).toEqual([]);
+
+    expect(seen).toEqual(['no-provider', 'daily-spend-cap', 'lane-reserve', 'component-budget', 'timeout', 'error']);
+    expect(degraded).toEqual([
+      ['no-intelligence', 11],
+      ['error', 12],
+      ['error', 12],
+      ['error', 12],
+      ['error', 13],
+      ['error', 14],
+    ]);
   });
 });
 

@@ -11,6 +11,7 @@
  *  - `updated`   — calls that moved the awareness (a layer was written);
  *  - `notes`     — calls that wrote a work note instead (no awareness yet; absent until the first);
  *  - `deferred`  — attempts deferred by the layer budget or shed under quota;
+ *  - `refused`   — attempts refused or returned without an answer (counted by kind, never as calls);
  *  - `errors`    — attempts that degraded;
  *  - `tokensIn` / `tokensOut` / `tokensCached` — provider-reported usage;
  *  - `measuredCalls` — calls whose provider reported usage at all (a framework
@@ -33,6 +34,8 @@ export interface LayerSpendCounts {
   updated: number;
   notes?: number;
   deferred: number;
+  refused: number;
+  refusedByKind: Record<string, number>;
   errors: number;
   measuredCalls: number;
   tokensIn: number;
@@ -45,7 +48,15 @@ export interface LayerSpendDay { day: string; turn: LayerSpendCounts; tick: Laye
 const KEEP_DAYS = 35;
 
 function zero(): LayerSpendCounts {
-  return { attempts: 0, calls: 0, updated: 0, deferred: 0, errors: 0, measuredCalls: 0, tokensIn: 0, tokensOut: 0, tokensCached: 0 };
+  return { attempts: 0, calls: 0, updated: 0, deferred: 0, refused: 0, refusedByKind: {}, errors: 0, measuredCalls: 0, tokensIn: 0, tokensOut: 0, tokensCached: 0 };
+}
+
+function normalizeCounts(c?: Partial<LayerSpendCounts>): LayerSpendCounts {
+  const refusedByKind: Record<string, number> = {};
+  if (c?.refusedByKind && typeof c.refusedByKind === 'object' && !Array.isArray(c.refusedByKind)) {
+    for (const [k, v] of Object.entries(c.refusedByKind)) if (typeof v === 'number' && Number.isFinite(v) && v > 0) refusedByKind[k] = v;
+  }
+  return { ...zero(), ...c, refused: typeof c?.refused === 'number' && Number.isFinite(c.refused) ? c.refused : 0, refusedByKind };
 }
 
 export function layerSpendFile(stateDir: string): string {
@@ -54,6 +65,7 @@ export function layerSpendFile(stateDir: string): string {
 
 export class LayerSpendLog {
   private days = new Map<string, LayerSpendDay>();
+  private lastNoteWrittenAt: number | null = null;
   private loaded = false;
   private writeFailures = 0;
 
@@ -65,9 +77,10 @@ export class LayerSpendLog {
     if (this.loaded) return;
     this.loaded = true;
     try {
-      const raw = JSON.parse(fs.readFileSync(this.o.file, 'utf-8')) as { days?: LayerSpendDay[] };
+      const raw = JSON.parse(fs.readFileSync(this.o.file, 'utf-8')) as { days?: Array<{ day?: unknown; turn?: Partial<LayerSpendCounts>; tick?: Partial<LayerSpendCounts> }>; lastNoteAt?: unknown };
+      if (typeof raw.lastNoteAt === 'number' && Number.isFinite(raw.lastNoteAt)) this.lastNoteWrittenAt = raw.lastNoteAt;
       for (const d of raw.days ?? []) {
-        if (d && typeof d.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.day)) this.days.set(d.day, { day: d.day, turn: { ...zero(), ...d.turn }, tick: { ...zero(), ...d.tick } });
+        if (d && typeof d.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.day)) this.days.set(d.day, { day: d.day, turn: normalizeCounts(d.turn), tick: normalizeCounts(d.tick) });
       }
     } catch { /* @silent-fallback-ok — no file yet, or a torn one: start an empty rollup (the counts are observability) */ }
   }
@@ -89,7 +102,7 @@ export class LayerSpendLog {
     try {
       fs.mkdirSync(path.dirname(this.o.file), { recursive: true });
       const tmp = `${this.o.file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ schema: 'layer-spend/1', days: [...this.days.values()] }), { mode: 0o600 });
+      fs.writeFileSync(tmp, JSON.stringify({ schema: 'layer-spend/1', lastNoteAt: this.lastNoteWrittenAt, days: [...this.days.values()] }), { mode: 0o600 });
       fs.renameSync(tmp, this.o.file);
     } catch (err) {
       // Not silent: counted on the status and logged once per ten failures; the in-memory rollup stands.
@@ -99,12 +112,15 @@ export class LayerSpendLog {
   }
 
   /** One capture attempt that reached the layer path. */
-  recordAttempt(trigger: LayerTrigger, o: { called: boolean; updated: boolean; note?: boolean; deferred: boolean; error: boolean }): void {
+  recordAttempt(trigger: LayerTrigger, o: { called: boolean; updated: boolean; note?: boolean; deferred: boolean; error: boolean; refused?: boolean; refusalKind?: string | null }): void {
     const b = this.bucket(trigger);
+    const kind = o.refused === true || (typeof o.refusalKind === 'string' && o.refusalKind.trim().length > 0)
+      ? (typeof o.refusalKind === 'string' && o.refusalKind.trim() ? o.refusalKind.trim() : 'no-answer') : null;
     b.attempts++;
-    if (o.called) b.calls++;
+    if (kind) { b.refused++; b.refusedByKind[kind] = (b.refusedByKind[kind] ?? 0) + 1; } else if (o.called) b.calls++;
     if (o.updated) b.updated++;
     if (o.note) b.notes = (b.notes ?? 0) + 1;
+    if (o.updated || o.note) this.lastNoteWrittenAt = this.now();
     if (o.deferred) b.deferred++;
     if (o.error) b.errors++;
     this.persist();
@@ -124,8 +140,10 @@ export class LayerSpendLog {
   byDay(days = 30): LayerSpendDay[] {
     this.load();
     return [...this.days.values()].sort((a, b) => a.day.localeCompare(b.day)).slice(-Math.max(1, Math.min(KEEP_DAYS, days)))
-      .map((d) => ({ day: d.day, turn: { ...d.turn }, tick: { ...d.tick } }));
+      .map((d) => ({ day: d.day, turn: { ...d.turn, refusedByKind: { ...d.turn.refusedByKind } }, tick: { ...d.tick, refusedByKind: { ...d.tick.refusedByKind } } }));
   }
+
+  lastNoteAt(): number | null { this.load(); return this.lastNoteWrittenAt; }
 
   writeFailureCount(): number { return this.writeFailures; }
 }

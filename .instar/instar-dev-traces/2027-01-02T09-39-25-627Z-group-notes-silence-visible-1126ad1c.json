@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-notes-silence-visible",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T09:39:25.627Z",
+  "artifactPath": "upgrades/side-effects/group-notes-silence-visible.md",
+  "artifactSha256": "4de9add3afc3f88bc98230ca3833f22ef7f9a76e335d2d9010733f6c4c56efa4",
+  "coveredFiles": [
+    "src/core/TopicIntentCapture.ts",
+    "src/core/TopicIntentExtractor.ts",
+    "src/monitoring/contextBudgetMetrics.ts",
+    "src/monitoring/contextLayers/contextLayersBoot.ts",
+    "src/monitoring/contextLayers/layerCaptureWiring.ts",
+    "src/monitoring/contextLayers/layerSpendLog.ts",
+    "src/monitoring/contextLayers/layerTicker.ts",
+    "tests/e2e/context-budget-fold-shadow-alive.test.ts",
+    "tests/unit/TopicIntent-capture-extractFn.test.ts",
+    "tests/unit/TopicIntentCapture.test.ts",
+    "tests/unit/context-budget-metrics.test.ts",
+    "tests/unit/context-layer-cadence.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Counting, two read fields and one local record line in seven source files. No setting, message or permission changes. A revert undoes it, and the older code ignores the extra fields in the counter file.",
+  "eli16Path": "upgrades/side-effects/notes-silence-visible.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-notes-silence-visible.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ebdcac89247b9874220195cc70f5122e0af5fff113d766e25d65fe12134f75f8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T09:39:26.344Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

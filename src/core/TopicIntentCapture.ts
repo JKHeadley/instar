@@ -27,7 +27,7 @@
 
 import type { IntelligenceProvider, IntelligenceOptions } from './types.js';
 import type { TopicIntentStore, EstablishedRef, ProjectionResult } from './TopicIntent.js';
-import type { TopicIntentExtractor, ExtractorInput, ReferentCandidate, ReferentStubProposal } from './TopicIntentExtractor.js';
+import type { TopicIntentExtractor, ExtractorInput, ExtractRefusalKind, ReferentCandidate, ReferentStubProposal } from './TopicIntentExtractor.js';
 import type { MessageProvenance } from '../messaging/shared/MessageProvenance.js';
 
 // ── Pre-filter (deterministic state-detector, fail-open) ──────────────────
@@ -281,6 +281,8 @@ export interface CaptureOutcome {
   awarenessUpdated?: boolean;
   /** True when it changed the work note instead (no awareness yet). */
   workNoteUpdated?: boolean;
+  /** Closed refusal kind when the extractor's model call returned without an answer. */
+  refusedKind?: ExtractRefusalKind;
 }
 
 function toIso(timestamp: string | number | undefined, now: () => number): string {
@@ -453,6 +455,7 @@ async function captureTurnInner(
       rollingSummary = deps.topicMemory?.getTopicSummary(topicId)?.summary;
     } catch { /* summary is best-effort context, never block capture */ }
 
+    let refusedKind: ExtractRefusalKind | undefined;
     const input: ExtractorInput = {
       topicId,
       arcId: deps.store.arcIdFor(topicId),
@@ -466,6 +469,7 @@ async function captureTurnInner(
       existingRefs,
       rollingSummary,
       existingAwareness: topicFile.awareness,
+      onRefused: (kind) => { refusedKind = kind; },
     };
     if (stubbable && candidates) input.referentCandidates = candidates;
 
@@ -502,7 +506,7 @@ async function captureTurnInner(
     if (result.awarenessUpdated || result.workNoteUpdated) {
       try { deps.onCaptured?.(topicId, entry); } catch { /* @silent-fallback-ok — the projection hook never affects capture; it counts its own failures */ }
     }
-    return { status: 'captured', emitted: result.emitted.length, createdRefs: result.createdRefs.length, awarenessUpdated: result.awarenessUpdated, workNoteUpdated: result.workNoteUpdated };
+    return { status: 'captured', emitted: result.emitted.length, createdRefs: result.createdRefs.length, awarenessUpdated: result.awarenessUpdated, workNoteUpdated: result.workNoteUpdated, ...(refusedKind ? { refusedKind } : {}) };
   } catch (err) {
     // Best-effort: a capture failure must NEVER surface on the message path.
     console.error(`[TopicIntentCapture] captureTurn failed (topic ${topicId ?? '?'}): ${err}`);
@@ -543,6 +547,7 @@ async function captureTickInner(deps: CaptureLoopDeps, topicId: number, digestTe
     const topicFile = deps.store.read(topicId);
     const existingRefs = selectPromptRefs(deps.store.getRefsAtOrAbove(topicId, 'observation')).map(toEstablishedRef);
     const at = new Date(now()).toISOString();
+    let refusedKind: ExtractRefusalKind | undefined;
     const input: ExtractorInput = {
       topicId,
       arcId: deps.store.arcIdFor(topicId),
@@ -552,10 +557,11 @@ async function captureTickInner(deps: CaptureLoopDeps, topicId: number, digestTe
       existingWorkNote: topicFile.workNote,
       // Raw tool output never creates or reinforces a ref (§6.4: awareness only).
       awarenessOnly: true,
+      onRefused: (kind) => { refusedKind = kind; },
     };
     const result = await deps.extractor.ingest(input);
     deps.store.bumpCaptureCounters(topicId, { layer_ticks: 1, extractions_attempted: 1, awareness_invalid: result.awarenessInvalid ? 1 : 0 }, at);
-    return { status: 'captured', emitted: 0, createdRefs: 0, awarenessUpdated: result.awarenessUpdated, workNoteUpdated: result.workNoteUpdated };
+    return { status: 'captured', emitted: 0, createdRefs: 0, awarenessUpdated: result.awarenessUpdated, workNoteUpdated: result.workNoteUpdated, ...(refusedKind ? { refusedKind } : {}) };
   } catch (err) {
     console.error(`[TopicIntentCapture] captureTick failed (topic ${topicId}): ${err}`);
     try { deps.store.bumpCaptureCounters(topicId, { degraded_cap_or_error: 1 }); } catch { /* metering best-effort */ }
