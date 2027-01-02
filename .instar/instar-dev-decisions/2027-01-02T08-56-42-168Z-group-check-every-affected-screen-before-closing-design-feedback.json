@@ -1,0 +1,117 @@
+{
+  "ts": "2027-01-02T08:56:42.168Z",
+  "slug": "group-check-every-affected-screen-before-closing-design-feedback",
+  "headCommit": "ab73e1599ac63ac82cb8006b6cb0cd0957a0abef",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 158,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/WorkBoardService.ts",
+      "src/data/awareness/design-feedback-cards.md",
+      "src/designGate/feedbackClosure.ts"
+    ],
+    "addedLines": 157,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "acad146bc557d346efce03bab62d907a107f13e8b648bb2c66c82295ebe65523",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The Work Board checks an existing completion claim against local evidence and preserves owner controls.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T08-56-15-679Z-group-check-every-affected-screen-before-closing-design-feedback-d1eb7d17.json",
+      "hash": "f8a4d7da04ab3d334b7b5ff75533b26422f8fbf9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-check-every-affected-screen-before-closing-design-feedback.md",
+      "hash": "51a21b34c7254d23671d62e868988968224f9437",
+      "stagedHash": "51a21b34c7254d23671d62e868988968224f9437"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 82
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 429
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 121
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 151
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 154
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 202
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 91
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 483
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 23,
+        "deleted": 1,
+        "baseBlob": "1d8955c0dce7a13b69c236faa169b4e5dcd35805",
+        "stagedBlob": "02a5122c8bd8e4e2a388709bb9c4aeab2e0d1071"
+      },
+      {
+        "path": "src/data/awareness/design-feedback-cards.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "484770cc78f32435a200e4068d6db689e3259aab"
+      },
+      {
+        "path": "src/designGate/feedbackClosure.ts",
+        "added": 130,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5314b7de8af89fb73218c9cb23e646adbc9ef9be"
+      }
+    ]
+  }
+}
