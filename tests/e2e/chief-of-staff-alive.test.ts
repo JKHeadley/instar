@@ -505,4 +505,49 @@ describe('Chief of Staff E2E (feature is alive)', () => {
     } finally { await server.stop(); }
   });
 
+  it('refuses lost first and last archive records across fresh worker starts', async () => {
+    const { stateDir } = mkConfig();
+    const root = path.join(stateDir, 'state', 'coherence-journal');
+    fs.mkdirSync(root, { recursive: true });
+    const { ChiefOfStaffDashboardJournal } = await import('../../dist/core/ChiefOfStaffDashboardJournal.js');
+    const read = async () => (await new ChiefOfStaffDashboardJournal({ stateDir, machineId: 'm1' }).read(true)).momentumProjects;
+    const closed = path.join(root, 'm1.project-momentum-record.1.jsonl');
+    const current = path.join(root, 'm1.project-momentum-record.jsonl');
+    const row = (seq: number) => JSON.stringify({ seq, kind: 'project-momentum-record', machine: 'm1',
+      data: { recordType: 'future-event', origin: 'm1' } }) + '\n';
+    fs.writeFileSync(closed, row(1) + row(2));
+    fs.writeFileSync(current, row(3));
+    expect(await read()).toEqual([]);
+    for (const remaining of [row(2), row(1)]) {
+      fs.writeFileSync(closed + '.next', remaining);
+      fs.renameSync(closed + '.next', closed);
+      // Leave no later neighbour to expose a lost last record.
+      if (remaining === row(1)) fs.writeFileSync(current, '');
+      expect(await read()).toBeUndefined();
+      expect(await read()).toBeUndefined();
+    }
+    fs.writeFileSync(closed, row(1) + row(2));
+    expect(await read()).toBeUndefined();
+    fs.writeFileSync(current, row(3));
+    expect(await read()).toEqual([]);
+  }, 60_000);
+
+  it('recovers closed project history in a new dashboard worker after rotation', async () => {
+    const { stateDir } = mkConfig();
+    const root = path.join(stateDir, 'state', 'coherence-journal');
+    fs.mkdirSync(root, { recursive: true });
+    const { ChiefOfStaffDashboardJournal } = await import('../../dist/core/ChiefOfStaffDashboardJournal.js');
+    const read = () => new ChiefOfStaffDashboardJournal({ stateDir, machineId: 'm1' }).read(true);
+    const current = path.join(root, 'm1.project-momentum-record.jsonl');
+    const row = (seq: number) => JSON.stringify({ seq, kind: 'project-momentum-record', machine: 'm1',
+      data: { recordType: 'future-event', origin: 'm1' } }) + '\n';
+    fs.writeFileSync(current, row(1));
+    expect((await read()).momentumProjects).toEqual([]);
+    fs.renameSync(current, path.join(root, 'm1.project-momentum-record.1.jsonl'));
+    fs.writeFileSync(current, row(2));
+    expect((await read()).momentumProjects).toEqual([]);
+    fs.writeFileSync(current, row(3));
+    expect((await read()).momentumProjects).toBeUndefined();
+  }, 60_000);
+
 });

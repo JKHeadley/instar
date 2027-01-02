@@ -179,3 +179,343 @@ it('carries a project observation from the complete worker journal without sendi
   expect(result.union.momentumObservations?.[key]).toEqual({ state: 'waiting', at, reason: '' });
   expect(result.union.localCount).toBe(1);
 });
+
+describe('project history after rotation', () => {
+  const archive = () => path.join(root, 'own.' + PROJECT_MOMENTUM_RECORD_KIND + '.10.jsonl');
+  const current = () => path.join(root, 'own.' + PROJECT_MOMENTUM_RECORD_KIND + '.jsonl');
+  const saved = () => path.join(stateDir, 'cache', 'project-history', 'own.snapshot');
+  const { fstatSync, statSync } = fs; // as they are before a case replaces them
+  const isSaved = (f: unknown) => f === saved() || (typeof f === 'number' && fstatSync(f).ino === statSync(saved()).ino);
+  const project = (seq: number, key = 'telegram:42', recordKey = 'node') => JSON.stringify({
+    seq, machine: machineId, kind: PROJECT_MOMENTUM_RECORD_KIND,
+    data: { recordType: 'milestone-node', conversationKey: key, recordKey, op: 'put',
+      writerRole: 'project-session', origin: machineId, hlc: { physical: seq, logical: 0, node: machineId },
+      body: { conversationKey: key, nodeId: 'n', parentId: null, title: 'Review', result: 'Ready',
+        check: { type: 'pr-merged', spec: '7' }, target: '2035-01-01T00:00:00Z', forecast: 'soon',
+        status: 'active', confidence: 'medium', dependsOn: [] } },
+  }) + '\n';
+  function projects() {
+    const result = readChiefOfStaffDashboardJournal({ stateDir, machineId, knownVersion: null, includeMomentum: true });
+    if (result.unchanged) throw new Error('Expected a new reader');
+    return result.union.momentumProjects;
+  }
+
+  const milestone = (seq: number) => project(seq, 'telegram:' + seq, 'node-' + seq);
+
+  it('rejects a missing local prefix after snapshot damage and recovers when the archive returns', () => {
+    const original = milestone(1) + milestone(2);
+    const all = ['telegram:1', 'telegram:2', 'telegram:3'];
+    fs.writeFileSync(archive(), original);
+    fs.writeFileSync(current(), milestone(3));
+    expect(projects()).toEqual(all);
+    expect(projects()).toEqual(all);
+    fs.writeFileSync(archive(), milestone(2));
+    expect(projects()).toBeUndefined();
+    fs.writeFileSync(saved(), 'torn');
+    expect(projects()).toBeUndefined();
+    expect(projects()).toBeUndefined();
+    expect(fs.readFileSync(saved(), 'utf8')).toBe('torn');
+    fs.writeFileSync(archive(), original);
+    expect(projects()).toEqual(all);
+    expect(projects()).toEqual(all);
+  });
+
+  it('never checkpoints a shortened first archive during bounded catch-up', () => {
+    fs.writeFileSync(archive(), milestone(2));
+    const later = archive().replace('.10.', '.11.');
+    fs.writeFileSync(later, milestone(3));
+    fs.writeFileSync(current(), milestone(4));
+    const stat = vi.spyOn(fs, 'statSync').mockImplementation(new Proxy(statSync, {
+      apply(target, receiver, args) {
+        const info = Reflect.apply(target, receiver, args);
+        if (args[0] === current() && !args[1]?.bigint) info.size = 128 * 1024 * 1024 - 1;
+        return info;
+      },
+    }));
+    expect(projects()).toBeUndefined();
+    expect(fs.existsSync(saved())).toBe(false);
+    stat.mockRestore();
+    expect(projects()).toBeUndefined();
+    fs.writeFileSync(archive(), milestone(1) + milestone(2));
+    expect(projects()).toEqual(['telegram:1', 'telegram:2', 'telegram:3', 'telegram:4']);
+  });
+
+  it('withholds a lost current record until a rotation covers its sequence', () => {
+    fs.writeFileSync(archive(), milestone(1) + milestone(2));
+    fs.writeFileSync(current(), milestone(3));
+    const all = ['telegram:1', 'telegram:2', 'telegram:3'];
+    expect(projects()).toEqual(all);
+    fs.renameSync(current(), current() + '.away');
+    expect(projects()).toBeUndefined();
+    expect(projects()).toBeUndefined();
+    fs.renameSync(current() + '.away', archive().replace('.10.', '.11.'));
+    expect(projects()).toEqual(all);
+    fs.writeFileSync(current(), milestone(4));
+    expect(projects()).toEqual([...all, 'telegram:4']);
+    const cached = fs.readFileSync(saved());
+    fs.appendFileSync(current(), milestone(5));
+    expect(projects()).toEqual([...all, 'telegram:4', 'telegram:5']);
+    expect(fs.readFileSync(saved())).toEqual(cached);
+    fs.writeFileSync(current(), '');
+    expect(projects()).toBeUndefined();
+  });
+
+  it('replays only the current file after restart and detects a missing archive', () => {
+    fs.writeFileSync(archive(), project(1));
+    expect(projects()).toEqual(['telegram:42']);
+    fs.writeFileSync(current(), project(2, 'telegram:43'));
+    const reads = vi.spyOn(fs, 'readFileSync');
+    expect(projects()).toEqual(['telegram:42', 'telegram:43']);
+    expect(reads.mock.calls.map(call => call[0])).not.toContain(archive());
+    fs.renameSync(archive(), archive() + '.away');
+    expect(projects()).toBeUndefined();
+  });
+
+  it('rebuilds a torn snapshot and refuses a corrupt replacement of its source', () => {
+    fs.writeFileSync(archive(), project(1));
+    expect(projects()).toEqual(['telegram:42']);
+    fs.writeFileSync(saved(), 'interrupted');
+    expect(projects()).toEqual(['telegram:42']);
+    expect(fs.statSync(saved()).size).toBeGreaterThan(65);
+    fs.writeFileSync(archive() + '.next', project(1, 'telegram:44'));
+    fs.renameSync(archive() + '.next', archive());
+    expect(projects()).toEqual(['telegram:44']);
+    fs.writeFileSync(archive(), 'broken\n');
+    expect(projects()).toBeUndefined();
+  });
+
+  it('does not certify a history with a sequence gap across rotation', () => {
+    fs.writeFileSync(archive(), project(1));
+    expect(projects()).toEqual(['telegram:42']);
+    fs.writeFileSync(current(), project(3, 'telegram:43'));
+    expect(projects()).toBeUndefined();
+  });
+
+  it('serves a covered archive when adding the current tail crosses the raw ceiling', () => {
+    fs.writeFileSync(archive(), project(1).trimEnd().padEnd(8191) + '\n');
+    expect(projects()).toEqual(['telegram:42']);
+    fs.writeFileSync(current(), project(2, 'telegram:43'));
+    const original = fs.statSync;
+    let room = 4096;
+    vi.spyOn(fs, 'statSync').mockImplementation(new Proxy(original, {
+      apply(target, receiver, args) {
+        const stat = Reflect.apply(target, receiver, args);
+        if (args[0] === current() && !args[1]?.bigint) stat.size = 128 * 1024 * 1024 - room;
+        return stat;
+      },
+    }));
+    expect(projects()).toEqual(['telegram:42', 'telegram:43']);
+    room = 1;
+    expect(projects()).toBeUndefined();
+  });
+
+  it('keeps a rotated project visible across both historical size limits on disk', () => {
+    const bytes = 8 * 1024 * 1024;
+    const expected: string[] = [];
+    for (let seq = 1; seq <= 17; seq++) {
+      const key = 'telegram:' + (30 + seq);
+      const closed = path.join(root, 'own.' + PROJECT_MOMENTUM_RECORD_KIND + '.' + seq + '.jsonl');
+      fs.writeFileSync(closed, project(seq, key).trimEnd().padEnd(bytes - 1) + '\n');
+      expected.push(key);
+    }
+    const reads = vi.spyOn(fs, 'readFileSync');
+    for (let pass = 1; pass <= expected.length; pass++) {
+      reads.mockClear();
+      expect(projects()).toEqual(pass === expected.length ? expected : undefined);
+      const names = reads.mock.calls.map(([name]) => String(name)).filter(f => f.includes(PROJECT_MOMENTUM_RECORD_KIND));
+      expect(new Set(names).size).toBe(1);
+      expect(names).toHaveLength(2);
+    }
+    reads.mockClear();
+    expect(projects()).toEqual(expected);
+    expect(reads.mock.calls.filter(([name]) => String(name).includes(PROJECT_MOMENTUM_RECORD_KIND))).toEqual([]);
+  }, 60_000);
+
+  it('keeps the previous checkpoint when syncing the next one fails', () => {
+    fs.writeFileSync(archive(), project(1));
+    projects();
+    const prior = fs.readFileSync(saved());
+    fs.writeFileSync(archive().replace('.10.', '.11.'), project(2, 'telegram:43'));
+    const sync = vi.spyOn(fs, 'fsyncSync').mockImplementationOnce(() => { throw new Error('storage unavailable'); });
+    expect(projects()).toEqual(['telegram:42', 'telegram:43']);
+    expect(sync).toHaveBeenCalled();
+    expect(fs.readdirSync(path.dirname(saved()))).toEqual(['own.snapshot']);
+    expect(fs.readFileSync(saved())).toEqual(prior);
+    expect(projects()).toEqual(['telegram:42', 'telegram:43']);
+    expect(fs.readFileSync(saved())).not.toEqual(prior);
+  });
+
+  it('discards the unpublished file if rotation races publication', () => {
+    fs.writeFileSync(archive(), project(1));
+    const sync = fs.fsyncSync;
+    vi.spyOn(fs, 'fsyncSync').mockImplementationOnce(fd => {
+      sync(fd);
+      fs.writeFileSync(current(), project(2, 'telegram:43'));
+    });
+    expect(projects()).toBeUndefined();
+    expect(fs.readdirSync(path.dirname(saved()))).toEqual([]);
+    expect(projects()).toEqual(['telegram:42', 'telegram:43']);
+  });
+
+  it('never lets a slow reader replace what another reader saved meanwhile', () => {
+    fs.writeFileSync(archive(), milestone(1));
+    const rename = fs.renameSync;
+    let other: unknown = 'not asked';
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce((from, to) => {
+      fs.writeFileSync(current(), milestone(2));
+      other = projects();
+      rename(from, to);
+    });
+    expect(projects()).toBeUndefined();
+    expect(other).toBeUndefined();
+    expect(projects()).toEqual(['telegram:1', 'telegram:2']);
+    rename(current(), current() + '.away');
+    expect(projects()).toBeUndefined();
+  });
+
+  it('reads again when another reader saved before this one could', () => {
+    fs.writeFileSync(archive(), milestone(1));
+    const sync = fs.fsyncSync;
+    let other: unknown = 'not asked';
+    vi.spyOn(fs, 'fsyncSync').mockImplementationOnce(fd => {
+      sync(fd);
+      fs.writeFileSync(current(), milestone(2));
+      other = projects();
+      fs.renameSync(current(), current() + '.away');
+    });
+    expect(projects()).toBeUndefined();
+    expect(other).toEqual(['telegram:1', 'telegram:2']);
+    expect(projects()).toBeUndefined();
+    fs.renameSync(current() + '.away', current());
+    expect(projects()).toEqual(['telegram:1', 'telegram:2']);
+  });
+
+  it('reads again when another reader saved while this one had nothing to save', () => {
+    fs.writeFileSync(archive(), milestone(1));
+    expect(projects()).toEqual(['telegram:1']);
+    let other: unknown;
+    const load = fs.readFileSync;
+    vi.spyOn(fs, 'readFileSync').mockImplementation(new Proxy(load, {
+      apply(target, receiver, args) {
+        const result = Reflect.apply(target, receiver, args);
+        if (other === undefined && isSaved(args[0])) {
+          other = 'asked';
+          fs.writeFileSync(current(), milestone(2));
+          other = projects();
+          fs.renameSync(current(), current() + '.away');
+        }
+        return result;
+      },
+    }));
+    expect(projects()).toBeUndefined();
+    expect(other).toEqual(['telegram:1', 'telegram:2']);
+  });
+
+  it('rebuilds an oversized damaged snapshot one closed file at a time', () => {
+    fs.writeFileSync(archive(), project(1));
+    expect(projects()).toEqual(['telegram:42']);
+    expect(fs.existsSync(saved())).toBe(true);
+    const fd = fs.openSync(saved(), 'r+');
+    try { fs.writeSync(fd, Buffer.from('x'), 0, 1, 129 * 1024 * 1024); }
+    finally { fs.closeSync(fd); }
+    const later = archive().replace('.10.', '.11.');
+    fs.writeFileSync(later, project(2, 'telegram:43'));
+    // Leave room for retained records and one raw archive, never both archives.
+    const original = fs.statSync;
+    vi.spyOn(fs, 'statSync').mockImplementation(new Proxy(original, {
+      apply(target, receiver, args) {
+        const stat = Reflect.apply(target, receiver, args);
+        if (args[0] === current() && !args[1]?.bigint) stat.size = 128 * 1024 * 1024 - 8192;
+        return stat;
+      },
+    }));
+    fs.writeFileSync(current(), project(3, 'telegram:44'));
+    for (const [file, seq] of [[archive(), 1], [later, 2]] as const) {
+      fs.writeFileSync(file, project(seq, 'telegram:' + (41 + seq)).trimEnd().padEnd(6143) + '\n');
+    }
+    const readFile = fs.readFileSync;
+    let savedReads = 0;
+    const reads = vi.spyOn(fs, 'readFileSync').mockImplementation(new Proxy(readFile, {
+      apply(target, receiver, args) {
+        if (isSaved(args[0])) savedReads++;
+        return Reflect.apply(target, receiver, args);
+      },
+    }));
+    expect(projects()).toBeUndefined();
+    expect(savedReads).toBe(0);
+    expect(reads.mock.calls.map(([f]) => f)).not.toContain(later);
+    expect(fs.statSync(saved()).size).toBeLessThan(2048);
+    expect(projects()).toEqual(['telegram:42', 'telegram:43', 'telegram:44']);
+  });
+
+  it('keeps a changed archive range while catching up another archive first', () => {
+    const later = archive().replace('.10.', '.11.');
+    fs.writeFileSync(archive(), project(1, 'telegram:41'));
+    fs.writeFileSync(later, project(2) + project(3, 'telegram:43'));
+    expect(projects()).toEqual(['telegram:41', 'telegram:42', 'telegram:43']);
+    fs.writeFileSync(archive(), project(1, 'telegram:41').trimEnd().padEnd(8191) + '\n');
+    fs.writeFileSync(later, project(2));
+    fs.writeFileSync(current(), '');
+    const original = fs.statSync;
+    const stat = vi.spyOn(fs, 'statSync').mockImplementation(new Proxy(original, {
+      apply(target, receiver, args) {
+        const info = Reflect.apply(target, receiver, args);
+        if (args[0] === current() && !args[1]?.bigint) info.size = 128 * 1024 * 1024 - 4096;
+        return info;
+      },
+    }));
+    expect(projects()).toBeUndefined();
+    // A second over-budget pass now reaches the truncated archive itself.
+    fs.writeFileSync(later, project(2).trimEnd().padEnd(8191) + '\n');
+    expect(projects()).toBeUndefined();
+    stat.mockRestore();
+    const reads = vi.spyOn(fs, 'readFileSync');
+    expect(projects()).toBeUndefined();
+    expect(reads.mock.calls.map(([f]) => f)).not.toContain(archive());
+    expect(projects()).toBeUndefined();
+    fs.writeFileSync(later, project(2) + project(3, 'telegram:43'));
+    expect(projects()).toEqual(['telegram:41', 'telegram:42', 'telegram:43']);
+  });
+
+  it.each(['openSync', 'fstatSync', 'readFileSync'] as const)('keeps a known range when %s fails once on the snapshot', (call) => {
+    fs.writeFileSync(archive(), project(1) + project(2, 'telegram:43'));
+    expect(projects()).toEqual(['telegram:42', 'telegram:43']);
+    const prior = fs.readFileSync(saved());
+    fs.writeFileSync(archive(), project(2, 'telegram:43'));
+    let failures = 0;
+    const original = fs[call] as (...args: unknown[]) => unknown;
+    const failing = vi.spyOn(fs, call).mockImplementation(new Proxy(original, {
+      apply(target, receiver, args) {
+        if (!failures && isSaved(args[0])) {
+          failures++;
+          throw Object.assign(new Error('temporary I/O error'), { code: 'EIO' });
+        }
+        return Reflect.apply(target, receiver, args);
+      },
+    }) as never);
+    expect(projects()).toBeUndefined();
+    expect(failures).toBe(1);
+    failing.mockRestore();
+    expect(fs.readFileSync(saved())).toEqual(prior);
+    expect(projects()).toBeUndefined();
+    fs.writeFileSync(archive(), project(1) + project(2, 'telegram:43'));
+    expect(projects()).toEqual(['telegram:42', 'telegram:43']);
+  });
+
+  it('rejects an archive replaced during snapshot replay', () => {
+    fs.writeFileSync(archive(), project(1));
+    projects();
+    const readFile = fs.readFileSync;
+    vi.spyOn(fs, 'readFileSync').mockImplementation(new Proxy(readFile, {
+      apply(target, receiver, args) {
+        const result = Reflect.apply(target, receiver, args);
+        if (isSaved(args[0])) {
+          fs.writeFileSync(archive() + '.next', project(1, 'telegram:44'));
+          fs.renameSync(archive() + '.next', archive());
+        }
+        return result;
+      },
+    }));
+    expect(projects()).toBeUndefined();
+  });
+});

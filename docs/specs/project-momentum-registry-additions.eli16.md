@@ -48,3 +48,7 @@ The turn-end continuation step (S10) changes three things. When a session finish
 ## Note on document steps (29 December)
 
 A step can say "this document is published". The server now looks for itself: the document must be complete, new enough and readable in the project's own conversation. A page that only reports a number does not finish a step that asks for the number itself; that step still needs the measurement. If the server can't tell which steps ask for a number, the step stays open.
+
+## Note on long histories (2 January)
+
+The project list can reuse a local summary of older reports, also after a restart, and reads the newest ones itself. Your full history stays on disk. While a long history is being gathered again, the page may show an earlier view for a while.

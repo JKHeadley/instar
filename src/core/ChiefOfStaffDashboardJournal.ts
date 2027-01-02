@@ -1,14 +1,13 @@
 import { performance } from 'node:perf_hooks';
-import path from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { CoherenceJournal, PROJECT_JOURNAL_MAX_BYTES } from './CoherenceJournal.js';
+import { CoherenceJournal } from './CoherenceJournal.js';
 import {
   CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND,
   CHIEF_OF_STAFF_STORE_KEY, type UnionEntry,
 } from './ChiefOfStaffStore.js';
 import { journalSourceSnapshot } from './CreationPlacementSnapshot.js';
-import { PROJECT_MOMENTUM_KIND_REGISTRATION, PROJECT_MOMENTUM_RECORD_KIND, PROJECT_MOMENTUM_STORE_KEY } from './ProjectMomentumRecords.js';
-import { createMomentumUnionReader } from './ProjectMomentumUnion.js';
+import { PROJECT_MOMENTUM_RECORD_KIND } from './ProjectMomentumRecords.js';
+import { readProjectHistory } from './ProjectHistorySnapshot.js';
 import { FRESH_FOR_WAKE_MS, momentumRetryObservation } from './MomentumCaptureService.js';
 import { enrolledKeys } from './MomentumStopgapBridge.js';
 import { ReplicatedKindRegistry } from './ReplicatedRecordEnvelope.js';
@@ -50,13 +49,12 @@ export function readChiefOfStaffDashboardJournal({ stateDir, machineId, knownVer
     throw new Error('Chief of Staff dashboard journal coverage is unavailable');
   }
   const momentumVersion = includeMomentum ? momentumBefore?.version ?? null : 'disabled';
-  const before = momentumVersion === null ? null : JSON.stringify([chiefBefore.version, momentumVersion]);
+  const before = momentumVersion === null ? null : JSON.stringify([chiefBefore.version, momentumVersion, momentumBefore?.files]);
   if (before !== null && before === knownVersion) return { unchanged: true };
 
   const journal = new CoherenceJournal({ stateDir, machineId });
   const registry = new ReplicatedKindRegistry();
   registry.register(CHIEF_OF_STAFF_KIND_REGISTRATION);
-  if (includeMomentum) registry.register(PROJECT_MOMENTUM_KIND_REGISTRATION);
   const peerReader = new ReplicatedPeerStreamReader({ stateDir, registry, selfMachineId: machineId });
   const ownComplete = journal.readKindComplete(CHIEF_OF_STAFF_RECORD_KIND);
   const peerFold = peerReader.loadAllOriginRecordsWithCoverage(CHIEF_OF_STAFF_STORE_KEY, chiefBefore.files);
@@ -81,19 +79,8 @@ export function readChiefOfStaffDashboardJournal({ stateDir, machineId, knownVer
   const unfolded = new Set<string>();
   let momentumProjects: string[] | undefined;
   const momentumObservations: ChiefOfStaffDashboardUnion['momentumObservations'] = {};
-  if (momentumBefore && momentumBefore.bytes <= PROJECT_JOURNAL_MAX_BYTES) {
-    // The own files are read by readKindComplete below; here only the other machines' files, so no own record counts twice.
-    const peerFiles = momentumBefore.files.filter((file) => path.basename(path.dirname(file)) === 'peers');
-    const fold = peerReader.loadAllOriginRecordsWithCoverage(PROJECT_MOMENTUM_STORE_KEY, peerFiles);
-    const union = createMomentumUnionReader({
-      journal: {
-        // Dashboard observations never flush a writer's pending mutations.
-        flush: () => {},
-        readKindComplete: () => journal.readKindComplete(PROJECT_MOMENTUM_RECORD_KIND),
-      },
-      peers: { loadPeerOriginRecords: () => fold.records, loadAllOriginRecords: () => fold.records, peerStreamsReadComplete: () => fold.complete },
-      selfMachineId: machineId,
-    })();
+  if (momentumBefore) {
+    const union = readProjectHistory(stateDir, machineId, momentumBefore);
     if (union.complete && momentumBefore.version === momentumSource()?.version) {
       for (const { data } of union.entries) {
         if (data.recordType === 'milestone-node' && typeof data.conversationKey === 'string') unfolded.add(data.conversationKey);

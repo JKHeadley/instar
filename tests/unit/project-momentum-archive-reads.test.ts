@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { createListReads, readListMomentum, withProjectListHistory } from '../../src/server/projectListMomentum.js';
+import { latestAssessment, latestFreshness } from '../../src/core/MomentumCaptureService.js';
+import { latestHeartbeat } from '../../src/core/MomentumStopgapBridge.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { CoherenceJournal, type JournalFs } from '../../src/core/CoherenceJournal.js';
 import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
@@ -135,4 +138,62 @@ describe('project journal archive reads', () => {
     expect(read().complete).toBe(false);
     expect(read()).toEqual(setup().read());
   });
+});
+
+function render() {
+  const source = setup();
+  const reader = withProjectListHistory(source.read, root, self, () => source.journal.flush({ wait: false }));
+  return createListReads().run(() => ({ view: readListMomentum(reader), full: reader() }));
+}
+
+it('keeps the exact later assessment after delivery while direct reads retain every row', () => {
+  const fresh = (seq: number, at: number, extra: object = {}) => JSON.stringify({
+    seq, machine: self, kind: project.kind,
+    data: { recordType: 'momentum-freshness', conversationKey: key, writerRole: 'server',
+      recordKey: 'momentum-freshness:sample', origin: self, op: 'put', hlc: { physical: at, logical: 0, node: self },
+      body: { at, verdict: 'stalled', nextAssessmentAt: at + 50, turnRef: 'turn-' + seq, captureMachineId: self,
+        turnSeq: seq, eventId: 'event-' + seq, receiptScan: 'written', assessment: { at, first: 1, count: seq, owner: false, chief: false }, ...extra } },
+  }) + '\n';
+  const event = (seq: number, type: string, body: object) => JSON.stringify({
+    seq, machine: self, kind: project.kind, data: { recordType: type, conversationKey: 'momentum:agent',
+      writerRole: 'server', recordKey: type, origin: self, op: 'put', hlc: { physical: seq, logical: 0, node: self }, body },
+  }) + '\n';
+  fs.writeFileSync(file(self, 4), fresh(1, 10) + fresh(2, 5) + fresh(3, 20, { fingerprints: {} })
+    + event(4, 'wake-intent', { phase: 'sent' }));
+  expect(render().view.complete).toBe(true);
+  fs.writeFileSync(file(self), fresh(5, 30) + fresh(6, 30, { fingerprints: {} })
+    + fresh(7, 25, { receiptScan: 'unknown' }) + event(8, 'momentum-state', { kind: 'heartbeat', passComplete: false })
+    + event(9, 'momentum-state', { kind: 'heartbeat', passComplete: true })
+    + event(10, 'momentum-state', { kind: 'heartbeat', passComplete: false }));
+  fs.renameSync(file(self), file(self, 10));
+  render();
+  const { view, full } = render();
+  expect(view.complete && full.complete).toBe(true);
+  expect(full.entries).toHaveLength(10);
+  expect(view.entries).toEqual(full.entries.filter((_, index) => index !== 5 && index !== 8));
+  expect(latestFreshness(view.entries, key)).toEqual(latestFreshness(full.entries, key));
+  expect(latestFreshness(view.entries, key)).not.toHaveProperty('fingerprints');
+  expect(latestAssessment(view.entries, key)).toEqual(latestAssessment(full.entries, key));
+  expect(latestHeartbeat(view.entries)).toEqual(latestHeartbeat(full.entries));
+});
+
+it('preserves the first equal peer clock and sees late replicas after restart', () => {
+  fs.writeFileSync(file(peer, 3), line(1, peer, 'review', 7) + line(2, peer, 'review', 7) + line(3, peer, 'review', 7));
+  render();
+  fs.writeFileSync(file(peer), line(4, peer, 'another'));
+  const { view, full } = render();
+  expect(view.complete).toBe(true);
+  expect(view.entries).toEqual(full.entries);
+  expect(view.entries.map(e => (e.data.body as { waitRevision: string }).waitRevision)).toContain('v3');
+});
+
+it('detects a vanished peer stream even when the local sequence advances', () => {
+  fs.writeFileSync(file(self), line(1, self));
+  fs.writeFileSync(file(peer), line(1, peer));
+  expect(render().view.complete).toBe(true);
+  fs.appendFileSync(file(self), line(2, self));
+  fs.renameSync(file(peer), file(peer) + '.away');
+  expect(render().view.complete).toBe(false);
+  fs.renameSync(file(peer) + '.away', file(peer, 1));
+  expect(render().view.complete).toBe(true);
 });
