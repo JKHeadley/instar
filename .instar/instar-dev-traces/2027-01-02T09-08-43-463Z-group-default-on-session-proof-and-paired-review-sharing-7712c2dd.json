@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-default-on-session-proof-and-paired-review-sharing",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T09:08:43.463Z",
+  "artifactPath": "upgrades/side-effects/group-default-on-session-proof-and-paired-review-sharing.md",
+  "artifactSha256": "6e8676579cfa8bc8e1f43900473e90d3a5903cb77cf5ab1fa55556196b28958f",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/config/ConfigDefaults.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/devAgentGate.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/data/awareness/messages-reach-renamed-sessions.md",
+    "src/data/awareness/paired-review-records.md",
+    "src/data/feature-ladders.json",
+    "src/server/CapabilityIndex.ts",
+    "tests/e2e/messages-send-cross-machine-alive.test.ts",
+    "tests/e2e/state-sync-union-alive.test.ts",
+    "tests/unit/MaturationLadder.test.ts",
+    "tests/unit/PostUpdateMigrator-stateSyncStoresDevGate.test.ts",
+    "tests/unit/message-generation-delivery.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Turns on two already-built multi-machine safeguards by default with explicit opt-outs and a narrow migration for the old one-key preview default. No new storage format, route, or authority is introduced, and each setting can be reverted or disabled independently.",
+  "eli16Path": "upgrades/side-effects/default-on-session-proof-and-paired-review-sharing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-default-on-session-proof-and-paired-review-sharing.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "59f1af8eddf6270edba09b3075558a50434f5b9e6755c0d4c2b95ee737eeb837",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T09:08:44.451Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -3036,8 +3036,7 @@ export interface MeshTransportConfig {
 }
 
 export interface MultiMachineConfig {
-  /** N73 rollout: endpoint is always available; enable send-time generation
-   * binding only after the receiving pool supports it. Absent/false is off. */
+  /** Named cross-machine sends require signed session proof by default. False restores legacy sends. */
   messageSessionGeneration?: { enabled?: boolean };
   /** Storage prerequisite only; never enables the Conversations read/UI increment. */
   conversationGraph?: {
@@ -3501,10 +3500,12 @@ export interface StoreStateSyncConfig {
  * `relationship`) and are typed via the index signature, so a store added later
  * (WS2.1+) needs no change to this interface. ALL optional — ABSENT preserves
  * today's behavior exactly. The foundation knobs are validated at startup by
- * validateStateSyncInvariants(); a per-store `enabled` is the dark-by-default
+ * validateStateSyncInvariants(); a per-store `enabled` is the individual
  * on-switch and is NOT range-validated.
  */
 export interface StateSyncConfig {
+  /** Paired machines share advisory review records by default. Local decisions stay local. */
+  classReview?: StoreStateSyncConfig;
   /** Aggregate journal byte budget across all replicated kinds (§10.2). Default 64 MiB. */
   aggregateJournalBudgetBytes?: number;
   /** The HLC bounded-drift ceiling (§3.4 / §10.2). Must be within [60s, 15min]. Default 5min. */

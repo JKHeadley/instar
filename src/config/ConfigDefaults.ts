@@ -1238,6 +1238,7 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
   // Track H). This is the migration-parity path: every existing agent gets the dark
   // defaults on update. The `stage` field is StageAdvancer-write-only at runtime.
   multiMachine: {
+    messageSessionGeneration: { enabled: true },
     // signed-helper-placement: two switches, sending and receiving, both off for everyone
     // (development agents included) until a pool's operator turns them on. A receiver also
     // lists the verified origins and work weights it accepts; empty lists accept nothing.
@@ -1906,11 +1907,8 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       topicOperator: {
         dryRun: false,
       },
-      // Correction class-review lifecycle records are coherence-critical but
-      // ship dry-run first. `enabled` is intentionally omitted for the dev gate.
-      classReview: {
-        dryRun: true,
-      },
+      // Only the existing paired stream shares review state. Review creation has its own switch.
+      classReview: { enabled: true, dryRun: false },
       // Secure A2A Verified Pairing §3.8 (FD11) — `threadline-pairing-record`, the EIGHTH
       // replicated-store consumer. Replicates ONLY the verified-IDENTITY RESULT of a pairing
       // { peerFp, peerIdentityPub, state:'mutual-verified', verifiedAt, verifiedOnMachine } —
@@ -2535,6 +2533,8 @@ export const CODEX_CONTINUATION_MARK = 'codex-task-continuation-on';
  */
 export function withNewAgentFeatures<T extends object>(config: T): T {
   const settings = config as Record<string, unknown>;
+  const { messageSessionGeneration } = SHARED_DEFAULTS.multiMachine as Record<string, unknown>;
+  applyDefaults(settings, { multiMachine: { messageSessionGeneration } });
   const shipped = getInitDefaults('standalone') as { autonomousSessions: Record<string, unknown>; monitoring: Record<string, unknown> & { diskSteward: Record<string, unknown> } };
   applyDefaults(settings, {
     autonomousSessions: { codexTaskContinuation: shipped.autonomousSessions.codexTaskContinuation },
@@ -2544,6 +2544,8 @@ export function withNewAgentFeatures<T extends object>(config: T): T {
       diskSteward: { prune: shipped.monitoring.diskSteward.prune },
     },
   });
+  const { stateSync } = SHARED_DEFAULTS.multiMachine as { stateSync: Record<string, unknown> };
+  applyDefaults(settings, { multiMachine: { stateSync: { classReview: stateSync.classReview } } });
   settings._instar_migrations = [`${CODEX_CONTINUATION_MARK}-${new Date().toISOString()}`];
   return config;
 }

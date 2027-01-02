@@ -23558,7 +23558,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       undeliveredCounts: () => Object.fromEntries(senderNotifier.undelivered),
       // N73: a signed generation proof works on every registered rope, including
       // LAN HTTP; it carries no bearer credential and authenticates the reply.
-      generationBindingEnabled: () => liveConfig.get<boolean>('multiMachine.messageSessionGeneration.enabled', false) === true,
+      generationBindingEnabled: () => liveConfig.get<boolean>('multiMachine.messageSessionGeneration.enabled', true) === true,
       generationEvidence: (kind, reason, messageId) => featureEvidence.record('multiMachine.messageSessionGeneration', { kind, reason, context: { messageId } }),
       peerSessionGeneration: (targetMachine, target, timeoutMs) => crossMachineDeps
         ? readPeerMessageGeneration({

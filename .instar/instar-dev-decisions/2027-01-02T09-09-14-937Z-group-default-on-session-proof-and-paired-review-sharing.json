@@ -1,0 +1,185 @@
+{
+  "ts": "2027-01-02T09:09:14.937Z",
+  "slug": "group-default-on-session-proof-and-paired-review-sharing",
+  "headCommit": "ab73e1599ac63ac82cb8006b6cb0cd0957a0abef",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 55,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devAgentGate.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/data/awareness/messages-reach-renamed-sessions.md",
+      "src/data/awareness/paired-review-records.md",
+      "src/data/feature-ladders.json",
+      "src/server/CapabilityIndex.ts"
+    ],
+    "addedLines": 36,
+    "deletedLines": 19
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "59f1af8eddf6270edba09b3075558a50434f5b9e6755c0d4c2b95ee737eeb837",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Turns on two already-built multi-machine safeguards by default with explicit opt-outs and a narrow migration for the old one-key preview default. No new storage format, route, or authority is introduced, and each setting can be reverted or disabled independently.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T09-08-43-463Z-group-default-on-session-proof-and-paired-review-sharing-7712c2dd.json",
+      "hash": "bd7a30e1ec72b8db2f41398cfbe514b7e39ccd2e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-default-on-session-proof-and-paired-review-sharing.md",
+      "hash": "ff94709908e42c1354516ae27023faecbe503650",
+      "stagedHash": "ff94709908e42c1354516ae27023faecbe503650"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 256
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 309
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 234
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 104
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 238
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 252
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 356
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 240
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 582
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 313
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 873
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "2a1d1cdf2cc8a643495d51cab2d2dddc9734bedf",
+        "stagedBlob": "ea7386c3cffcb975962f3db4dfcd3f7b792e70cd"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 7,
+        "deleted": 5,
+        "baseBlob": "b28ca6b86c43bbed24abcbebaeb638f875a8c02e",
+        "stagedBlob": "9d6247a6cb4a8903f7a089a34bb83e148edf1971"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "a4bb5a3851076b04f50db11784fb633fbb5514d6",
+        "stagedBlob": "960ec51f4fd399d042ef95c524c8885939f6e3d7"
+      },
+      {
+        "path": "src/core/devAgentGate.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "bd5b873e33999a4f98bee3f4ce832a80e2c1fc97",
+        "stagedBlob": "7e37f4c73afe52abc28ef3a334ea40ef627f2c02"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "26c9e095dbdd40b27ba36d88336d6e4c77a0c6a8",
+        "stagedBlob": "2388a354a41ed8a04f56fcf0a7f9da738fa73a87"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "edeb525cfccc6fc42f6ac2fc58d5f8e2f29a6e4f",
+        "stagedBlob": "de8492ea0464f9ca8f1974fe1dfd45bdeabd5556"
+      },
+      {
+        "path": "src/data/awareness/messages-reach-renamed-sessions.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9f56773c5109b2afba2d2624d8a16b11e0db8626",
+        "stagedBlob": "2183282729f26a250deef635f98bd917544ec2f1"
+      },
+      {
+        "path": "src/data/awareness/paired-review-records.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "437d60f521a7489a0dcd8c11a6532943f51042b1"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "6fc071951491e05dd553be1bda73ae50ac044e3e",
+        "stagedBlob": "f44ec3976838761cabc586051bf13b0d7fe7552b"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1c77c2e29c08777249f89cce60e9459b1bf68032",
+        "stagedBlob": "ca873cfebd9b1170a4d2b56c00bc1e2f97cdade3"
+      }
+    ]
+  }
+}
