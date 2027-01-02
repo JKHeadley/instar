@@ -82,8 +82,6 @@ per message.
 
 ## What ships when
 
-The log, the single funnel, the "history reads the real log," and the divergence detector ship **on** —
-they're correctness and observability and can only make history more complete. The one behavior change —
-replies *joining* a canonical thread instead of minting a new one — ships **off by default and dry-run
-first** (it logs "I would have joined thread X" before it actually reroutes anything), so the join/fork
-decisions are proven right before they touch a real send.
+Replies to the same verified peer about the same work in one topic normally stay together.
+An explicit thread ID takes precedence. Ask for a fork to start a separate conversation.
+Updates keep a saved opt-out or an explicitly enabled preview. Reading the history works either way.

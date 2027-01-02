@@ -21,6 +21,11 @@ import path from 'node:path';
 import { RelayServer } from '../../../src/threadline/relay/RelayServer.js';
 import { bootstrapThreadline } from '../../../src/threadline/ThreadlineBootstrap.js';
 import { HandshakeManager } from '../../../src/threadline/HandshakeManager.js';
+import { ThreadResumeMap } from '../../../src/threadline/ThreadResumeMap.js';
+import { ThreadLog } from '../../../src/threadline/ThreadLog.js';
+import { ConversationStore } from '../../../src/threadline/ConversationStore.js';
+import { createThreadMessageRecorder } from '../../../src/threadline/createThreadMessageRecorder.js';
+import { withNewAgentFeatures } from '../../../src/config/ConfigDefaults.js';
 import { AgentServer } from '../../../src/server/AgentServer.js';
 import { MessageStore } from '../../../src/messaging/MessageStore.js';
 import { MessageFormatter } from '../../../src/messaging/MessageFormatter.js';
@@ -59,6 +64,9 @@ describe('A2A backup routes — production path is alive', () => {
   let recvServer: AgentServer;
   let sendServer: AgentServer;
   let messageStore: MessageStore;
+  let senderStore: MessageStore;
+  let recorder: ReturnType<typeof createThreadMessageRecorder>;
+  let conversationStore: ConversationStore;
   let sendConfig: InstarConfig;
   let recvFp: string;
   let sendUrl: string;
@@ -112,8 +120,17 @@ describe('A2A backup routes — production path is alive', () => {
     fs.writeFileSync(path.join(sendProject.stateDir, 'threadline', 'known-agents.json'), JSON.stringify({
       agents: [{ name: RECV, port: recvPort, fingerprint: recvFp }],
     }));
-    sendConfig = configFor(sendProject, SEND, AUTH);
+    sendConfig = withNewAgentFeatures(configFor(sendProject, SEND, AUTH));
+    const threadLog = new ThreadLog(sendProject.stateDir);
+    conversationStore = new ConversationStore(sendProject.stateDir);
+    senderStore = new MessageStore(path.join(sendProject.stateDir, 'messages'));
+    await senderStore.initialize();
+    recorder = createThreadMessageRecorder({
+      config: sendConfig, threadLog, conversationStore, messageStore: senderStore, onContact: vi.fn(),
+    });
     sendServer = new AgentServer({
+      threadLog, conversationStore, threadMessageRecorder: recorder,
+      threadResumeMap: new ThreadResumeMap(sendProject.stateDir, sendProject.dir, undefined, conversationStore),
       config: sendConfig,
       sessionManager: createMockSessionManager() as never,
       state: sendProject.state,
@@ -128,6 +145,8 @@ describe('A2A backup routes — production path is alive', () => {
     await recvServer?.stop();
     await sendBoot?.shutdown();
     await recvBoot?.shutdown();
+    await recorder?.flushPending();
+    await senderStore?.destroy();
     await messageStore?.destroy();
     deleteAgentToken(RECV);
     await relay.stop();
@@ -189,4 +208,84 @@ describe('A2A backup routes — production path is alive', () => {
       fs.renameSync(parked, known);
     }
   });
+
+  async function checkTopicSequence(a: number, b: number | undefined, deliveryPath: 'local' | 'relay') {
+    const ids: string[] = [];
+    for (const originTopicId of [a, b, b, a, b]) {
+      const result = await send({ targetAgent: recvFp, message: `Draft ${ids.length}`, originTopicId, report: true });
+      expect(result.body).toMatchObject({ success: true, deliveryPath, threadId: expect.any(String) });
+      ids.push(String(result.body.threadId));
+    }
+    expect(ids[1]).not.toBe(ids[0]);
+    expect(ids).toEqual([ids[0], ids[1], ids[1], ids[0], ids[1]]);
+  }
+
+  it('keeps both local topics on their own threads without a purpose', async () => {
+    await checkTopicSequence(11, 22, 'local');
+  }, 20_000);
+
+  async function checkSessionSequence(deliveryPath: 'local' | 'relay') {
+    const ids: string[] = [];
+    for (const originSessionName of ['draft-copper', 'draft-indigo', 'draft-copper', 'draft-indigo']) {
+      const result = await send({ targetAgent: recvFp, originSessionName, message: `Draft ${ids.length}`, report: true });
+      expect(result.body).toMatchObject({ success: true, deliveryPath, threadId: expect.any(String) });
+      ids.push(String(result.body.threadId));
+    }
+    expect(ids[1]).not.toBe(ids[0]);
+    expect(ids).toEqual([ids[0], ids[1], ids[0], ids[1]]);
+    return ids;
+  }
+
+  it('keeps two named sessions without a topic on separate local threads without a purpose', async () => {
+    await checkSessionSequence('local');
+  }, 20_000);
+
+  it('keeps two named sessions without a topic on separate relay threads apart from the preceding topic', async () => {
+    const settings = sendConfig.threadline!;
+    const previous = settings.backupRoutes;
+    settings.backupRoutes = { enabled: false };
+    try {
+      const topic = await send({ targetAgent: recvFp, originTopicId: 44, message: 'Topic draft', report: true });
+      expect(topic.body).toMatchObject({ success: true, deliveryPath: 'relay', threadId: expect.any(String) });
+      const ids = await checkSessionSequence('relay');
+      expect(ids).not.toContain(topic.body.threadId);
+    } finally {
+      settings.backupRoutes = previous;
+    }
+  }, 20_000);
+
+  it('keeps relay sends without a topic separate from a topic without a purpose', async () => {
+    const settings = sendConfig.threadline!;
+    const previous = settings.backupRoutes;
+    settings.backupRoutes = { enabled: false };
+    try {
+      await checkTopicSequence(33, undefined, 'relay');
+    } finally {
+      settings.backupRoutes = previous;
+    }
+  }, 20_000);
+
+  it('keeps the first relay thread across a requested fork on an ordinary agent', async () => {
+    sendConfig.developmentAgent = false;
+    sendConfig.threadline!.backupRoutes = { enabled: false };
+    try {
+      const post = (message: string, fork = false) => send({ targetAgent: recvFp, purpose: 'sample work', message, fork, report: true });
+      const first = await post('First draft');
+      const separate = await post('Separate draft', true);
+      const next = await post('Revised draft');
+      for (const result of [first, separate, next]) {
+        expect(result.body).toMatchObject({ success: true, deliveryPath: 'relay', threadId: expect.any(String) });
+      }
+      expect(conversationStore.resolveCanonicalThread(recvFp, 'sample-work')).toEqual({ kind: 'found', threadId: first.body.threadId });
+      expect(separate.body.threadId).not.toBe(first.body.threadId);
+      expect(next.body.threadId).toBe(first.body.threadId);
+      await conversationStore.mutate(String(first.body.threadId), draft => ({ ...draft, boundTopicId: 42 }));
+      const outside = await post('Unlinked draft');
+      expect(outside.body).toMatchObject({ success: true, threadId: expect.any(String) });
+      expect(outside.body.threadId).not.toBe(first.body.threadId);
+    } finally {
+      delete sendConfig.threadline!.backupRoutes;
+      sendConfig.developmentAgent = true;
+    }
+  }, 20_000);
 });

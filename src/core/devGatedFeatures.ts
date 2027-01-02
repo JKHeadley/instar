@@ -548,14 +548,6 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
       'STRICTLY more conservative than the legacy behavior — it can only ever emit `rateLimitedAtIdle` LESS often, never more, so it cannot create a recovery that did not already happen; the genuine-throttle case still settles and hands off (after a bounded settle wait the watchdog also backstops). Pure decision extracted to `nextIdleThrottleAction` (unit-tested without tmux). No external egress, no third-party spend, no destructive action, no new authority — it only WITHHOLDS a spurious recovery signal. Reversible (flip the flag → legacy immediate emit). Runs live (no destructive write warrants a dry-run) on dev / dark on fleet; the deeper two-path detection unification stays a tracked follow-up.',
   },
   {
-    name: 'canonicalHistoryConversationDiscipline',
-    configPath: 'threadline.canonicalHistory.conversationDiscipline.enabled',
-    description:
-      'Conversation-discipline resolver JOIN — outbound replies join the canonical (peer, workstream) thread instead of forking (Threadline Robustness Phase 2, D-E; closes F5).',
-    justification:
-      'Ships dryRun:true (logs the would-join decision, performs NO reroute) so live-on-dev only emits telemetry; recoverable routing that never blocks a send, never gates an irreversible action, no destructive action, no third-party spend.',
-  },
-  {
     name: 'outboundAdvisoryTimeClaim',
     configPath: 'messaging.outboundAdvisory.timeClaim.enabled',
     description:

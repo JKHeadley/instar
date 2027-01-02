@@ -64,6 +64,25 @@ describe('ConversationStore — resolver binding (D-E, verified-only)', () => {
     expect(store.resolveCanonicalThread('fp-A', 'cutover')).toEqual({ kind: 'found', threadId: 'thread-1' });
   });
 
+  it('uses a legacy binding only in its linked topic and keeps an unlinked sender separate', async () => {
+    const store = new ConversationStore(dir);
+    await store.mutate('legacy', draft => {
+      draft.canonicalBinding = { peerPrincipal: 'peer', workstreamKey: 'default' };
+      draft.boundTopicId = 11;
+      return draft;
+    });
+    expect(store.resolveCanonicalThread('peer', 'default')).toEqual({ kind: 'none' });
+    await store.bindCanonicalThread('outside', 'peer', 'default');
+    await store.bindCanonicalThread('second', 'peer', 'default', 22);
+    const reopened = new ConversationStore(dir);
+    expect(reopened.resolveCanonicalThread('peer', 'default', 11)).toEqual({ kind: 'found', threadId: 'legacy' });
+    expect(reopened.resolveCanonicalThread('peer', 'default', 22)).toEqual({ kind: 'found', threadId: 'second' });
+    expect(reopened.resolveCanonicalThread('peer', 'default')).toEqual({ kind: 'found', threadId: 'outside' });
+    await reopened.mutate('outside', draft => ({ ...draft, boundTopicId: 33 }));
+    expect(reopened.resolveCanonicalThread('peer', 'default', 33)).toEqual({ kind: 'none' });
+    expect(reopened.resolveCanonicalThread('peer', 'default')).toEqual({ kind: 'none' });
+  });
+
   it('never merges across DIFFERENT peers or DIFFERENT workstream keys', async () => {
     const store = new ConversationStore(dir);
     await store.bindCanonicalThread('thread-1', 'fp-A', 'cutover');
