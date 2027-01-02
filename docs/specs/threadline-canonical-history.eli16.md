@@ -45,9 +45,9 @@ Each side can also share a one-line summary fingerprint of the whole thread; if 
 a loud, visible signal ("these two logs have diverged") instead of silent drift — and two up-to-date agents
 can automatically fill in whatever the other is missing.
 
-**One conversation stays one conversation.** Instead of minting a brand-new thread every time, replies to
-the same peer about the same workstream now **join** the existing canonical thread. Starting a genuinely
-new conversation takes an explicit "new thread" signal. So a single negotiation stays in one readable place.
+**One conversation stays one conversation.** Messages to the same verified agent about
+the same work normally stay together within a topic. A run without a topic that names its session keeps its
+own thread. To continue a separate conversation, use the thread ID returned when starting it. So a single negotiation stays in one readable place.
 
 ## The new pieces
 
@@ -58,10 +58,9 @@ new conversation takes an explicit "new thread" signal. So a single negotiation 
   with a test that proves nothing bypasses it. This is the actual fix for "history read zero."
 - **Content + thread fingerprints** — small optional tags on messages that let both ends confirm they hold
   the same bytes, and flag it loudly if they don't. Old peers that don't send these are handled gracefully.
-- **The conversation-discipline resolver** — a durable "this peer + this workstream → this canonical
-  thread" mapping, so replies join instead of fragmenting. It only ever groups within one *verified* peer
-  (never mixes peers up), and grouping is just a convenience — it never blocks a message and a wrong guess
-  is always fixable with an explicit fork.
+- **The conversation-discipline resolver** — the sender remembers which thread goes with the
+  other agent, the work and the sending topic. A name in the known agents list alone is insufficient. A
+  separate thread can keep future messages apart, but earlier messages stay where they were sent.
 
 ## The safeguards
 
@@ -82,8 +81,6 @@ per message.
 
 ## What ships when
 
-The log, the single funnel, the "history reads the real log," and the divergence detector ship **on** —
-they're correctness and observability and can only make history more complete. The one behavior change —
-replies *joining* a canonical thread instead of minting a new one — ships **off by default and dry-run
-first** (it logs "I would have joined thread X" before it actually reroutes anything), so the join/fork
-decisions are proven right before they touch a real send.
+Replies to the same verified peer about the same work in one topic normally stay together.
+An explicit thread ID takes precedence. Ask for a fork to start a separate conversation.
+Updates keep a saved opt-out or an explicitly enabled preview. Reading the history works either way.

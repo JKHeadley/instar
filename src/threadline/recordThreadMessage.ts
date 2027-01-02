@@ -139,10 +139,12 @@ export interface ResolveOutboundInput {
   mintedThreadId: string;
   /** The VERIFIED peer fingerprint, when locally resolvable (never a name/subject). */
   peerPrincipal?: string;
+  originTopicId?: number;
+  originSessionName?: string;
   subject?: string;
   /** Caller asked for a brand-new thread (explicit fork intent). */
   fork?: boolean;
-  /** Resolver master switch (dev-gated; off → mint as today). */
+  /** When disabled, leave the supplied thread choice alone. */
   enabled: boolean;
   /** Dry-run: log the would-join/would-fork decision but DO NOT reroute. */
   dryRun: boolean;
@@ -326,12 +328,15 @@ export class ThreadMessageRecorder {
     if (input.explicitThreadId) {
       return this.logDecision(input, { threadId: input.explicitThreadId, decision: 'explicit-threadid' });
     }
-    const workstreamKey = deriveWorkstreamKey(input.subject, input.workstreamKeyMode);
+    let workstreamKey = deriveWorkstreamKey(input.subject, input.workstreamKeyMode);
+    if (input.originTopicId === undefined && input.originSessionName) {
+      workstreamKey += `|session:${input.originSessionName}`;
+    }
     if (input.fork) {
       // Explicit new-thread intent — mint, do NOT steal the existing canonical.
       return this.logDecision(input, { threadId: input.mintedThreadId, decision: 'minted:fork-requested', workstreamKey });
     }
-    const lookup = this.d.conversationStore.resolveCanonicalThread(input.peerPrincipal, workstreamKey);
+    const lookup = this.d.conversationStore.resolveCanonicalThread(input.peerPrincipal, workstreamKey, input.originTopicId ?? null);
     if (lookup.kind === 'lookup-failed') {
       // Transient (CAS contention) — observe/retry; do NOT mint a fresh canonical.
       return this.logDecision(input, { threadId: input.mintedThreadId, decision: 'minted:lookup-failed', workstreamKey });
@@ -345,7 +350,7 @@ export class ThreadMessageRecorder {
     // No binding → this minted thread BECOMES the canonical for the key (bound in
     // both dry-run and enforce — the first thread for the key IS the minted one).
     try {
-      await this.d.conversationStore.bindCanonicalThread(input.mintedThreadId, input.peerPrincipal, workstreamKey);
+      await this.d.conversationStore.bindCanonicalThread(input.mintedThreadId, input.peerPrincipal, workstreamKey, input.originTopicId ?? null);
     } catch { /* best-effort — a failed bind only means the next send re-evaluates */ }
     return this.logDecision(input, { threadId: input.mintedThreadId, decision: 'minted:no-binding', workstreamKey });
   }
