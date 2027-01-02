@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-a-project-list-with-nothing-new-is-not-sent-again",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-02T01:29:47.202Z",
+  "artifactPath": "upgrades/side-effects/group-a-project-list-with-nothing-new-is-not-sent-again.md",
+  "artifactSha256": "5cf1758a96e4223790b85141e2825f40ae7a195bec9fe00c39faa2469f2a0aff",
+  "coveredFiles": [
+    "src/server/conversationPeerPages.ts",
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/project-apps-alive.test.ts",
+    "tests/integration/telegram-reads-silent-machine.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It decides whether a person sees something new, so another session read the code.",
+  "eli16Path": "upgrades/side-effects/a-project-list-with-nothing-new-is-not-sent-again.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-project-list-with-nothing-new-is-not-sent-again.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ab9cf1702a702c9b42888a360319e9050101003963e1c134da7ef58ef5b02005",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T01:29:47.520Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
