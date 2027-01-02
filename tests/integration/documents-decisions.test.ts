@@ -5,6 +5,7 @@
  */
 import crypto from 'node:crypto';
 import express from 'express';
+import { mountNeedsRoutes } from '../../src/server/needsRoutes.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -119,6 +120,33 @@ async function decide(s: ReturnType<typeof setup>, id: string, over: Partial<{ v
 }
 
 describe('document decisions over HTTP', () => {
+  it('binds the request to one document version and reads the recorded answer', async () => {
+    const s = setup();
+    const { id } = await docWithAsk(s);
+    mountNeedsRoutes(s.a, {
+      bearerOk: () => true, boardFor: () => ({ status: 503, body: {} }),
+      agentName: () => 'Weaver', machineId: () => 'loom', settledDocument: ref => s.service.settledNeed(ref),
+      read: async p => {
+        if (p.startsWith('/attention?')) return { status: 200, body: { items: [] } };
+        if (p !== '/docs/decisions/waiting') return { status: 503, body: {} };
+        const r = await request(s.a).get(p);
+        return { status: r.status, body: r.body };
+      },
+    });
+    const list = async () => (await request(s.a).get('/needs?inbox=active').expect(200)).body.items[0];
+    const first = await list();
+    expect(first.linkRef).toMatch(/^[a-f0-9]{32}$/);
+    const lookup = async () => (await request(s.a).get('/needs').query({ ref: first.linkRef }).expect(200)).body.request;
+    expect((await lookup()).state).toBe('open');
+    expect((await decide(s, id, { verdict: 'decline', note: 'Change the border.' })).status).toBe(201);
+    await request(s.a).post('/docs/' + id + '/versions').send({ markdown: '# A different border' }).expect(201);
+    expect((await list()).linkRef).not.toBe(first.linkRef);
+    expect(await lookup()).toEqual({ state: 'settled' });
+    const newer = await list();
+    await request(s.a).post('/docs/' + id + '/decision-ask/close').send({}).expect(200);
+    expect((await request(s.a).get('/needs').query({ ref: newer.linkRef })).body.request).toEqual({ state: 'settled' });
+  });
+
   it('the agent asks (the owner phone is notified), the owner approves with Face ID, the agent reads the record', async () => {
     const s = setup();
     const { id, askId } = await docWithAsk(s);

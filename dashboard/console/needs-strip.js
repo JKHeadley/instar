@@ -2,6 +2,7 @@
 // from the one server read (GET /needs). The only inbox and the only count. It hides only when a
 // complete read returns zero; a failed read, a failed source or a read still loading keeps it, says
 // "could not check …", and marks the count incomplete.
+import { needsHref } from './needs-link.js';
 import { el } from './ui.js';
 import { sendPageAct } from './owner-send.js';
 import { createStrictAction, drawableStrictRows, isLegacyRow, signInMatchLine, withQuotedTitle } from './needs-actions.js';
@@ -270,7 +271,8 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
       });
     }
     // Only use the destination of a row we actually draw. In-place actions stay in the list.
-    const rowHref = (row) => row && hrefFor && (!m.strict || isLegacyRow(row)) ? hrefFor(row.action) : null;
+    const rowHref = (row) => needsHref(row?.linkRef) ||
+      (row && hrefFor && (!m.strict || isLegacyRow(row)) ? hrefFor(row.action) : null);
     const firstHref = rowHref(m.rows[0]);
     onModel?.({ ...m, firstHref });
     delete host.dataset.cut;
@@ -304,7 +306,7 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
     }
     const heading = el('h2', { class: 'needs-heading', tabindex: '-1', text: m.title });
     const renderRow = (r) => {
-      if (m.strict && !isLegacyRow(r)) {
+      if (m.strict && !isLegacyRow(r) && !needsHref(r.linkRef)) {
         const adapters = Object.fromEntries(Object.entries(signedAdapters).map(([kind, invoke]) => [kind, async (id, control) => {
           if (actionBusy) return;
           actionBusy = true;
@@ -335,12 +337,12 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
       const also = r.alsoOpens && typeof r.alsoOpens.href === 'string' && hrefFor ? hrefFor({ kind: 'href', href: r.alsoOpens.href }) : null;
       const card = cardLinkOf(r);
       const cardHref = card && hrefFor ? hrefFor({ kind: 'href', href: card.href }) : card?.href;
-      const showCard = card && cardHref !== href;
+      const showCard = card && cardHref !== href && !needsHref(r.linkRef);
       const action = href ? el('span', { class: 'needs-row-action', text: cardHref === href ? 'Open card' : 'Open details' }) : null;
       return el('li', {}, href ? el('a', { class: 'needs-row needs-row-link', href }, ...body, action) : el('div', { class: 'needs-row' }, ...body),
         reminderControls(r),
         ...(showCard ? [el('a', { class: 'link-btn needs-card-link', href: card.href, text: card.label })] : []),
-        ...(also ? [el('a', { class: 'needs-also', href: also, text: r.alsoOpens.label || 'Open the project conversation' })] : []));
+        ...(also && !needsHref(r.linkRef) ? [el('a', { class: 'needs-also', href: also, text: r.alsoOpens.label || 'Open the project conversation' })] : []));
     };
     const rows = expanded ? el('div', { class: 'needs-groups', tabindex: '0', role: 'region', 'aria-label': 'Requests that need you' }, needGroups(m.rows).map((g) =>
       el('section', { class: 'needs-group', 'aria-label': g.label },
