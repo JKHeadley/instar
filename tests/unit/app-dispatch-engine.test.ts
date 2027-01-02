@@ -96,6 +96,38 @@ describe('restarting an app conversation on a new engine (startApp)', () => {
     expect(all).toContain('Shown to all');
     expect(all).not.toContain('Held from Mia');
   });
+  it('a pickup is automatic and carries only an internal brief after its final check', async () => {
+    const start = createAppSessionStarter(deps(), startDeps());
+    const profile = { framework: null, model: null };
+    const opts = { reason: 'pickup' as const, internalNotice: 'Internal notice. Inspect the kiln.', recheck: () => true };
+    await start(KEY, profile, opts);
+    expect(spawns[0].msg).toContain(opts.internalNotice);
+    expect(spawns[0].msg).not.toMatch(/from |new engine|wait for the next message/);
+    const context = spawns[0].msg.match(/^Read (.+) for context/);
+    expect(fs.readFileSync(context![1], 'utf8')).not.toContain('app-reply.sh');
+    expect(spawns[0].opts.admissionKind).toBe('automatic');
+    expect(spawns[0].opts.triggeredBy).toBeUndefined();
+    expect(await start(KEY, profile, opts)).toBeNull();
+    expect(spawns).toHaveLength(1);
+  });
+
+  it('only the silent app start forwards the stop check to the session manager', async () => {
+    const opts = { reason: 'pickup' as const, internalNotice: 'Inspect the kiln.', recheck: () => true, pickupStopped: () => false };
+    await createAppSessionStarter(deps(), startDeps())(KEY, { framework: null, model: null }, opts);
+    expect(spawns[0].opts.pickupStopped).toBe(opts.pickupStopped);
+    await createAppInboundDispatch(deps())({ ...input, alias: -6 });
+    expect(spawns[1].opts.pickupStopped).toBeUndefined();
+  });
+
+  it('a stop during the app memory check cancels a queued pickup', async () => {
+    let allowed = true;
+    const start = createAppSessionStarter(deps(), startDeps({ memoryPlace: async () => { allowed = false; return true; } }));
+    await start(KEY, { framework: null, model: null }, {
+      reason: 'pickup', internalNotice: 'Inspect the kiln.', recheck: () => allowed,
+    });
+    expect(spawns).toHaveLength(0);
+  });
+
   it('starts nothing on a machine that does not serve it, or for a gone conversation', async () => {
     expect(await createAppSessionStarter(deps(), start({ serves: () => false }))(KEY, { framework: 'codex', model: null })).toBeNull();
     expect(await createAppSessionStarter(deps(), start({ titleFor: () => null }))(KEY, { framework: 'codex', model: null })).toBeNull();

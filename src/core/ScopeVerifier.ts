@@ -246,15 +246,24 @@ export class ScopeVerifier {
   /**
    * Load topic-project bindings from disk.
    */
-  loadTopicBindings(): Record<string, TopicProjectBinding> {
+  loadTopicBindings(strict = false): Record<string, TopicProjectBinding> {
     const bindingsPath = path.join(this.config.stateDir, 'topic-project-bindings.json');
     try {
+      if (strict) {
+        const map = JSON.parse(fs.readFileSync(bindingsPath, 'utf-8'));
+        if (!map || typeof map !== 'object' || Array.isArray(map)) throw new Error('Invalid project bindings');
+        return map;
+      }
       if (fs.existsSync(bindingsPath)) {
         const data = JSON.parse(fs.readFileSync(bindingsPath, 'utf-8'));
         this.config.topicProjects = data;
         return data;
       }
-    } catch {
+    } catch (err) {
+      if (strict) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
+        throw err;
+      }
       // @silent-fallback-ok — corrupt bindings, empty map
     }
     // Keep one live object so consumers can retain a read-only reference while

@@ -151,13 +151,13 @@ export interface ClaimOnSpawnDeps {
   auditOwnedElsewhere?(row: { topicId: number; owner: string | null; status: string }): void;
 }
 
-export function createClaimOwnershipOnSpawn(deps: ClaimOnSpawnDeps): (topicId: number) => ClaimOnSpawnOutcome {
-  return (topicId: number): ClaimOnSpawnOutcome => {
+export function createClaimOwnershipOnSpawn(deps: ClaimOnSpawnDeps): (topicId: number, sessionKey?: string) => ClaimOnSpawnOutcome {
+  return (topicId: number, sessionKey?: string): ClaimOnSpawnOutcome => {
     try {
       const self = deps.selfMachineId;
       if (!deps.enabled || !self) return 'dark'; // single-machine / dark = no-op
       const { ownReg, emitPlacement } = deps;
-      const sk = String(topicId);
+      const sk = sessionKey ?? String(topicId);
       let cur: SessionOwnershipRecord | null;
       try { cur = ownReg.read(sk); } catch {
         featureEvidence.record('multiMachine.ownershipFollowsLiveWork', { kind: 'error', reason: 'claim-on-spawn: ownership registry unreadable', context: { topicId, part: 'claim-on-spawn' } });

@@ -14,6 +14,7 @@ import path from 'node:path';
 import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
+import { buildTopicStartPath } from '../../src/orders/orderBridge.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -167,6 +168,109 @@ describe('overdue promise follow-through — routes', () => {
       'handoff', 'high', expect.any(String), expect.stringContaining('telegram:3'));
     expect(sends).toEqual([]);
     expect(onTopicMessage).not.toHaveBeenCalled();
+  });
+
+  it('an app stop during startup leaves the promise open with one letter and no retry', async () => {
+    const key = 'app:abcdabcd-abcd-4abc-8abc-abcdabcdabcd';
+    const send = vi.fn(async (..._args: unknown[]) => ({ delivered: true }));
+    let stopped = false;
+    const spawn = vi.fn(async (_brief: string, _recheck: () => boolean, check?: () => boolean) => {
+      stopped = true;
+      if (check?.()) throw Object.assign(new Error('cancelled'), { code: 'PICKUP_STOPPED' });
+      return true;
+    });
+    const pickupTarget = () => ({
+      session: () => null, standDown: () => null, stopped: () => stopped,
+      bindingMatches: () => true, claim: () => 'dark' as const, spawn,
+    });
+    context.ordersBridge = { pickupTarget, startConversation: buildTopicStartPath({
+      pickupTarget, sessionForTopic: () => null, isAlive: () => false, claim: () => 'error',
+      spawn: async () => {}, respawn: async () => {},
+    }) };
+    context.messageRouter = { forceLocalSender: (from: unknown) => from, send };
+    const transport = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string | URL, init?: RequestInit) =>
+      String(input).endsWith('/sessions?scope=pool') ? Promise.resolve(Response.json({
+        sessions: [{ conversationRef: 'telegram:6', tmuxSession: 'chief' }], pool: { failed: [] },
+      })) : transport(input, init));
+    const c = tracker.record({
+      type: 'one-time-action', source: 'agent', userRequest: 'Study the clay.', agentResponse: 'Check the kiln.',
+      sourceConversationKey: key, sourceVerified: true, nextUpdateDueAt: new Date(Date.now() + 3600_000).toISOString(),
+    } as never);
+    for (let i = 0; i < 2; i++) {
+      expect((await api('/commitments/check-in-reminder/pass', { method: 'POST', body: '{}' })).body.errors).toEqual([]);
+    }
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(tracker.get(c.id)?.status).toBe('pending');
+    expect(send).toHaveBeenCalledOnce();
+    expect(String(send.mock.calls[0][5])).toContain('A person ended this. Leave it ended; the promise is still open.');
+    expect(sends).toEqual([]);
+  });
+
+  it('the pass starts verified app and Slack promises once and sends one internal letter for stops', async () => {
+    const thread = 'slack:TDEMO:CDEMO:' + '1'.repeat(10) + '.' + '2'.repeat(6);
+    const keys = ['app:abcdabcd-abcd-4abc-8abc-abcdabcdabcd', 'slack:TDEMO:CDEMO', thread];
+    const removed = 'slack:TDEMO:CGONE';
+    const startConversation = vi.fn(async (_key: string, _brief: string) => ({ started: true }));
+    const send = vi.fn(async (..._args: unknown[]) => ({ delivered: true }));
+    let stopped = true;
+    context.ordersBridge = {
+      startConversation,
+      pickupTarget: ({ ref }: { ref: string }) => ref === removed ? null : {
+        session: () => null, standDown: () => null, stopped: () => stopped,
+      },
+    };
+    context.messageRouter = { forceLocalSender: (from: unknown) => from, send };
+    const transport = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string | URL, init?: RequestInit) =>
+      String(input).endsWith('/sessions?scope=pool') ? Promise.resolve(Response.json({
+        sessions: [{ conversationRef: 'telegram:6', tmuxSession: 'chief' }], pool: { failed: [] },
+      })) : transport(input, init));
+    const due = new Date(Date.now() + 23 * 3600_000).toISOString();
+    for (const sourceConversationKey of [...keys, removed, 'slack:TDEMO:CUNVERIFIED']) {
+      tracker.record({
+        type: 'one-time-action', source: 'agent', userRequest: 'Study the clay.', agentResponse: 'Weigh ' + sourceConversationKey,
+        sourceConversationKey, sourceVerified: !sourceConversationKey.endsWith('CUNVERIFIED'), nextUpdateDueAt: due,
+      } as never);
+    }
+    const run = async () => expect((await api('/commitments/check-in-reminder/pass', { method: 'POST', body: '{}' })).body.errors).toEqual([]);
+    await run();
+    await run();
+    expect(send).toHaveBeenCalledTimes(1);
+    const letter = String(send.mock.calls[0][5]);
+    for (const key of keys) expect(letter).toContain('in ' + key + ' is due');
+    expect(letter).not.toMatch(/CGONE|CUNVERIFIED|Weigh/);
+    expect(letter.split('Its conversation cannot be started or named here.')).toHaveLength(3);
+    expect(startConversation).not.toHaveBeenCalled();
+    stopped = false;
+    await run();
+    await run();
+    expect(startConversation.mock.calls.map(([key]) => key).sort()).toEqual([...keys].sort());
+    for (const [, brief] of startConversation.mock.calls) expect(brief).toContain(due);
+    expect(sends).toEqual([]);
+  });
+
+  it('closing an app or Slack session retains the marker after its channel mapping disappears', async () => {
+    const app = 'app:abcdabcd-abcd-4abc-8abc-abcdabcdabcd';
+    const slack = 'slack:TDEMO:CDEMO';
+    let current = '';
+    const registry = {
+      resolve: () => ({ platform: 'app', conversationKey: app.slice(4) }),
+      resolveByKey: () => ({ platform: 'slack', key: slack }),
+    };
+    context.appConversations = { deps: { registry }, channels: { getChannelForSession: () => current === app ? '-4' : null } };
+    context.slack = { getChannelForSession: () => current === slack ? 'CDEMO' : null };
+    context.state = { getSession: () => ({ id: 'kiln', tmuxSession: 'kiln' }) };
+    context.terminateSessionAuthority = async () => { current = ''; return { terminated: true }; };
+    for (const key of [app, slack]) {
+      current = key;
+      const c = tracker.record({
+        type: 'one-time-action', source: 'agent', userRequest: 'Check the kiln.', agentResponse: 'Inspect ' + key,
+        sourceConversationKey: key, sourceVerified: true, nextUpdateDueAt: new Date(Date.now() + 3600_000).toISOString(),
+      } as never);
+      expect((await api('/sessions/kiln', { method: 'DELETE' })).status).toBe(200);
+      await vi.waitFor(() => expect(tracker.get(c.id)?.pickupEndedByHand).toEqual(expect.any(Number)));
+    }
   });
 
   async function closeGarden(overdue = false) {

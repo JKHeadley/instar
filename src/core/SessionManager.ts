@@ -11305,6 +11305,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
      * actually been injected. Used for framework handoffs so a newly mapped
      * session cannot receive a user turn before its continuation context. */
     awaitInitialInjection?: boolean; answerTap?: boolean;
+    /** Read once, right after a silent start saved its session: true ends that session. */
+    pickupStopped?: () => boolean;
     onBootstrapHandoff?: () => void;
     /** Follows the first message without holding the start back: settles when it was typed, or rejects. */
     onFirstMessage?: (settled: Promise<void>) => void;
@@ -11372,6 +11374,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
       }
     }
     if (this.tmuxSessionExists(tmuxSession)) {
+      // A message won the race. Never end its session or inject a cancelled brief.
+      if (options?.pickupStopped?.()) throw Object.assign(new Error('Pickup stopped during startup'), { code: 'PICKUP_STOPPED' });
       // Session already exists — just reuse it. The initial message is
       // instar-composed bootstrap content (F7) — mark it first-party so the
       // InputGuard doesn't flag instar's own boot template as an injection.
@@ -12167,6 +12171,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
     };
     this.state.saveSession(session);
 
+    // Only this branch created a session. Check before recording or delivering
+    // the brief, while the new session is still ours and before any await.
+    if (options?.pickupStopped?.()) {
+      if (!this.killSession(session.id, { endCommands: true })) {
+        console.error('[pickup] Could not end the stopped session.');
+      }
+      throw Object.assign(new Error('Pickup stopped during startup'), { code: 'PICKUP_STOPPED' });
+    }
+
     // Wait for Claude to be ready, then send the initial message.
     // Resume sessions load large JONSLs which trigger TUI redraws — use longer timeout
     // and a stabilization delay to avoid injecting text that gets wiped by the redraw.
@@ -12334,6 +12347,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       strictCodexResume?: boolean;
       /** The record this resume of an account move belongs to: a later start under the same name has its own wait and text. */
       startedFor?: string;
+      pickupStopped?: () => boolean;
       assertBootstrapAudience?: () => void;
     },
   ): Promise<void> {
@@ -12444,6 +12458,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           awaitInitialInjection: true,
           onBootstrapHandoff: options.onBootstrapHandoff,
           ...(options.answerTap ? { answerTap: true } : {}),
+          ...(options.pickupStopped ? { pickupStopped: options.pickupStopped } : {}),
           // Relaunch the same session shape; a caller-pinned login is kept, a
           // pool-resolved one is chosen again by the resolver (spec §3.2).
           ...(options.framework ? { framework: options.framework } : {}),
