@@ -558,6 +558,46 @@ describe('elapsed time since the worker started', () => {
     }
   });
 
+  it('labels one comparable case apart from ten other orders and caches the calendar medians', async () => {
+    const { svc, store, advance } = setup();
+    for (let i = 0; i < 11; i++) {
+      const { block } = await svc.create({ ...input, retryId: 'tray-' + i, kind: i ? 'routine' : 'emergency' }, issuer);
+      await begin(svc, block.orderId, 2);
+      advance();
+      await done(svc, block.orderId);
+    }
+    const read = vi.spyOn(store, 'listLocal');
+    expect(typeof svc.historyLine).toBe('function');
+    const rare = svc.historyLine(input.assignee, 'emergency', worker.session);
+    expect(rare).toContain('emergency, interactive, sample-one, sample');
+    expect(rare).toContain('1 case so far, too few to say. All your work here, 11 cases');
+    const line = svc.historyLine(input.assignee, 'routine', worker.session);
+    expect(line).toContain('10 cases, median 1.0 min given to delivered');
+    expect(line).toContain('before the original due date');
+    expect(line).toContain('calendar/estimate 0.50 (10 pairs)');
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains one receipt across reload and counts a peer delivery without inventing a start', async () => {
+    const { svc } = setup();
+    const { block } = await svc.create(input, issuer, { unconfirmed: true });
+    const sent = { messageId: 'tray', told: true, received: true, shown: true, session: worker.session };
+    await svc.confirmLetter(block.orderId, sent, issuer);
+    tracker = new CommitmentTracker({ stateDir: tmpDir, liveConfig: new LiveConfig(tmpDir), originMachineId: 'm_self' });
+    const { svc: holder } = service();
+    await holder.confirmLetter(block.orderId, sent, issuer);
+    const local = (await holder.read(block.orderId))!.block;
+    expect(local.history.filter(e => String(e.kind) === 'handed-in')).toHaveLength(1);
+    const peer = service({ store: new OrderStore(new CommitmentTracker({ stateDir: path.join(tmpDir, 'peer'),
+      liveConfig: new LiveConfig(tmpDir), originMachineId: 'm_peer' })), selfMachineId: () => 'm_peer',
+      readPeers: async () => ({ copies: [{ machineId: 'm_self', local: false, block: (await holder.read(block.orderId))!.block }], unreadable: [] }),
+      forward: (_machine, payload) => holder.applyForwarded({ ...payload, verifiedSender: 'm_peer' }) }).svc;
+    await peer.act(block.orderId, 'reschedule', { newTime: due, reason: 'weather', estimateMinutes: 6 }, worker);
+    await peer.act(block.orderId, 'deliver', { evidence: 'sprouted', estimateMinutes: 9 }, worker);
+    expect((await holder.calibration()).groups[0]).toMatchObject({ handedIn: 1, measured: 0, noStart: 1,
+      informed: 1, beforeDelivery: 1, laterEstimates: 1, atDelivery: 1, calendarAgainstFirst: { count: 1 } });
+  });
+
   it('names the session header and real order id in the optional start instruction', () => {
     const line = closeOrderLine('ord_orchard').split('Close it')[0];
     expect(line).toContain('/orders/ord_orchard/confirm');
@@ -587,7 +627,8 @@ describe('elapsed time since the worker started', () => {
     await begin(svc, id, 3);
     advance();
     const again = await begin(svc, id, 7);
-    expect(again.block.history.filter(e => e.worker).map(e => e.estimateMinutes)).toEqual([undefined, 3]);
+    expect(again.block.history.filter(e => e.worker && e.worker !== 'estimate').map(e => e.estimateMinutes)).toEqual([undefined, 3]);
+    expect(again.block.history.at(-1)).toMatchObject({ worker: 'estimate', estimateMinutes: 7 });
     await done(svc, id);
     expect((await svc.calibration()).groups[0]).toMatchObject({ estimateAfterStart: { count: 1, status: 'too few' }, estimateAtStart: { count: 0 } });
   });
@@ -644,7 +685,7 @@ describe('elapsed time since the worker started', () => {
     advance();
     await move(input.assignee);
     await svc.act(id, 'reschedule', { newTime: due, reason: 'weather' }, issuer);
-    expect((await begin(svc, id, 2)).block.history.filter(e => e.worker)).toHaveLength(1);
+    expect((await begin(svc, id, 2)).block.history.filter(e => e.worker === 'start')).toHaveLength(1);
     advance();
     await move('telegram:3');
     await expect(requestStart(svc, id)).rejects.toMatchObject({ status: 409 });

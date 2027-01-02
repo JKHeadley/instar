@@ -17,7 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  replayOrder, mergeOrderCopies, isClosed, isOverdue, isDueSoon, isUnconfirmedExpired,
+  receipt, workerProgress, replayOrder, mergeOrderCopies, isClosed, isOverdue, isDueSoon, isUnconfirmedExpired,
   buildIssuerDigest, isEmptyDigest, renderIssuerDigest, renderAssigneeNotice, localDate, localHour,
   daysOverdue, newEventId, ORDER_LOUDER_AFTER_DAYS,
   type OrderBlock, type OrderView, type DigestOrder,
@@ -37,6 +37,8 @@ export type SessionLocation =
   | { state: 'unknown'; reason: string };
 
 export interface FollowThroughDeps {
+  cacheHistory?: (rows: DigestOrder[] | undefined) => void;
+  historyLine?: (key: string, kind: string, session: string) => string | undefined;
   now: () => number;
   holdsLease: () => boolean;
   selfMachineId: () => string;
@@ -54,7 +56,7 @@ export interface FollowThroughDeps {
    * Send one inter-session message. `refused: true` means nothing was delivered (the
    * router answered "not delivered"); a failure without it may have been delivered.
    */
-  send: (to: { session: string; machineId: string }, msg: { subject: string; body: string }) => Promise<{ ok: boolean; reason?: string; refused?: boolean }>;
+  send: (to: { session: string; machineId: string }, msg: { subject: string; body: string }) => Promise<{ ok: boolean; received?: boolean; reason?: string; refused?: boolean }>;
   /** Start the conversation's session with a brief; refusals carry a plain reason. */
   startConversation?: (conversationKey: string, brief: string, opts?: { since?: string }) => Promise<{ started: boolean; reason: string }>;
   /** Why no session may be started right now (quota pause, owner pause), or null. */
@@ -129,6 +131,7 @@ export class FollowThroughPass {
       report.unreadable = unreadable;
       const merged = await this.settleCopies(copies, report);
       report.orders = merged.length;
+      this.d.cacheHistory?.(unreadable.length ? undefined : merged);
       const lastLive = this.readLastLive();
 
       for (const item of merged) {
@@ -240,11 +243,22 @@ export class FollowThroughPass {
     // Not running: the session-start fetch lists what the conversation owes, so nothing is lost.
     if (where.state !== 'live') return null;
     if (!this.d.ledger.beginAttempt(key)) return false;
+    const { handedIn, estimates } = workerProgress(block);
+    const record = moment === 'created' && !handedIn?.recordShown && !estimates.length
+      ? this.d.historyLine?.(view.assigneeKey, block.kind, where.machineId === 'local' ? where.session : '') : undefined;
     const res = await this.d.send({ session: where.session, machineId: where.machineId }, {
       subject: `Order ${block.orderId}: ${moment === 'created' ? 'new' : moment}`,
-      body: renderAssigneeNotice(moment, block, view),
+      body: renderAssigneeNotice(moment, block, view, record),
     });
-    if (res.ok) { this.d.ledger.markSent(key); report.noticesSent++; return true; }
+    if (res.ok) {
+      this.d.ledger.markSent(key);
+      report.noticesSent++;
+      if (res.received && (!handedIn || record)) {
+        try { await this.d.store.appendEvents(block.orderId, [receipt(block, view, this.d.selfMachineId(), this.d.now(), !!record)]); }
+        catch { /* @silent-fallback-ok — the notice went out. An unwritten receipt stays unknown. */ }
+      }
+      return true;
+    }
     // A refused send delivered nothing: it waits and tries again instead of using up an attempt.
     if (res.refused) this.d.ledger.recordFailure(key);
     report.failures++;

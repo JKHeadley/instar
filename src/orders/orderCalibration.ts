@@ -1,3 +1,4 @@
+import type { Commitment } from '../monitoring/CommitmentTracker.js';
 import { neverGivenAsOrder, orderRun, validEstimate, workerProgress, type OrderBlock, type OrderRun, type OrderView } from './orderModel.js';
 
 type Pair = { minutes: number; estimate: number };
@@ -20,7 +21,8 @@ function summary(pairs: Pair[]) {
 }
 
 function bucket(run: OrderRun) {
-  return { ...run, delivered: 0, noStart: 0, startUnreadable: 0, closerUnknown: 0, measured: 0, unknownDuration: 0, noEstimate: 0,
+  return { ...run, handedIn: 0, lateOnly: 0, unknownReceipt: 0, fromReceipt: [] as number[],
+    beforeDelivery: 0, informed: 0, laterEstimates: 0, atDelivery: 0, calendarPairs: [] as Pair[], delivered: 0, noStart: 0, startUnreadable: 0, closerUnknown: 0, measured: 0, unknownDuration: 0, noEstimate: 0,
     elapsed: [] as number[], otherCloser: 0, modelChanged: 0, runChanged: 0, unknownRun: 0, estimateAtStart: [] as Pair[], estimateAfterStart: [] as Pair[] };
 }
 
@@ -32,7 +34,7 @@ export function compareOrders(orders: Array<{ block: OrderBlock; view: OrderView
     const end = view.closingEvent;
     if (end?.kind !== 'deliver' || neverGivenAsOrder(block)) continue;
     delivered++;
-    const { start, late, startUnreadable } = workerProgress(block);
+    const { start, late, startUnreadable, handedIn, estimates } = workerProgress(block);
     const run = orderRun(start ? start.run : end.run);
     const finish = orderRun(end.run);
     const key = JSON.stringify(run);
@@ -45,8 +47,23 @@ export function compareOrders(orders: Array<{ block: OrderBlock; view: OrderView
     const measured = Number.isFinite(elapsed) && elapsed >= 0;
     if (measured) group.measured++;
     else group.unknownDuration++;
-    const estimate = start?.estimateMinutes ?? late?.estimateMinutes;
-    if (!validEstimate(estimate)) group.noEstimate++;
+    const sinceReceipt = handedIn ? Date.parse(end.at) - Date.parse(handedIn.at) : NaN;
+    if (sinceReceipt >= 0) {
+      group.handedIn++;
+      group.fromReceipt.push(sinceReceipt / 60_000);
+    } else group.unknownReceipt++;
+    const first = estimates[0];
+    const atDelivery = validEstimate(end.estimateMinutes) && end.actor.conversationKey === view.assigneeKey;
+    if (atDelivery) group.atDelivery++;
+    if (first) {
+      group.beforeDelivery++;
+      if (first.informed) group.informed++;
+      group.laterEstimates += estimates.length - 1 + Number(atDelivery);
+      const calendar = (Date.parse(end.at) - Date.parse(block.createdAt)) / 60_000;
+      if (calendar >= 0 && validEstimate(first.estimateMinutes)) group.calendarPairs.push({ minutes: calendar, estimate: first.estimateMinutes });
+    } else if (atDelivery) group.lateOnly++;
+    else group.noEstimate++;
+    const estimate = first === start || first === late ? first?.estimateMinutes : undefined;
     const stamps = [run, finish];
     if (late) stamps.push(orderRun(late.run));
     const unknown = !start || stamps.some(s => Object.values(s).includes('unknown'));
@@ -68,9 +85,93 @@ export function compareOrders(orders: Array<{ block: OrderBlock; view: OrderView
   return {
     measure: 'elapsed minutes from recorded worker start to delivery, including waits. The model is the recorded session label. Aliases stay separate.',
     delivered,
-    groups: Array.from(groups.values(), ({ estimateAtStart, estimateAfterStart, elapsed, ...counts }) =>
-      ({ ...counts, elapsed: elapsed.length < 10 ? { count: elapsed.length, status: 'too few' }
+    groups: Array.from(groups.values(), ({ estimateAtStart, estimateAfterStart, elapsed, fromReceipt, calendarPairs, ...counts }) =>
+      ({ ...counts, handedInToDelivery: duration(fromReceipt), calendarAgainstFirst: summary(calendarPairs), elapsed: elapsed.length < 10 ? { count: elapsed.length, status: 'too few' }
         : { count: elapsed.length, status: 'measured', medianElapsedMinutes: median(elapsed) },
         estimateAtStart: summary(estimateAtStart), estimateAfterStart: summary(estimateAfterStart) })),
+  };
+}
+
+function duration(values: number[]) {
+  return values.length < 10 ? { count: values.length, status: 'too few' }
+    : { count: values.length, status: 'measured', medianElapsedMinutes: median(values) };
+}
+
+export function comparePromises(rows: Commitment[]) {
+  const elapsed: number[] = [], pairs: Pair[] = [];
+  let delivered = 0, noEstimate = 0, late = 0, informed = 0;
+  for (const c of rows) {
+    if (c.order || c.status !== 'delivered') continue;
+    delivered++;
+    const minutes = (Date.parse(c.resolvedAt ?? '') - Date.parse(c.createdAt)) / 60_000;
+    if (minutes >= 0) elapsed.push(minutes);
+    late += c.lateEstimateCount ?? 0;
+    if (!validEstimate(c.estimateMinutes)) { noEstimate++; continue; }
+    if (c.estimateInformed) informed++;
+    if (minutes >= 0 && c.estimateAt === c.createdAt) pairs.push({ minutes, estimate: c.estimateMinutes });
+  }
+  return { measure: 'calendar minutes from promise creation to delivery on this store', delivered,
+    unknownDuration: delivered - elapsed.length, noEstimate, informed, late,
+    elapsed: duration(elapsed), estimateAtCreation: summary(pairs) };
+}
+
+type HistoryRow = { block: OrderBlock; view: OrderView };
+type Sample = { minutes: number; delay: number; ratio?: number; kind: string; run: OrderRun };
+
+/** Index once per snapshot. The returned lookup never walks unrelated orders. */
+export function calendarHistory(orders: HistoryRow[], now: number) {
+  const index = new Map<string, Sample[]>();
+  function add(key: string, sample: Sample) {
+    const rows = index.get(key) ?? [];
+    rows.push(sample);
+    index.set(key, rows);
+  }
+  for (const { block, view } of orders) {
+    const end = view.closingEvent;
+    if (end?.kind !== 'deliver' || neverGivenAsOrder(block)) continue;
+    const at = Date.parse(end.at);
+    const minutes = (at - Date.parse(block.createdAt)) / 60_000;
+    const delay = (at - Date.parse(block.dueAt)) / 60_000;
+    if (!(at <= now && at >= now - 30 * 86_400_000 && minutes >= 0 && Number.isFinite(delay))) continue;
+    const { start, estimates, handedIn } = workerProgress(block);
+    const first = estimates[0];
+    const run = orderRun(start?.run ?? first?.run ?? handedIn?.run ??
+      (end.actor.conversationKey === view.assigneeKey ? end.run : undefined));
+    const sample = { minutes, delay, kind: block.kind, run,
+      ratio: validEstimate(first?.estimateMinutes) ? minutes / first.estimateMinutes : undefined };
+    add(view.assigneeKey, sample);
+    if (run.framework !== 'unknown') add('framework:' + run.framework, sample);
+  }
+  const lines = new Map<string, string>();
+  return (key: string, kind?: string, run = orderRun(undefined)) => {
+    const id = JSON.stringify([key, kind, run]);
+    const cached = lines.get(id);
+    if (cached) return cached;
+    const own = index.get(key) ?? [];
+    const labels = [kind, run.runType, run.model, run.framework].filter(v => v && v !== 'unknown');
+    const comparable = own.filter(s => (!kind || s.kind === kind) &&
+      (run.runType === 'unknown' || run.runType === s.run.runType) &&
+      (run.model === 'unknown' || run.model === s.run.model) &&
+      (run.framework === 'unknown' || run.framework === s.run.framework));
+    const describe = (rows: Sample[], basis: string) => {
+      const n = rows.length;
+      const count = basis + ', ' + n + (n === 1 ? ' case so far' : ' cases');
+      if (n < 10) return count + ', too few to say';
+      const offset = median(rows.map(s => s.delay));
+      const ratios = rows.flatMap(s => s.ratio === undefined ? [] : [s.ratio]);
+      const day = offset === 0 ? 'on the original due date' :
+        Math.abs(offset).toFixed(1) + ' min ' + (offset < 0 ? 'before' : 'after') + ' the original due date';
+      return count + ', median ' + median(rows.map(s => s.minutes)).toFixed(1) + ' min given to delivered, median ' + day +
+        (ratios.length >= 10 ? ', median calendar/estimate ' + median(ratios).toFixed(2) + ' (' + ratios.length + ' pairs)' :
+          ', ' + ratios.length + ' pairs, too few to say');
+    };
+    let line = 'Calendar history (30 days). ' + describe(comparable, 'This conversation' + (labels.length ? ' (' + labels.join(', ') + ')' : ''));
+    if (comparable.length < 10) {
+      const wider = index.get('framework:' + run.framework) ?? [];
+      if (own.length > comparable.length && (own.length >= 10 || wider.length <= own.length)) line += '. ' + describe(own, 'All your work here');
+      else if (wider.length > comparable.length) line += '. ' + describe(wider, 'All your work on ' + run.framework);
+    }
+    if (lines.size < 2048) lines.set(id, line);
+    return line;
   };
 }
