@@ -576,13 +576,12 @@ describe('reopen', () => {
     expect(review.reopen(r.id, 'want the rule back')).toEqual({ ok: false, error: 'reopen-behavioral-expired' });
   });
 
-  it('a reopened duplicate archive is not silently re-closed by the graveyard reconciler', async () => {
+  it('reopening a duplicate archive clears the replacement reference', async () => {
     const keep = mk({ priority: 'low', agentResponse: 'kept copy' });
     const dup = mk({ priority: 'low', agentResponse: 'dup copy' });
     t.deliver(keep.id);
     await review.apply('rg1', [{ id: dup.id, action: 'archive', kind: 'duplicate', duplicateOf: keep.id, reason: 'same promise recorded twice' }]);
     review.reopen(dup.id, 'it is actually separate work');
-    t.reconcileGraveyard({});
     expect(t.get(dup.id)).toMatchObject({ status: 'pending' });
     expect(t.get(dup.id)!.supersededBy).toBeUndefined();
   });

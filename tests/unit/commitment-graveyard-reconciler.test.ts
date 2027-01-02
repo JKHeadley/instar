@@ -1,19 +1,14 @@
-/**
- * Unit tests for the C1+C2 evidence-gated graveyard reconciler
- * (CommitmentTracker.reconcileGraveyard — spec agent-owned-followthrough §4.5).
- *
- * The load-bearing safety rule: auto-close ONLY on objective evidence (a
- * `supersededBy` superseder that reached terminal-success), and NEVER close a
- * merely-stale row ("abandoned" is never an auto-close — CMT-1101 scar).
- */
-
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+
+import { PromiseBeacon } from '../../src/monitoring/PromiseBeacon.js';
+import { LlmQueue } from '../../src/monitoring/LlmQueue.js';
+import { ProxyCoordinator } from '../../src/monitoring/ProxyCoordinator.js';
 
 function tmp() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'graveyard-recon-'));
@@ -24,62 +19,37 @@ function tmp() {
 
 const base = { type: 'one-time-action' as const };
 
-describe('CommitmentTracker.reconcileGraveyard (evidence-gated)', () => {
-  let dir: string;
+describe('replacement references', () => {
   let cleanup: () => void;
   let t: CommitmentTracker;
+  let dir: string;
   beforeEach(() => {
-    ({ dir, cleanup } = tmp());
-    t = new CommitmentTracker({ stateDir: dir, liveConfig: new LiveConfig(dir) });
+    const state = tmp();
+    dir = state.dir;
+    cleanup = state.cleanup;
+    t = new CommitmentTracker({ stateDir: state.dir, liveConfig: new LiveConfig(state.dir) });
   });
   afterEach(() => cleanup());
 
-  it('closes a pending row whose superseder reached terminal-success', () => {
-    const old = t.record({ ...base, userRequest: 'old plan', agentResponse: 'will do v1', supersededBy: 'CMT-002' });
-    const neu = t.record({ ...base, userRequest: 'new plan', agentResponse: 'will do v2' });
-    t.deliver(neu.id); // superseder → terminal-success
-    const r = t.reconcileGraveyard();
-    expect(r.closed).toContain(old.id);
-    const after = t.get(old.id);
-    expect(after?.status).toBe('withdrawn');
-    expect(after?.resolution).toMatch(/superseded-by-CMT-002/);
-  });
-
-  it('does NOT close while the superseder is still pending (evidence absent)', () => {
-    const old = t.record({ ...base, userRequest: 'o', agentResponse: 'a', supersededBy: 'CMT-002' });
-    t.record({ ...base, userRequest: 'n', agentResponse: 'b' }); // CMT-002 stays pending
-    const r = t.reconcileGraveyard();
-    expect(r.closed).toHaveLength(0);
-    expect(t.get(old.id)?.status).toBe('pending');
-  });
-
-  it('NEVER closes a merely-stale row with no supersededBy (abandoned ≠ auto-close)', () => {
-    const stale = t.record({ ...base, userRequest: 'send code when I get it', agentResponse: 'will do' });
-    const r = t.reconcileGraveyard();
-    expect(r.closed).toHaveLength(0);
-    expect(t.get(stale.id)?.status).toBe('pending');
-  });
-
-  it('dryRun computes the close set without mutating', () => {
-    const old = t.record({ ...base, userRequest: 'o', agentResponse: 'a', supersededBy: 'CMT-002' });
-    const neu = t.record({ ...base, userRequest: 'n', agentResponse: 'b' });
-    t.deliver(neu.id);
-    const r = t.reconcileGraveyard({ dryRun: true });
-    expect(r.wouldClose).toContain(old.id);
-    expect(r.closed).toHaveLength(0);
-    expect(t.get(old.id)?.status).toBe('pending');
-  });
-
-  it('bounds closes by maxClosesPerPass', () => {
-    // Two old rows superseded by one delivered superseder.
-    const o1 = t.record({ ...base, userRequest: 'o1', agentResponse: 'a', supersededBy: 'CMT-003' });
-    const o2 = t.record({ ...base, userRequest: 'o2', agentResponse: 'b', supersededBy: 'CMT-003' });
-    const neu = t.record({ ...base, userRequest: 'n', agentResponse: 'c' }); // CMT-003
-    t.deliver(neu.id);
-    const r = t.reconcileGraveyard({ maxClosesPerPass: 1 });
-    expect(r.closed).toHaveLength(1);
-    // Exactly one of the two closed; the other remains for the next pass.
-    const stillPending = [o1, o2].filter(o => t.get(o.id)?.status === 'pending');
-    expect(stillPending).toHaveLength(1);
+  it('leaves the original open after a sweep with an old enabled setting', async () => {
+    const next = t.record({ ...base, userRequest: 'Check the clay', agentResponse: 'Inspect the sample' });
+    const original = t.record({ ...base, userRequest: 'Check the glaze', agentResponse: 'Inspect the finish', supersededBy: next.id });
+    t.deliver(next.id);
+    const legacy = { agentOwnedFollowthrough: () => ({ enabled: true, dryRun: false }) };
+    const beacon = new PromiseBeacon({
+      ...legacy, stateDir: dir, commitmentTracker: t,
+      llmQueue: new LlmQueue({ maxDailyCents: 100 }), proxyCoordinator: new ProxyCoordinator(),
+      getSessionForTopic: () => null, isSessionAlive: () => false, captureSessionOutput: () => '',
+      sendMessage: async () => {},
+    });
+    vi.useFakeTimers();
+    try {
+      beacon.start();
+      await vi.advanceTimersByTimeAsync(3600_000);
+      expect(t.get(original.id)).toMatchObject({ status: 'pending', supersededBy: next.id });
+    } finally {
+      beacon.stop();
+      vi.useRealTimers();
+    }
   });
 });

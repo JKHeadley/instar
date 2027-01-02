@@ -1,18 +1,3 @@
-/**
- * Unit tests for the C1+C2 external-block staleness governor
- * (PromiseBeacon.sweepExternalBlocks — spec agent-owned-followthrough §4.4).
- *
- * The governor guarantees an owner:'agent', blockedOn:'external' commitment can
- * never park silently forever:
- *   - WINDOW: no dependency-probe within the window → ONE deduped Attention
- *     dead-letter (never auto-closed — CMT-1101 scar).
- *   - CEILING: past the absolute lifetime → dead-letter regardless of probes
- *     (defeats a false-liveness probe loop).
- *   - A fresh probe RESETS the window (re-arms the governor).
- *   - Rollout-gated: off → no-op; dryRun → logs would-deadletter, doesn't raise.
- *   - owner:'user' / blockedOn:'none' are never governed.
- */
-
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,176 +16,104 @@ function tmpState() {
   return { dir, cleanup: () => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/promise-beacon-external-block-governor.test.ts' }) };
 }
 
-describe('PromiseBeacon external-block staleness governor (sweepExternalBlocks)', () => {
-  let dir: string;
+describe('External waits', () => {
+  const hour = 3600_000;
   let cleanup: () => void;
   let tracker: CommitmentTracker;
-  let attention: Array<{ id: string; detail: string }>;
-  let featureState: { enabled: boolean; dryRun: boolean };
   let clock: number;
+  let accept: boolean;
   let beacon: PromiseBeacon;
-  let events: Array<{ name: string; id: string }>;
-
-  let held: Array<{ held: number; cap: number; ids: string[] }>;
-
-  function build(opts: { windowMs?: number; ceilingMs?: number; maxUserOutputPerSweep?: number } = {}) {
-    beacon = new PromiseBeacon({
-      userOutputEnabled: true,
-      stateDir: dir,
-      commitmentTracker: tracker,
-      llmQueue: new LlmQueue({ maxDailyCents: 100 }),
-      proxyCoordinator: new ProxyCoordinator(),
-      captureSessionOutput: () => '',
-      getSessionForTopic: () => null,
-      isSessionAlive: () => false,
-      sendMessage: async () => {},
-      raiseAttention: (id, detail) => { attention.push({ id, detail }); },
-      agentOwnedFollowthrough: () => featureState,
-      now: () => clock,
-      externalBlockWindowMs: opts.windowMs ?? 1000,
-      externalBlockCeilingMs: opts.ceilingMs ?? 10_000_000,
-      ...(opts.maxUserOutputPerSweep !== undefined ? { maxUserOutputPerSweep: opts.maxUserOutputPerSweep } : {}),
-    });
-    beacon.on('sweep.output-held', (p: { held: number; cap: number; ids: string[] }) => held.push(p));
-    for (const e of ['aoft.deadlettered-external', 'aoft.would-deadletter-external']) {
-      beacon.on(e, (p: { id: string }) => events.push({ name: e, id: p.id }));
-    }
-  }
+  let briefs: string[];
+  let visible: string[];
 
   beforeEach(() => {
-    ({ dir, cleanup } = tmpState());
-    tracker = new CommitmentTracker({ stateDir: dir, liveConfig: new LiveConfig(dir) });
-    attention = [];
-    events = [];
-    held = [];
-    featureState = { enabled: true, dryRun: false };
+    const state = tmpState();
+    cleanup = state.cleanup;
+    tracker = new CommitmentTracker({ stateDir: state.dir, liveConfig: new LiveConfig(state.dir), originMachineId: 'north' });
     clock = Date.now();
+    accept = true;
+    briefs = [];
+    visible = [];
+    tracker.handOffExternalWait = async (_row, brief) => {
+      briefs.push(brief);
+      return accept ? 'submitted' : false;
+    };
+    beacon = new PromiseBeacon({
+      userOutputEnabled: true, stateDir: state.dir, commitmentTracker: tracker,
+      llmQueue: new LlmQueue({ maxDailyCents: 100 }), proxyCoordinator: new ProxyCoordinator(),
+      captureSessionOutput: () => '', getSessionForTopic: () => null, isSessionAlive: () => false,
+      sendMessage: async (_topic, line) => { visible.push(line); },
+      raiseAttention: (_id, line) => { visible.push(line); },
+      waitMachineId: () => 'north', now: () => clock,
+    });
   });
   afterEach(() => cleanup());
 
-  const extBlock = () =>
-    tracker.record({ userRequest: 'wait on CI', agentResponse: 'monitoring CI', type: 'one-time-action', owner: 'agent', blockedOn: 'external', topicId: 7 });
-
-  it('window-stale (no probe) → ONE Attention dead-letter, never auto-closed', async () => {
-    const c = extBlock();
-    clock = Date.now() + 5000; // past the 1s window
-    await beacon.sweepExternalBlocks();
-    expect(attention).toHaveLength(1);
-    expect(attention[0].id).toBe(c.id);
-    // NEVER auto-closed — still pending, just dead-lettered + marked.
-    const after = tracker.get(c.id);
-    expect(after?.status).toBe('pending');
-    expect(after?.externalBlockDeadLetteredAt).toBeTruthy();
-    expect(events.some(e => e.name === 'aoft.deadlettered-external')).toBe(true);
+  const wait = () => tracker.record({
+    userRequest: 'private question', agentResponse: 'Inspect the ``` kiln', type: 'one-time-action',
+    owner: 'agent', blockedOn: 'external', topicId: 7,
   });
 
-  it('deduped — a second sweep does not re-fire', async () => {
-    extBlock();
-    clock = Date.now() + 5000;
+  it('hands off once per rolling day without telling a person', async () => {
+    const c = wait();
+    clock = Date.parse(c.createdAt) + 23 * hour;
     await beacon.sweepExternalBlocks();
+    expect(briefs).toEqual([]);
+    clock += 2 * hour;
+    await Promise.all([beacon.sweepExternalBlocks(), beacon.sweepExternalBlocks()]);
+    expect(briefs).toHaveLength(1);
+    expect(briefs[0]).toContain(c.createdAt);
+    expect(briefs[0]).toContain(`POST /commitments/${c.id}/probe`);
+    expect(briefs[0]).toContain('kiln');
+    expect(briefs[0]).not.toContain('private question');
+    expect(briefs[0].split('```')).toHaveLength(3);
+    expect(tracker.get(c.id)?.lastProbe).toBeUndefined();
+    clock += 24 * hour - 1;
     await beacon.sweepExternalBlocks();
-    expect(attention).toHaveLength(1);
+    expect(briefs).toHaveLength(1);
+    clock++;
+    await beacon.sweepExternalBlocks();
+    expect(briefs).toHaveLength(2);
+    expect(visible).toEqual([]);
+    expect(tracker.get(c.id)?.status).toBe('pending');
   });
 
-  it('a fresh probe re-arms the governor (re-stale fires again)', async () => {
-    const c = extBlock();
-    clock = Date.now() + 5000;
+  it('retries a refused handoff next hour without writing a receipt', async () => {
+    const c = wait();
+    clock += 25 * hour;
+    accept = false;
     await beacon.sweepExternalBlocks();
-    expect(attention).toHaveLength(1);
-    tracker.recordProbe(c.id, { checked: 'CI', readinessSignal: 'green' }); // clears the mark, resets window
-    clock = Date.now() + 60_000; // far past the window again
+    expect(tracker.get(c.id)).toEqual(c);
+    accept = true;
+    clock += hour;
     await beacon.sweepExternalBlocks();
-    expect(attention).toHaveLength(2);
+    expect(briefs).toHaveLength(2);
+    expect(tracker.get(c.id)?.externalWaitHandedAt).toBe(new Date(clock).toISOString());
   });
 
-  it('within the window (no stale) → no dead-letter', async () => {
-    extBlock();
-    clock = Date.now() + 100; // < 1s window
+  it('respects a new probe even on a wait older than two weeks', async () => {
+    const c = wait();
+    await tracker.mutate(c.id, row => ({ ...row, createdAt: new Date(clock - 16 * 24 * hour).toISOString() }));
+    const checked = tracker.recordProbe(c.id, { checked: 'kiln display', readinessSignal: 'cooling' })!;
+    clock = Date.parse(checked.lastProbe!.at) + 23 * hour;
     await beacon.sweepExternalBlocks();
-    expect(attention).toHaveLength(0);
+    expect(briefs).toEqual([]);
+    clock += 2 * hour;
+    await beacon.sweepExternalBlocks();
+    expect(briefs).toHaveLength(1);
+    expect(briefs[0]).toContain(checked.lastProbe!.at);
   });
 
-  it('absolute ceiling fires even with a fresh probe (false-liveness loop defeated)', async () => {
-    build({ windowMs: 10_000_000, ceilingMs: 1000 }); // window huge, ceiling tiny
-    const c = extBlock();
-    tracker.recordProbe(c.id, { checked: 'CI', readinessSignal: 'green' }); // window fresh
-    clock = Date.now() + 5000; // past the 1s ceiling
+  it('returns only pending external waits belonging to this machine regardless of leadership', async () => {
+    const c = wait();
+    tracker.transitionState(wait().id, { owner: 'user' });
+    tracker.transitionState(wait().id, { blockedOn: 'none' });
+    tracker.deliver(wait().id);
+    clock += 25 * hour;
+    await tracker.mutate(c.id, row => ({ ...row, ownerMachineId: undefined }));
+    await tracker.mutate(wait().id, row => ({ ...row, ownerMachineId: 'south' }));
     await beacon.sweepExternalBlocks();
-    expect(attention).toHaveLength(1);
-    expect(events.find(e => e.id === c.id)).toBeTruthy();
-  });
-
-  it('feature off → no-op even when stale', async () => {
-    featureState = { enabled: false, dryRun: false };
-    extBlock();
-    clock = Date.now() + 5000;
-    await beacon.sweepExternalBlocks();
-    expect(attention).toHaveLength(0);
-  });
-
-  it('dryRun → logs would-deadletter, does NOT raise Attention or mark', async () => {
-    featureState = { enabled: true, dryRun: true };
-    const c = extBlock();
-    clock = Date.now() + 5000;
-    await beacon.sweepExternalBlocks();
-    expect(attention).toHaveLength(0);
-    expect(events.some(e => e.name === 'aoft.would-deadletter-external')).toBe(true);
-    expect(tracker.get(c.id)?.externalBlockDeadLetteredAt).toBeUndefined();
-  });
-
-  it('owner:user and blockedOn:none are never governed', async () => {
-    tracker.record({ userRequest: 'a', agentResponse: 'b', type: 'one-time-action', owner: 'user', blockedOn: 'user-input', topicId: 7 });
-    tracker.record({ userRequest: 'c', agentResponse: 'd', type: 'one-time-action', owner: 'agent', blockedOn: 'none', topicId: 7 });
-    clock = Date.now() + 5_000_000;
-    await beacon.sweepExternalBlocks();
-    expect(attention).toHaveLength(0);
-  });
-
-  beforeEach(() => build());
-
-  // ── CMT-2821: per-sweep cap on user-facing output ──
-  describe('per-sweep output cap (CMT-2821)', () => {
-    it('default cap 3: five stale items surface three now, hold two, and the held two surface on the next sweep', async () => {
-      const ids = [extBlock(), extBlock(), extBlock(), extBlock(), extBlock()].map(c => c.id);
-      clock = Date.now() + 5000;
-      await beacon.sweepExternalBlocks();
-      expect(attention).toHaveLength(3);
-      expect(held).toHaveLength(1);
-      expect(held[0].held).toBe(2);
-      expect(held[0].cap).toBe(3);
-      // Held, not dropped: no dead-letter stamp on the held items.
-      for (const id of held[0].ids) expect(tracker.get(id)?.externalBlockDeadLetteredAt).toBeUndefined();
-      await beacon.sweepExternalBlocks();
-      expect(attention).toHaveLength(5);
-      expect(new Set(attention.map(a => a.id))).toEqual(new Set(ids));
-      expect(held).toHaveLength(1); // second sweep held nothing
-    });
-
-    it('exactly at the cap: three stale items all surface and nothing is held', async () => {
-      extBlock(); extBlock(); extBlock();
-      clock = Date.now() + 5000;
-      await beacon.sweepExternalBlocks();
-      expect(attention).toHaveLength(3);
-      expect(held).toHaveLength(0);
-    });
-
-    it('the cap is overridable through the beacon config', async () => {
-      build({ maxUserOutputPerSweep: 1 });
-      extBlock(); extBlock();
-      clock = Date.now() + 5000;
-      await beacon.sweepExternalBlocks();
-      expect(attention).toHaveLength(1);
-      expect(held[0]?.held).toBe(1);
-    });
-
-    it('dry-run output is not user-facing and never counts against the cap', async () => {
-      featureState = { enabled: true, dryRun: true };
-      extBlock(); extBlock(); extBlock(); extBlock();
-      clock = Date.now() + 5000;
-      await beacon.sweepExternalBlocks();
-      expect(attention).toHaveLength(0);
-      expect(held).toHaveLength(0);
-      expect(events.filter(e => e.name === 'aoft.would-deadletter-external')).toHaveLength(4);
-    });
+    expect(briefs).toHaveLength(1);
+    expect(briefs[0]).toContain(c.id);
   });
 });

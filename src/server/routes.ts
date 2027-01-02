@@ -571,8 +571,8 @@ import { annotateCompletionRealcheck } from '../core/AutonomousRealCheckAnnotato
 import { emptyJudgedSampleView } from '../monitoring/FeatureMetricsLedger.js';
 import { DP_COMPLETION_EVALUATE, DP_MESSAGING_TONE_GATE, PROVENANCE_COVERAGE, backlogTrackerExists, canonicalDecisionPoint, findWiredWithoutGraders } from '../data/provenanceCoverage.js';
 import { endedByAPerson } from '../monitoring/AutonomousProgressHeartbeat.js';
-import { CheckInReminderReconciler } from '../monitoring/CheckInReminderReconciler.js';
-import { buildDateMissingHint, pickupKey } from '../monitoring/lateNoticeCore.js';
+import { CheckInReminderReconciler, type CheckInReminderDeps } from '../monitoring/CheckInReminderReconciler.js';
+import { buildDateMissingHint, pickupKey, PICKUP_LIMIT, recentPickups } from '../monitoring/lateNoticeCore.js';
 import { detectPromisedTime } from '../monitoring/promisedUpdateDetector.js';
 import { connectEndHandoffs, makeHandOffPromise, makeLateEpochStore } from '../monitoring/promiseHandoff.js';
 import { CheckInReminderTicker, resolveCheckInTickIntervalMs } from '../monitoring/CheckInReminderTicker.js';
@@ -17316,12 +17316,13 @@ export function createRoutes(ctx: RouteContext): Router {
           const topic = closedKey ? undefined : target.telegramTopicId ?? ctx.telegram?.getTopicForSession?.(target.tmuxSession);
           if (topic || closedKey) {
             const ended = Date.now();
-            const dated = (row: import('../monitoring/CommitmentTracker.js').Commitment) =>
+            const canBePickedUp = (row: import('../monitoring/CommitmentTracker.js').Commitment) =>
               !row.order && row.status === 'pending' && Date.parse(row.createdAt) <= ended
-              && [row.nextUpdateDueAt, row.hardDeadlineAt, row.softDeadlineAt, row.checkInAt]
-                .some(value => Number.isFinite(Date.parse(value ?? '')));
+              && ((!closedKey && row.blockedOn === 'external' && row.owner === 'agent')
+                || [row.nextUpdateDueAt, row.hardDeadlineAt, row.softDeadlineAt, row.checkInAt]
+                  .some(value => Number.isFinite(Date.parse(value ?? ''))));
             const matches = (row: import('../monitoring/CommitmentTracker.js').Commitment) =>
-              dated(row) && (closedKey ? pickupKey(row) === closedKey : row.topicId === topic);
+              canBePickedUp(row) && (closedKey ? pickupKey(row) === closedKey : row.topicId === topic);
             for (const c of topic ? tracker.getActiveByTopicId(topic) : tracker.getActive()) {
               if (!matches(c)) continue;
               await tracker.mutate(c.id, row => matches(row)
@@ -45807,15 +45808,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     return null;
   };
   const canPickUpWithoutTelegram = () => !!ctx.ordersBridge?.startConversation && !!ctx.ordersBridge.pickupTarget;
-  const runCheckInReminderPass = async ({ quiet }: { quiet: boolean }) => {
-    const cfg = checkInReminderConfig();
-    const tracker = ctx.commitmentTracker;
-    if (!tracker) throw new Error('check-in-reminder-not-enabled');
-    // Deterministic delivery — NOT the tone-gated path. A reminder must not be
-    // holdable by a gate that fails closed; the text is a fixed template with
-    // no agent prose, so there is nothing for a tone gate to judge.
+  const promiseDelivery = (cfg: CheckInReminderConfig | undefined, external = false) => {
     const telegram = ctx.telegram;
-    const dryRun = cfg?.dryRun !== false;
     // One fresh pool view per pass, fetched only for an eligible promise.
     let listing: Promise<unknown> | undefined;
     const sessions = () => listing ??= poolListing().catch(err => {
@@ -45837,10 +45831,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     };
     const paused = (topic: number) => !!ctx.chiefOfStaffLoop?.isOwnerPaused(`telegram:${topic}`)
       || !!ctx.standDownRegistry?.getByTopic(topic);
-    const reconciler = new CheckInReminderReconciler(
-      {
-        pickupOnly: !telegram && !dryRun,
-        pickup: start ? {
+    const delivery: Pick<CheckInReminderDeps, 'pickup' | 'handOffPromise'> = {
+        pickup: start || external ? {
           visible: key => {
             if (key.startsWith('telegram:')) return !!telegram;
             try { return !!target(key); }
@@ -45848,13 +45840,22 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           },
           stopped: (key, since) => target(key)?.stopped(since) ?? 'unknown',
           intervalMs: resolveCheckInTickIntervalMs(cfg?.tickIntervalMs),
-          startBlocked,
+          startBlocked: key => {
+            // An outside wait may take only the first of the rolling promise starts.
+            const tracker = ctx.commitmentTracker;
+            const now = Date.now();
+            const used = tracker?.getAll().reduce((n, row) => n + recentPickups(row, now).length, 0) ?? 0;
+            if (used + Number(!!tracker?.externalStartPending) >= (external ? 1 : PICKUP_LIMIT)) {
+              return 'the promise pickup limit is reached';
+            }
+            return startBlocked(key);
+          },
           manualClose: c => {
             const key = pickupKey(c);
             if (!key || !key.startsWith('telegram:') || !telegram) return c.pickupEndedByHand ?? null;
             const topic = c.topicId!;
             const name = telegram.getSessionForTopic(topic) ?? null;
-            history ??= ctx.state.listSessions();
+            if (external || !history) history = ctx.state.listSessions();
             const latest = history.filter(s => !s.jobSlug && (s.telegramTopicId === topic || s.tmuxSession === name))
               .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
             let ended = c.pickupEndedByHand;
@@ -45905,6 +45906,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             return paused(topic) ? 'paused' : state;
           },
           start: async (topic, brief, since) => {
+            if (!start) return { started: false };
             if (typeof topic === 'string') return start(topic, brief, { since });
             if (paused(topic)) return { started: false };
             return start(`telegram:${topic}`, brief, { since });
@@ -45926,6 +45928,73 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             if (result.phase === 'failed' || result.delivered === false) throw new Error('Chief of Staff letter failed');
           },
         } : undefined,
+        ...(telegram && ctx.sessionManager ? {
+          handOffPromise: makeHandOffPromise({
+            getSessionForTopic: (topicId) => telegram.getSessionForTopic(topicId),
+            isSessionAlive: (session) => ctx.sessionManager!.isSessionAlive(session),
+            injectObserved: (session, text) => ctx.sessionManager!.injectPasteNotificationObserved(session, text),
+          }),
+        } : {}),
+    };
+    return { ...delivery, paused, start, listing: () => listing };
+  };
+  if (ctx.commitmentTracker) {
+    const tracker = ctx.commitmentTracker;
+    tracker.handOffExternalWait = async (c, brief, stillDue) => {
+      const topic = c.topicId!;
+      const { pickup, handOffPromise, paused, start, listing } = promiseDelivery(checkInReminderConfig(), true);
+      const held = () => paused(topic) || ctx.promiseStopHolds?.(topic, c.createdAt);
+      if (!pickup || !handOffPromise || held()) return false;
+      const state = await pickup.inspect(topic, false);
+      // Do not release a close that arrived while we were reading the pool.
+      const current = tracker.get(c.id);
+      if (!current || !stillDue() || held() || current.pickupEndedByHand !== c.pickupEndedByHand) return false;
+      const mark = state === 'live' ? null : pickup.manualClose(current);
+      if ((current.pickupEndedByHand ?? null) !== mark) {
+        await tracker.mutate(c.id, row => row.pickupEndedByHand === current.pickupEndedByHand
+          ? { ...row, pickupEndedByHand: mark } : row);
+        if (tracker.get(c.id)?.pickupEndedByHand !== mark || !stillDue() || held()) return false;
+      }
+      if (state === 'live') {
+        const view = listing();
+        if (view && ctx.messageRouter) {
+          const to = locateFromPoolListing(await view, `telegram:${topic}`);
+          if (to.state === 'live' && to.machineId !== 'local') {
+            if (!to.machineId || !to.session || to.session === '*' || to.session === 'best'
+              || !stillDue() || held() || tracker.get(c.id)?.pickupEndedByHand != null) return false;
+            const agent = ctx.config.projectName ?? 'self';
+            const result = await ctx.messageRouter.send(
+              ctx.messageRouter.forceLocalSender({ agent, session: 'check-in-reminder', machine: 'local' }),
+              { agent, session: to.session, machine: to.machineId },
+              'handoff', 'high', 'An outside wait needs a check', brief,
+            );
+            return result.phase === 'failed' || result.delivered === false ? false : 'submitted';
+          }
+        }
+        return await handOffPromise(topic, brief) ? 'submitted' : false;
+      }
+      if (mark !== null || state !== 'none' || !start || pickup.startBlocked(`telegram:${topic}`)) return false;
+      const now = Date.now();
+      if (current.promisePickups?.some(p => p.day === new Date(now).toISOString().slice(0, 10))) return false;
+      tracker.externalStartPending = true;
+      return (await pickup.start(topic, brief, c.createdAt)).started ? 'started' : false;
+    };
+  }
+  const runCheckInReminderPass = async ({ quiet }: { quiet: boolean }) => {
+    const cfg = checkInReminderConfig();
+    const tracker = ctx.commitmentTracker;
+    if (!tracker) throw new Error('check-in-reminder-not-enabled');
+    // Deterministic delivery — NOT the tone-gated path. A reminder must not be
+    // holdable by a gate that fails closed; the text is a fixed template with
+    // no agent prose, so there is nothing for a tone gate to judge.
+    const telegram = ctx.telegram;
+    const dryRun = cfg?.dryRun !== false;
+    const { pickup, handOffPromise } = promiseDelivery(cfg);
+    const reconciler = new CheckInReminderReconciler(
+      {
+        pickupOnly: !telegram && !dryRun,
+        pickup,
+        handOffPromise,
         promiseStopHolds: ctx.promiseStopHolds,
         tracker,
         ...(quiet ? { log: () => {} } : {}),
@@ -45934,13 +46003,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // only ever injects into a RUNNING session as a system notice.
         lateEpoch: makeLateEpochStore(ctx.config.stateDir),
         timeZone: ctx.liveConfig?.get?.<string | undefined>('commitments.promisedUpdateCapture.timeZone', undefined) ?? null,
-        ...(telegram && ctx.sessionManager ? {
-          handOffPromise: makeHandOffPromise({
-            getSessionForTopic: (topicId) => telegram.getSessionForTopic(topicId),
-            isSessionAlive: (session) => ctx.sessionManager!.isSessionAlive(session),
-            injectObserved: (session, text) => ctx.sessionManager!.injectPasteNotificationObserved(session, text),
-          }),
-        } : {}),
         // Promised update overdue (docs/specs/promised-update-capture.md): after
         // the honest line is out, hand the promise to the topic's session the
         // same way a dashboard decision is handed over — the inbound path

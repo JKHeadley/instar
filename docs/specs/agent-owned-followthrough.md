@@ -28,6 +28,20 @@ approved-by: "Justin (operator ratification, topic 20905, 2026-06-14) — ratifi
 
 # The Agent Carries the Loop — Commitment Ownership + Near-Silent Follow-Through
 
+## Current behavior
+
+The agent remains responsible for its own promises. A pending promise in a Telegram topic marked as waiting on something outside returns to its conversation after a day without a recorded check. Other conversations are not covered yet. The agent checks the dependency and records what it saw or closes the promise if resolved. The reminder stays inside the session. A paused or stopped conversation stays quiet. A replacement promise does not automatically close the earlier one.
+
+Every machine checks its own promises hourly, using the owner machine or, if absent, the origin. A standalone agent checks its local records. The last probe (or creation) and last accepted reminder must each be at least 24 hours old. Acceptance records a reminder only. A fresh probe resets the check clock even on an old promise.
+
+For a Telegram topic, the agent sends the fenced reminder to a running local session or by internal letter to a running peer. A refusal leaves the reminder due. A manual close survives session history cleanup, including for an undated wait. A live replacement releases that hold. This holds for a close on the computer that keeps the promise. A close on another computer is not recorded there, as with dated promises, so the conversation may be started again the next day. The same can happen when an undated promise is marked as waiting only after the close. Only confirmed absence permits a start. Waits are considered in order of last handoff, using creation for a first reminder. They may use only the first of three promise starts in a rolling day. Orders have a separate budget.
+
+The former setting is ignored. Ordinary beacon progress and failures remain off by default. Opting in enables the same delivery and batching for either owner. The sweep itself never sends a message to a person or raises an Attention item.
+
+## Historical design
+
+The original proposal below is retained for context. Its switch, trial modes, escalation of outside waits to a person and automatic closure of replaced promises are retired.
+
 **Status:** draft — rounds 1–3 + cross-model incorporated; re-scoped to C1+C2 (v4)
 **Origin:** Justin, topic 20905, 2026-06-13.
 **Scope note:** The autonomy ratchet (C3 — "Blockers Are Autonomy Opportunities") is carved into a separate tracked follow-on spec (`agent-autonomy-ratchet`) — see §11. The 3-round review proved it is a larger, security-sensitive build (a new agent-grantee identity in the PIN-anchored mandate model + hardening the operation gate); bundling it would rush the most security-critical surface. C1+C2 below is the direct, self-contained fix for the parking/graveyard problem and converges on its own. The full convergence history (rounds 1–3 + all C3 findings) is preserved in §10/§11.
