@@ -1,0 +1,135 @@
+{
+  "ts": "2027-01-02T01:43:57.420Z",
+  "slug": "group-chat-list-folded-and-complete",
+  "headCommit": "ab73e1599ac63ac82cb8006b6cb0cd0957a0abef",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 281,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/project-chats-first-page.md",
+      "src/data/awareness/quiet-agent-chats.md",
+      "src/server/AgentServer.ts",
+      "src/server/conversationKnownRows.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/quietAgentChats.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 259,
+    "deletedLines": 22
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "01436a19172f4ea7d96a1e32e1fe0d4c8ca10ba3988776b4c7cb1625e3d70673",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The other machines are asked only while an app reads the list, at most once in ten minutes."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections of the chat list in the app. One leaves old chats of the agent itself folded in a second answer, too. One adds project chats that only another computer holds. Nothing is stored and nobody gets a message.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T01-43-31-596Z-group-chat-list-folded-and-complete-cd9dcb01.json",
+      "hash": "81fcffbd9f36d27eb31d755b6acf6d66050c62b7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-chat-list-folded-and-complete.md",
+      "hash": "ca30122219fa92fe6b4493bb15e8f4d5377d67ff",
+      "stagedHash": "ca30122219fa92fe6b4493bb15e8f4d5377d67ff"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 99
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/project-chats-first-page.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "763a1842a66b69fd315257f80eb749c22b77f179",
+        "stagedBlob": "100321f816af5ae80c7e1f9a4d299536b6de712d"
+      },
+      {
+        "path": "src/data/awareness/quiet-agent-chats.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5433eb9a3b9c19c243fd50c21cdc41e7426d4875",
+        "stagedBlob": "7d4de1105909ce2f299557c3f71b78fe60621bf3"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 17,
+        "deleted": 1,
+        "baseBlob": "886628bffddcba7cd6fe66f4a4d7deae06b6ff8b",
+        "stagedBlob": "8b4c604abaeb2d53d22b430d76bf102958c8de21"
+      },
+      {
+        "path": "src/server/conversationKnownRows.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "14e7540c93722427f5902f0576a0667b6f556d84",
+        "stagedBlob": "a960cead6bd7022cb9d01959c09f272b1d15995c"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 111,
+        "deleted": 17,
+        "baseBlob": "458132af54a958b48d1aa6a18eeaaa4f8fc74c57",
+        "stagedBlob": "ff3888d9e5d5f5ff1895d77140601f498b158461"
+      },
+      {
+        "path": "src/server/quietAgentChats.ts",
+        "added": 115,
+        "deleted": 0,
+        "baseBlob": "8e5c72023bfd4da67f3bbc8df56a350a0e03caad",
+        "stagedBlob": "b57f49b9a038f34f2cebdcf204509a71445961da"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "26653ba16ece60684310b28d1adfee422d17ae5a",
+        "stagedBlob": "493d517e5c3a53381a20f6496e8bf1e1b71f81bb"
+      }
+    ]
+  }
+}

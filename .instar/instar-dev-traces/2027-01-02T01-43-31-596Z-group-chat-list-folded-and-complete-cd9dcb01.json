@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-chat-list-folded-and-complete",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-02T01:43:31.596Z",
+  "artifactPath": "upgrades/side-effects/group-chat-list-folded-and-complete.md",
+  "artifactSha256": "3b716090680db61da646bc71b707eb7feba42339acfa41a15717cb6b3900645c",
+  "coveredFiles": [
+    "src/data/awareness/project-chats-first-page.md",
+    "src/data/awareness/quiet-agent-chats.md",
+    "src/server/AgentServer.ts",
+    "src/server/conversationKnownRows.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/quietAgentChats.ts",
+    "src/server/routes.ts",
+    "tests/e2e/mobile-native-conversations-alive.test.ts",
+    "tests/integration/mobile-native-conversations-gaps.test.ts",
+    "tests/unit/quiet-agent-chats.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections of the chat list in the app. One leaves old chats of the agent itself folded in a second answer, too. One adds project chats that only another computer holds. Nothing is stored and nobody gets a message.",
+  "eli16Path": "upgrades/side-effects/chat-list-folded-and-complete.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-chat-list-folded-and-complete.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "01436a19172f4ea7d96a1e32e1fe0d4c8ca10ba3988776b4c7cb1625e3d70673",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T01:43:32.161Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The other machines are asked only while an app reads the list, at most once in ten minutes."
+  }
+}

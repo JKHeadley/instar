@@ -1511,6 +1511,8 @@ export interface RouteContext {
    * SEC-164 §4.5: set by createRoutes. Posts the fixed removed-key notice, with a fresh Secret Drop
    * link, into an app conversation as a server-written agent message. Never throws.
    */
+  /** The chats the owner's paired app is not told of in GET /telegram/topics?scope=pool; null = every one is named. */
+  foldedTopics?: ((req: import('express').Request) => ReadonlySet<number> | null) | null;
   appCredentialNotice?: ((input: { conversationKey: string; messageId: string }) => void) | null;
   /** Native app conversations (docs/specs/mobile-native-conversations.md); absent/null when off. */
   appConversations?: import('../core/AppConversationService.js').AppConversationService | null;
@@ -25375,8 +25377,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const unresolved = [...knownIds].filter(id => !named.has(id)).sort((a, b) => a - b);
     unnamedTopicIds = new Set(unresolved);
     poolMainNames = new Map([...named.values()].filter(t => !isIssuesTopicId(t.topicId)).map(t => [t.topicName.toLowerCase().trim(), t.topicId]));
+    const topics = filterTopicsForTeam(ctx.mobilePairingService, req, [...named.values()].sort((a, b) => a.topicId - b.topicId), (t) => t.topicId);
+    // The owner's paired app is not told of the chats its list folds (quietAgentChats), because it makes a row from each topic.
+    // One that knows the mark asks with foldMark=1 and gets them all. Null for everybody else, and while it is not known.
+    const folded = ctx.foldedTopics?.(req) ?? null;
     sendWithSteadyTag(res, {
-      topics: filterTopicsForTeam(ctx.mobilePairingService, req, [...named.values()].sort((a, b) => a.topicId - b.topicId), (t) => t.topicId),
+      ...(folded && req.query.foldMark === '1'
+        ? { topics: topics.map((t) => (folded.has(t.topicId) ? { ...t, quietAgentChat: true as const } : t)), foldsQuietChats: true }
+        : { topics: folded ? topics.filter((t) => !folded.has(t.topicId)) : topics }),
       pool: { failed, ...(req.query.waiting === '1' ? waitingFields(parts) : {}), unresolved },
     });
   });
