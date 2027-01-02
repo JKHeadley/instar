@@ -7,6 +7,7 @@
  * (device signature, session token, bearer, cookie) and the team view, and pass them in.
  */
 import crypto from 'node:crypto';
+import { needRef } from '../core/AgentLinks.js';
 import { canonicalJson } from './chain.js';
 import { AUDIENCE_UNKNOWN_SENTENCE, mayDoDocument, type DocFacts, type DocOp, type Principal, type TeamView } from './access.js';
 import { audienceOf, type Audience } from './teamAdapter.js';
@@ -14,11 +15,13 @@ import { reanchor, makeQuote, verifyQuote, type Anchor, type Quote } from './anc
 import { blobHash, listHash, newSalt, textToBlobs, type Blob } from './blobs.js';
 import { chunkText } from './chunker.js';
 import { diffWords, type DiffOp } from './diff.js';
-import { foldDocument, latestVersion, nextLabel, versionHeads, type CommentState, type DocState, type Reader, type VersionState } from './fold.js';
+import { foldDocument, orderRows, latestVersion, nextLabel, versionHeads, type CommentState, type DocState, type Reader, type VersionState } from './fold.js';
 import { PROJECTION_VERSION, projectText } from './projection.js';
 import { decisionView } from './decisions.js';
 import { WRITE_DEFAULTS, commentKeyOf, isConversationRef, isNodeRef, isUuid, rowKeyOf, type Actor, type ConversationRef, type LinkKind, type NodeRef, type Vector } from './rows.js';
 import type { DocumentStore } from './store.js';
+
+const decisionRef = (id: string, ask: string, version: string) => needRef('doc-decision:' + id + ':' + ask + ':' + version);
 
 export class DocError extends Error {
   constructor(readonly status: number, readonly code: string, message?: string) { super(message ?? code); }
@@ -551,8 +554,32 @@ export class DocumentService {
     return this.store.heldDecisionsOf(docId).some((r) => r.askId === askId && r.onVersion === versionId);
   }
 
+  /** Owner lookup only, after the visible list missed. A newer draft alone proves no answer. */
+  settledNeed(ref: string): boolean {
+    for (const id of this.store.docIds()) {
+      if (!isUuid(id)) continue;
+      const s = this.ownerState(id);
+      if (s.purged || !s.asks.size) continue;
+      if (s.decisions.some(answer => s.versions.has(answer.onVersion) && decisionRef(id, answer.askId, answer.onVersion) === ref)) return true;
+      // A closed ask covers only the versions it actually stood on. Walk in the fold's order
+      // instead of pairing every historical question with every version of the document.
+      const current = decisionView(s).ask;
+      if (current && s.asks.size === 1) continue;
+      let ask: string | undefined;
+      let version: string | undefined;
+      for (const row of orderRows(this.store.rowsOf(id))) {
+        if (row.eventKind === 'version' && s.versions.get(row.versionId)?.rowKey === rowKeyOf(row)) version = row.versionId;
+        else if (row.eventKind === 'decision-ask' && s.asks.get(row.askId)?.rowKey === rowKeyOf(row)) ask = row.askId;
+        else if (row.eventKind === 'decision-ask-close' && row.askId === ask) ask = undefined;
+        else continue;
+        if (ask && version && ask !== current?.askId && decisionRef(id, ask, version) === ref) return true;
+      }
+    }
+    return false;
+  }
+
   /** Every document where the owner still has to answer (the Needs-you source, §3.7). Owner view. */
-  waitingOnOwner(opts: { sharedTitles: boolean } = { sharedTitles: true }): Array<{ id: string; title: string | null; question: string | null; versionLabel: number | null; primary: ConversationRef }> {
+  waitingOnOwner(opts: { sharedTitles: boolean } = { sharedTitles: true }): Array<{ id: string; linkRef?: string; title: string | null; question: string | null; versionLabel: number | null; primary: ConversationRef }> {
     const out = [];
     for (const id of this.store.docIds()) {
       // The cheap in-memory checks run first: facts() asks the team model for each conversation's audience,
@@ -573,7 +600,9 @@ export class DocumentService {
       if (!f || f.tombstoned || f.purged) continue;
       // Owner-reach sessions never read a shared document's text (viewer §3.3): metadata only for those.
       const textOk = opts.sharedTitles || (!f.everShared && !f.sharingUnknown);
-      out.push({ id, title: textOk ? this.textOf(id, s.titleHash) : null, question: textOk ? this.textOf(id, v.ask.questionHash) : null, versionLabel: latestVersion(s)?.label ?? null, primary: f.primary });
+      const version = latestVersion(s);
+      const linkRef = version?.versionId && v.ask.askId ? decisionRef(id, v.ask.askId, version.versionId) : undefined;
+      out.push({ id, linkRef, title: textOk ? this.textOf(id, s.titleHash) : null, question: textOk ? this.textOf(id, v.ask.questionHash) : null, versionLabel: version?.label ?? null, primary: f.primary });
     }
     return out.slice(0, 200);
   }
