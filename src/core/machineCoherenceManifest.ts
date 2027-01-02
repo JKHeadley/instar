@@ -24,7 +24,7 @@
  */
 
 import { CODEX_CLI_FRAMEWORK, CODEX_MOVING_MODEL_DEFAULT } from './frameworkFacts.js';
-import { resolveDevAgentGate } from './devAgentGate.js';
+import { resolveDevAgentGate, resolveStateSyncStores } from './devAgentGate.js';
 import { SEAMLESSNESS_PROTOCOL_VERSION } from './seamlessnessConfig.js';
 import crypto from 'node:crypto';
 
@@ -484,6 +484,12 @@ export function resolveFlagValue(entry: CoherenceCriticalFlag, view: CoherenceCo
         ? explicit
         : stage === 'live-transfer' || stage === 'rebalance';
       return resolved ? 'live' : 'off';
+    }
+    case 'stateSync.classReview.enabled': {
+      // Shared unless switched off or in preview: the same rule the sharing itself follows, not the development-agent one.
+      if (resolveStateSyncStores(cfg as Parameters<typeof resolveStateSyncStores>[0])?.classReview?.enabled === true) return 'live';
+      const store = getByPath(cfg, 'multiMachine.stateSync.classReview') as { enabled?: unknown; dryRun?: unknown } | undefined;
+      return store?.dryRun === true && store.enabled !== false ? 'dry-run' : 'off';
     }
     default:
       break;
