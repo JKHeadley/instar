@@ -75,7 +75,7 @@ describe('telegram-reply.sh — held reply outcome', () => {
   it('says MAY ALREADY BE DELIVERED with the check command when the outcome is unknown', async () => {
     const res = await run(held('outcome-unknown'),
       `{"operationId":"${OP}","outcome":"unknown","safeToResend":false,"messageIds":[],"detail":"No answer was recorded."}`);
-    expect(res.status).toBe(0);
+    expect(res.status).toBe(2);
     expect(res.stderr).toContain('MAY ALREADY BE DELIVERED');
     expect(res.stderr).toContain(`/telegram/origins/operations/${OP}/outcome`);
     expect(res.stderr).toContain('Do NOT resend');
@@ -171,7 +171,7 @@ describe('telegram-reply.sh --outcome: what became of a reply whose connection e
     expect(yes.log).toContain(`/telegram/origins/deliveries/${posted}/outcome`);
     // Nothing definite: the warning stays and names the way to ask later.
     const open = await ask(['42', 'The answer.'], '{"deliveryId":"ASKED","outcome":"unknown","safeToResend":false}');
-    expect(open.status).toBe(0);
+    expect(open.status).toBe(2);
     expect(open.out).toContain('AMBIGUOUS');
     expect(open.out).toMatch(/--outcome [0-9a-f-]{36}/);
     expect(open.log.match(/\/telegram\/reply\//g)).toHaveLength(1);
