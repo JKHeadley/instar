@@ -200,8 +200,13 @@ export function peopleFirst<T>(items: T[], keyOf: (item: T) => string, read: (()
   if (items.length < 2 || !read) return items;
   const rank = new Map<string, number>();
   try {
-    for (const m of read()) {
-      const r = m.waiting ? 0 : nowMs - m.at <= RECENT_PERSON_MS ? 1 : 2;
+    const messages = read();
+    const answered = new Map<string, number>();
+    for (const m of messages) if (m.answeredAt !== undefined) answered.set(m.sessionKey, Math.max(m.answeredAt, answered.get(m.sessionKey) ?? -Infinity));
+    // Five seconds: another reading takes the time of the same message a moment apart. One that knows this last answer itself is exact.
+    for (const m of messages) {
+      const last = answered.get(m.sessionKey) ?? -Infinity;
+      const r = m.waiting && (m.at > last + 5_000 || (m.answeredAt !== undefined && last - m.answeredAt <= 5_000)) ? 0 : nowMs - m.at <= RECENT_PERSON_MS ? 1 : 2;
       rank.set(m.sessionKey, Math.min(r, rank.get(m.sessionKey) ?? 2));
     }
   } catch { return items; /* @silent-fallback-ok: without the reading the old order stands; every conversation still moves */ }

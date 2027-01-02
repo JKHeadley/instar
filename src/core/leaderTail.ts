@@ -56,6 +56,10 @@ const carriedOutByServer = (text: string) => text.trimStart().startsWith('/') ||
 export const fromPerson = (r: TailEntry) =>
   r.fromUser && !r.rowOrigin && r.provenance !== 'automation' && !/^(agent|rejected)/.test(r.authorship ?? '');
 
+/** When something last answered this conversation. A stop ends what came before it, like an answer: the work the person stopped must not start again. */
+const answeredAt = (rows: TailEntry[]) => Math.max(-Infinity, ...rows
+  .filter(r => (r.fromUser ? isExactStopMessage(r.text) : r.provenance !== 'automation')).map(r => Date.parse(r.timestamp)));
+
 /**
  * What a person wrote since the last answer, as one text, if nothing answered it: the newest message, and those of
  * the same person before it. Never an agent's or a job's row, and never a command or a stop word: the server carries
@@ -64,8 +68,7 @@ export const fromPerson = (r: TailEntry) =>
  */
 export function unansweredFromPerson(rows: TailEntry[], nowMs: number): { newest: TailEntry; text: string } | null {
   const at = (r: TailEntry) => Date.parse(r.timestamp);
-  // A stop ends what came before it, like an answer: the work the person stopped must not start again.
-  const answered = Math.max(-Infinity, ...rows.filter(r => (r.fromUser ? isExactStopMessage(r.text) : r.provenance !== 'automation')).map(at));
+  const answered = answeredAt(rows);
   const open = [...new Map(rows.map(r => [`${r.messageId} ${r.timestamp}`, r])).values()] // a leader that was restarted sent its rows again
     .filter(r => fromPerson(r) && r.text && !carriedOutByServer(r.text) && !r.via && at(r) > answered)
     .sort((a, b) => at(a) - at(b));
@@ -83,6 +86,8 @@ export interface PersonMessage {
   sessionKey: string;
   at: number;
   waiting: boolean;
+  /** The last answer (or stop) this reading knows of: what was written before it waits no longer, whoever still lists it. */
+  answeredAt?: number;
 }
 
 /** The newest message of a person in the copy the last leader sent. None: nothing to say about that conversation. */
@@ -90,7 +95,12 @@ export function personMessageInTail(sessionKey: string, rows: TailEntry[], nowMs
   const times = rows.filter(fromPerson).map(r => Date.parse(r.timestamp));
   // Typed in the app: it cannot be given in again from here, but that person waits like any other.
   const anyWay = rows.map(r => ({ ...r, via: undefined }));
-  return times.length ? [{ sessionKey, at: Math.max(...times), waiting: unansweredFromPerson(anyWay, nowMs) !== null }] : [];
+  const at = Math.max(-Infinity, ...times), answered = answeredAt(rows);
+  // The person's own message may have left the copy already: the answer still says that an older one waits no longer.
+  if (!times.length && !Number.isFinite(answered)) return [];
+  // Too old to be given in again is not too old to be waiting: whoever waits longest must not fall back.
+  const waiting = nowMs - at <= 24 * 60 * 60_000 && unansweredFromPerson(anyWay, Math.min(...times)) !== null;
+  return [{ sessionKey, at, waiting, ...(Number.isFinite(answered) ? { answeredAt: answered } : {}) }];
 }
 
 export const tailAsHistory = (rows: TailEntry[]): ForwardedHistoryMessage[] =>

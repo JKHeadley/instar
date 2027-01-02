@@ -17,7 +17,7 @@ export function setNeverSilentInstance(next: { store: NeverSilentStore; enabled:
 }
 
 /** What this machine knows of people's messages; nothing while the feature is off. */
-export function neverSilentPersonMessages(): Array<{ sessionKey: string; at: number; waiting: boolean }> {
+export function neverSilentPersonMessages(): Array<{ sessionKey: string; at: number; waiting: boolean; answeredAt?: number }> {
   if (!instance?.enabled()) return [];
   return instance.store.personMessages().map(({ conversationKey, ...m }) => ({ sessionKey: conversationKey, ...m }));
 }
