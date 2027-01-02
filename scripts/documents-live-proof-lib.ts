@@ -1,5 +1,5 @@
 /**
- * Pure helpers for the Instar Documents live user-role proof (scripts/documents-live-proof.ts).
+ * Helpers for the Instar Documents live user-role proof (scripts/documents-live-proof.ts).
  *
  * The runner drives the real document page in Chromium and records every scenario through
  * {@link ScenarioMatrix}. The matrix is the honesty layer of the proof standard
@@ -14,6 +14,18 @@ import type {
   BlockedKind, LiveTestArtifact, RiskCategory, ScenarioEvidence, ScenarioRow, Surface,
 } from '../src/core/LiveTestArtifactStore.js';
 import { REQUIRED_RISK_CATEGORIES } from '../src/core/LiveTestArtifactStore.js';
+import { markApproverForTest } from '../src/server/mobileApprover.js';
+import { presenceEnrollMessage } from '../src/server/mobileConsoleTicket.js';
+import type { MobilePairingService } from '../src/server/mobilePairingRoutes.js';
+import { makeDevice } from '../tests/helpers/mobileDevice.js';
+
+/** Only for the proof's temporary agent. Keep the signing key local to this enrollment. */
+export function prepareProofApprover(svc: MobilePairingService, deviceId: string, host: string) {
+  const presence = makeDevice();
+  const { publicKey } = presence;
+  check(markApproverForTest(svc, deviceId, publicKey) === 'set', 'fresh owner phone marked for approvals');
+  return { publicKey, proof: presence.sign(presenceEnrollMessage(deviceId, host, publicKey)) };
+}
 
 /** A failed expectation inside a scenario. Carries what was expected and what was seen. */
 export class CheckFailed extends Error {

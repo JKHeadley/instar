@@ -56,7 +56,7 @@ import { setDocumentScopedSend } from '../src/server/mobilePairingRoutes.js';
 import { createMockSessionManager } from '../tests/helpers/setup.js';
 import { makeDevice } from '../tests/helpers/mobileDevice.js';
 import type { InstarConfig } from '../src/core/types.js';
-import { ScenarioMatrix, check, expectEqual, hostResolverRules, newRunId, sendTemplate } from './documents-live-proof-lib.js';
+import { ScenarioMatrix, prepareProofApprover, check, expectEqual, hostResolverRules, newRunId, sendTemplate } from './documents-live-proof-lib.js';
 
 const FEATURE_ID = 'instar-document-viewer';
 const DOC_TITLE = 'Onboarding plan';
@@ -307,9 +307,9 @@ async function openTab(browser: Browser, vp: Vp): Promise<Tab> {
 }
 
 const shots: string[] = [];
-async function shot(t: Tab, step: string): Promise<string> {
+async function shot(t: Tab, step: string, fullPage = true): Promise<string> {
   const file = path.join(shotDir, `${String(shots.length + 1).padStart(2, '0')}-${step}-${t.vp}-${VIEWPORTS[t.vp].width}x${VIEWPORTS[t.vp].height}.png`);
-  await t.page.screenshot({ path: file, fullPage: true });
+  await t.page.screenshot({ path: file, fullPage });
   shots.push(file);
   return path.basename(file);
 }
@@ -358,8 +358,12 @@ async function linkComputer(t: Tab, m: Machine, docId: string, phone: Phone): Pr
   }
   const answer = await resp.json();
   const key = JSON.parse(resp.request().postData() ?? '{}').browserPublicKey as string;
-  try { await t.page.waitForSelector('.link-fingerprint', { timeout: 15_000 }); } catch {
-    throw new Error(`no link code shown (nonce answer ${resp.status()} ${JSON.stringify(answer).slice(0, 200)}); the page shows: ${((await t.page.textContent('#doc').catch(() => null)) ?? '').trim().slice(0, 200)}`);
+  // The page keeps the written code back until a phone looks or the person asks for it, as here.
+  try {
+    await t.page.click('.link-keys .link-btn', { timeout: 15_000 });
+    await t.page.waitForSelector('.link-fingerprint', { timeout: 15_000 });
+  } catch {
+    throw new Error(`no link code shown (nonce answer ${resp.status()}); the page shows: ${((await t.page.textContent('#doc').catch(() => null)) ?? '').trim().slice(0, 200)}`);
   }
   const fingerprintShown = (await t.page.textContent('.link-fingerprint'))?.trim() ?? '';
   // The QR the page drew carries exactly the payload the phone signs (app contract item 8.6).
@@ -367,7 +371,7 @@ async function linkComputer(t: Tab, m: Machine, docId: string, phone: Phone): Pr
     const M = await import('/docs/_assets/doc-page-model.js');
     const Q = await import('/docs/_assets/qr-code.js');
     const payload = M.linkPayload({ browserPublicKey: a.key, nonce: a.nonce, machineId: a.machineId, host: a.host });
-    const want = Q.qrSvg(document, payload, { scale: 4, quiet: 4, label: 'Code to scan with the Instar app' });
+    const want = Q.qrSvg(document, payload, { scale: 6, quiet: 4, label: M.LINK_WORDS.qrLabel });
     const have = document.querySelector('.link-qr svg');
     return !!have && have.outerHTML === want.outerHTML;
   }, { key, nonce: answer.nonce, machineId: answer.machineId, host: answer.host });
@@ -385,6 +389,51 @@ async function waitForDoc(t: Tab, title: string): Promise<void> {
   }
 }
 
+// Exercise Chromium's selection and pointer behavior without changing the host clipboard.
+async function checkCopy(t: Tab, comment: boolean): Promise<string> {
+  const { page } = t;
+  await page.bringToFront();
+  await page.evaluate(() => {
+    const blocks = document.querySelectorAll('#doc-body p.para');
+    const range = document.createRange();
+    range.setStart(blocks[0].firstChild!, 0);
+    range.setEndAfter(blocks[1].lastChild!);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const expected = selection.toString();
+    if (!expected.includes('\n')) throw new Error('The selection did not cross paragraphs.');
+    let writes = 0;
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      async writeText(value: string) {
+        if (++writes !== 1 || value !== expected) throw new Error('Unexpected clipboard write.');
+        document.documentElement.dataset.copyMatched = 'yes';
+      },
+    } });
+    // Leave the final selected line just above the fixed bottom bar.
+    const article = document.getElementById('doc-body')!;
+    article.style.paddingTop = '100vh';
+    article.style.paddingBottom = '100vh';
+    const bottom = document.querySelector('.bar')?.getBoundingClientRect().top || innerHeight;
+    window.scrollBy(0, range.getBoundingClientRect().bottom - bottom + 8);
+  });
+  const menu = page.locator('.selection-menu');
+  await menu.waitFor({ state: 'visible', timeout: 5000 });
+  expectEqual((await menu.locator('button').allTextContents()).join(','), comment ? 'Comment,Copy' : 'Copy', 'selection actions in order');
+  check(await menu.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    const range = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
+    const bottom = document.querySelector('.bar')?.getBoundingClientRect().top || innerHeight;
+    return Math.abs(range.bottom - bottom + 8) < 2 && box.top >= 0 && box.bottom <= range.top &&
+      box.left >= 0 && box.right <= innerWidth;
+  }), 'menu clears the selection at the bottom of the viewport');
+  const picture = await shot(t, comment ? 'selection' : 'read-only', false);
+  await menu.getByRole('button', { name: 'Copy', exact: true }).click();
+  await menu.getByText('Copied', { exact: true }).waitFor({ timeout: 5000 });
+  expectEqual(await page.locator('html').getAttribute('data-copy-matched'), 'yes', 'exact selection reached the clipboard');
+  return picture;
+}
+
 /** Comment through the page's own UI: selection → Comment pill (or C key) → sheet → Post. */
 async function commentInPage(t: Tab, phrase: string, text: string, how: 'pill' | 'key'): Promise<void> {
   check(await selectPhrase(t.page, phrase), `phrase found in the rendered page: ${phrase}`);
@@ -399,18 +448,6 @@ async function commentInPage(t: Tab, phrase: string, text: string, how: 'pill' |
   await t.page.fill('.sheet textarea', text);
   await t.page.click('.sheet button.btn.primary');
   await t.page.waitForFunction((tx) => Array.from(document.querySelectorAll('.threads .thread .body')).some((n) => n.textContent === tx), text, { timeout: 15_000 });
-}
-
-/** Wait for the page notice to read `want`; return what it finally read (so a failure shows the words). */
-async function waitNotice(t: Tab, want: string | RegExp, timeout = 20_000): Promise<string> {
-  const end = Date.now() + timeout;
-  let last = '';
-  while (Date.now() < end) {
-    last = ((await t.page.textContent('#doc-notice').catch(() => null)) ?? '').trim();
-    if (typeof want === 'string' ? last === want : want.test(last)) return last;
-    await sleep(250);
-  }
-  return last;
 }
 
 async function pageText(t: Tab, sel: string): Promise<string[]> {
@@ -446,7 +483,8 @@ async function main(): Promise<void> {
 
   // ── people: owner, Mia (member, in the conversation), Gus (guest, in it), Sam (member, outside it) ──
   const owner = await pairOwner(A);
-  svcA.devices.setPresenceKey(owner.id, makeDevice().publicKey);
+  const enrollment = await owner.call('POST', '/mobile/device/presence-key', prepareProofApprover(svcA, owner.id, A.host));
+  check(enrollment.status === 200 && enrollment.body?.ok === true, 'owner phone enrolled for approvals', { status: enrollment.status });
   const sharedConv = await owner.call('POST', '/mobile/conversations', { title: 'Client work', requestId: rid() });
   const otherConv = await owner.call('POST', '/mobile/conversations', { title: 'Sam project', requestId: rid() });
   const shared = sharedConv.body?.conversationKey as string; const other = otherConv.body?.conversationKey as string;
@@ -529,6 +567,14 @@ async function main(): Promise<void> {
     Object.assign(e, { shown: shown.slice(0, 200), nonceRequests: nonceAsked, screenshot: path.basename(file) });
   });
 
+  await M.run({ id: 'hp-copy-selection', description: 'Copy preserves two paragraphs at the bottom of both screens', riskCategory: 'happy-path' }, async (e) => {
+    for (const vp of ['wide', 'narrow'] as const) {
+      const t = tabs['mia-' + vp];
+      try { e[vp] = await checkCopy(t, true); }
+      finally { await t.page.evaluate(() => window.scrollTo(0, 0)); await t.page.reload(); await waitForDoc(t, TITLE); }
+    }
+  });
+
   await M.run({ id: 'hp-comment-select-and-post', description: 'Mia selects a passage and comments through the page: the Comment pill at 1280×728 and the C key at 390×844; each creates exactly one comment row with the server-cut quote', riskCategory: 'happy-path' }, async (e) => {
     const wide = tabs['mia-wide']; const narrow = tabs['mia-narrow'];
     check(wide && narrow, 'both computers linked');
@@ -577,12 +623,14 @@ async function main(): Promise<void> {
     const sentBodies: Array<{ path: string; device: string; body: string }> = [];
     t.page.on('request', (r) => { if (r.method() === 'POST' && r.url().includes('/mobile/chat/')) sentBodies.push({ path: new URL(r.url()).pathname, device: r.headers()['x-instar-device'] ?? '', body: r.postData() ?? '' }); });
     await t.page.click(btn);
-    const notice = await waitNotice(t, `Sent to ${AGENT_NAME}.`);
+    const want = 'Sent to the Client work conversation.';
+    await t.page.waitForFunction((w) => document.querySelector('.send-destination')?.textContent === w, want, { timeout: 20_000 }).catch(() => undefined);
+    const notice = (await pageText(t, '.send-destination'))[0] ?? (await pageText(t, '#doc-notice'))[0] ?? '';
     t.page.off('response', onResp);
     e.httpResponses = responses; e.notice = notice;
     e.screenshot = await shot(t, 'sent');
-    if (notice !== `Sent to ${AGENT_NAME}.`) e.scopedSendDiagnosis = await diagnoseScopedSend(A, t, sentBodies);
-    expectEqual(notice, `Sent to ${AGENT_NAME}.`, 'page says it was sent');
+    if (notice !== want) e.scopedSendDiagnosis = await diagnoseScopedSend(A, t, sentBodies);
+    expectEqual(notice, want, 'page says it was sent');
     const expectedText = sendTemplate(2, TITLE, 1, `https://${HOSTS.a}`, docId);
     const msgs = await owner.call('GET', `/mobile/chat/app/${shared}/messages`);
     const matching = (msgs.body?.messages ?? []).filter((m: any) => m.text === expectedText);
@@ -723,6 +771,22 @@ async function main(): Promise<void> {
     expectEqual(pd.me.canComment, false, 'canComment false');
     check(c.status === 404 || c.status === 403, 'guest comment refused', { status: c.status, body: c.body });
     Object.assign(e, { openStatus: open.status, canComment: pd.me.canComment, commentStatus: c.status, commentError: c.body?.error, screenshot: await shot(t, 'guest') });
+  });
+
+  await M.run({ id: 'perm-copy-only', description: 'A guest can copy at both sizes without a Comment button', riskCategory: 'permission-volatile' }, async (e) => {
+    const t = tabs['gus-wide'];
+    try {
+      for (const vp of ['narrow', 'wide'] as const) {
+        await t.page.setViewportSize(VIEWPORTS[vp]);
+        await t.page.reload();
+        await waitForDoc(t, TITLE);
+        e[vp] = await checkCopy({ ...t, vp }, false);
+      }
+    } finally {
+      await t.page.setViewportSize(VIEWPORTS.wide);
+      await t.page.reload();
+      await waitForDoc(t, TITLE);
+    }
   });
 
   await M.run({ id: 'perm-outsider-404-everywhere', description: 'Sam (member outside the conversation) gets 404/nothing on the page, the list, the graph, session-context and a forwarded URL', riskCategory: 'permission-volatile' }, async (e) => {
@@ -878,18 +942,28 @@ async function main(): Promise<void> {
   });
 
   // ═══ Computer linking ════════════════════════════════════════════════════════════════════════
-  await M.run({ id: 'cl-refusals-mismatched-person-and-reused-nonce', description: 'A link is refused for a reused nonce, for another person\'s phone taking a key already linked, and for the owner\'s phone (owners use the console flow)', riskCategory: 'permission-volatile' }, async (e) => {
-    const t = await openTab(browser, 'wide');
-    let resp = await gotoForNonce(t, `https://${A.host}/docs/${docId}`);
-    if (resp.status() === 429) { rateLimitWaits.push(61_000); await sleep(61_000); resp = await gotoForNonce(t, `https://${A.host}/docs/${docId}`); }
-    const ans = await resp.json(); e.nonceStatus = resp.status(); const key = JSON.parse(resp.request().postData() ?? '{}').browserPublicKey;
-    const body = (over: Record<string, unknown> = {}) => ({ browserPublicKey: key, nonce: ans.nonce, machineId: ans.machineId, host: ans.host, expiresAt: new Date(Date.now() + 86_400_000).toISOString(), ...over });
-    const byOwner = await owner.call('POST', '/mobile/browsers/link', body());
-    const bySam = await sam.call('POST', '/mobile/browsers/link', body());
-    const reuse = await mia.call('POST', '/mobile/browsers/link', body());
-    const fpBefore = (await pageText(t, '.link-fingerprint'))[0];
-    Object.assign(e, { ownerPhone: { status: byOwner.status, error: byOwner.body?.error }, otherPersonFirst: { status: bySam.status, scope: bySam.body?.scope }, reusedNonce: { status: reuse.status, error: reuse.body?.error }, fingerprint: fpBefore, screenshot: await shot(t, 'link-refusals') });
-    expectEqual(byOwner.status, 403, 'owner phone');
+  await M.run({ id: 'cl-refusals-mismatched-person-and-reused-nonce', description: 'A link is refused for a reused nonce, and for another person\'s phone once a code is used; the owner\'s phone links the owner\'s own computer with a code of its own', riskCategory: 'permission-volatile' }, async (e) => {
+    const url = `https://${A.host}/docs/${docId}`;
+    const freshCode = async () => {
+      const t = await openTab(browser, 'wide');
+      let resp = await gotoForNonce(t, url);
+      if (resp.status() === 429) { rateLimitWaits.push(61_000); await sleep(61_000); resp = await gotoForNonce(t, url); }
+      const ans = await resp.json(); const key = JSON.parse(resp.request().postData() ?? '{}').browserPublicKey;
+      return { t, status: resp.status(), body: { browserPublicKey: key, nonce: ans.nonce, machineId: ans.machineId, host: ans.host, expiresAt: new Date(Date.now() + 86_400_000).toISOString() } };
+    };
+    // The owner links the owner's own computer, for documents only, and forgets it again.
+    const own = await freshCode();
+    const byOwner = await owner.call('POST', '/mobile/browsers/link', own.body);
+    const afterOwner = await mia.call('POST', '/mobile/browsers/link', own.body);
+    const forgetOwner = await owner.call('POST', `/mobile/browsers/${byOwner.body?.id}/forget`, {});
+    const code = await freshCode();
+    const bySam = await sam.call('POST', '/mobile/browsers/link', code.body);
+    const reuse = await mia.call('POST', '/mobile/browsers/link', code.body);
+    Object.assign(e, { nonceStatus: [own.status, code.status], ownerPhone: { status: byOwner.status, scope: byOwner.body?.scope, forget: forgetOwner.status }, afterOwner: afterOwner.status, otherPersonFirst: { status: bySam.status, scope: bySam.body?.scope }, reusedNonce: { status: reuse.status, error: reuse.body?.error }, screenshot: await shot(code.t, 'link-refusals') });
+    expectEqual(byOwner.status, 201, 'owner phone links its own computer');
+    expectEqual(byOwner.body?.scope, 'documents', 'for documents only');
+    expectEqual(forgetOwner.status, 200, 'the owner forgets that computer');
+    expectEqual(afterOwner.status, 410, 'the owner\'s used code');
     // Sam's phone links it to Sam (his own); the same nonce then can't be used again by anyone.
     expectEqual(bySam.status, 201, 'first scan wins');
     expectEqual(reuse.status, 410, 'reused nonce');
@@ -1124,7 +1198,7 @@ async function conversationRemovedScenario(e: Record<string, unknown>, A: Machin
   const title = btn ? await btn.getAttribute('title') : null;
   Object.assign(e, { docId: d.body.id, discussed, sendDisabled: disabled, sendTitle: title, screenshot: await shot(t, 'conversation-removed') });
   check(discussed.includes('This document\'s conversation was removed'), 'page says the conversation was removed', { discussed });
-  check(disabled === true && title === 'This document\'s conversation was removed', 'Send disabled with the reason', { disabled, title });
+  check(disabled === true && title === 'This document’s conversation was removed', 'Send disabled with the reason', { disabled, title });
 }
 
 async function pinBrowserScenario(e: Record<string, unknown>, A: Machine, browser: Browser, docId: string, svc: NonNullable<AgentServer['mobilePairing']>): Promise<void> {
