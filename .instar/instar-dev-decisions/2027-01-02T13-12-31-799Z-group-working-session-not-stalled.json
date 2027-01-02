@@ -1,0 +1,109 @@
+{
+  "ts": "2027-01-02T13:12:31.799Z",
+  "slug": "group-working-session-not-stalled",
+  "headCommit": "bfe141cf033e03c1f98be4a18fd5ac589b5a44a5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 5,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/workProjectsRoutes.ts"
+    ],
+    "addedLines": 4,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "17c374703cbee411e9fcb0ada02abfe750a42a08eebe47321734e5717c44ab75",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A small guard in one pure display helper reusing an existing signal and window, with no new route, store, setting, or authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T13-12-08-432Z-group-working-session-not-stalled-8bee0151.json",
+      "hash": "9dfa2cfbcb436f4aff1a2efbd82bff9d21771b97",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-working-session-not-stalled.md",
+      "hash": "1786390d87cc7810a363ef22c53757213eb87d84",
+      "stagedHash": "1786390d87cc7810a363ef22c53757213eb87d84"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 49
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 259
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 234
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 124
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 336
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 165
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 252
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 644
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 376
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 880
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/workProjectsRoutes.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "04d9a54574ec7dc69352390a003ac50b774f9af6",
+        "stagedBlob": "04cde7050429c60df2860639ae711008e672aa38"
+      }
+    ]
+  }
+}

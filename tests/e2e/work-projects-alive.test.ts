@@ -161,6 +161,7 @@ describe('Projects on the Work door — production wiring', () => {
     await topicProject('garden', 'Garden', '101');
     await topicProject('pots', 'Pots', '102', [{ type: 'topic', label: 'Garden', ref: 'now-part-of:garden' }]);
     await topicProject('beds', 'Raised Beds', '103', [{ type: 'topic', label: 'Garden', ref: 'work-goes-on-in:garden' }]);
+    await topicProject('shed', 'Potting Shed', '104');
     sessionManager.memoryAudienceKind = ({ telegramTopicId }: { telegramTopicId: number }) => telegramTopicId === 103 ? 'place' : 'open';
     const at = Date.now() - 60_000;
     const contextLayers = { store: {
@@ -180,6 +181,8 @@ describe('Projects on the Work door — production wiring', () => {
         { ...base, conversationKey: 'telegram:102', title: 'Pots', lastVerdict: 'moving', pausedBy: { who: 'owner', at: '2026-11-13T16:52:00Z', quote: 'pause it', messageRef: 'telegram:102:1' },
           doneDefinition: [{ id: 'bloom', text: 'The pots bloom', kind: 'judgment', certify: 'owner-confirms' }], doneItems: { bloom: 'unknown' } },
         { ...base, conversationKey: 'telegram:103', title: 'Raised Beds', lastVerdict: 'unknown', lastEvidenceChangeAt: '2001-01-01T00:00:00Z' },
+        { ...base, conversationKey: 'telegram:104', title: 'Potting Shed', lastVerdict: 'unknown', lastEvidenceChangeAt: new Date(Date.now() - 6 * 86_400_000).toISOString(),
+          doneDefinition: [{ id: 'roof', text: 'The roof is tight', kind: 'deterministic' }], doneItems: { roof: 'unknown' } },
       ],
       closedProjectTimes: () => new Map(), verifiedClosings: () => [],
       checksHere: () => false, requestGapMs: () => 0, restartedOn: () => ({}),
@@ -207,8 +210,9 @@ describe('Projects on the Work door — production wiring', () => {
     expect(r.body.complete).toBe(r.body.couldNotCheck.length === 0);
     for (const s of r.body.sources.filter((x: { state: string }) => x.state === 'failed')) expect(r.body.couldNotCheck).toContain(s.label);
     expect(r.body.projects).toMatchObject([{ key: 'telegram:101', earlier: [{ key: 'telegram:102', title: 'Pots' }] },
+      { key: 'telegram:104', state: 'moving', stateWords: 'Moving' },
       { key: 'telegram:103', state: 'quiet', workElsewhere: { project: 'Garden' } }]);
-    expect(r.body.projects[1]).not.toHaveProperty('lastWork');
+    expect(r.body.projects[2]).not.toHaveProperty('lastWork');
     expect(r.body.projects[0].lastWork).toEqual({ text: 'Counted seedlings.', at: new Date(at).toISOString() });
     // Every project row carries its state words and, for "Not known yet", the tracker's reason (null otherwise).
     for (const p of r.body.projects) { expect(typeof p.stateWords).toBe('string'); expect(p).toHaveProperty('why'); }
