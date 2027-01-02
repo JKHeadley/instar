@@ -48,7 +48,7 @@ function server(running: boolean) {
     conversationRegistry: { mintForInbound: () => ({ id: -7 }) }, repairedSlackRelayReadiness: () => ({ ready: true }),
     conversationSpawnProfile: () => ({ options: {} }), recordConversationSpawn: () => undefined, sessionLaunchedOn: () => undefined,
     config: {}, _projectDir: dir, _memoryInbound: null, _spawnAdmission: null, _contextExhaustionFreshRequired: null,
-    _slackSpawningChannels: new Map(), _slackRetryableRefusals: new WeakMap(), SLACK_MENTIONS_SESSION_LINE: '',
+    _slackSpawningChannels: new Map(), _slackPickups: new Map(), _slackRetryableRefusals: new WeakMap(), SLACK_MENTIONS_SESSION_LINE: '',
   };
   const source = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf8');
   const from = source.indexOf('const slackInboundDispatch = async ('), to = source.indexOf('_slackInboundDispatch = slackInboundDispatch;', from);

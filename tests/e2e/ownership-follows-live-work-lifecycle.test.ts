@@ -189,6 +189,19 @@ describe('E2E: a topic-bound POST /sessions/spawn is visible to the pool as owne
     }
   });
 
+  it('a pickup reads the routing owner even when the numeric stop alias has no owner', () => {
+    const ownReg = freshRegistry();
+    const claim = (selfMachineId: string) => createClaimOwnershipOnSpawn({
+      enabled: true, selfMachineId, ownReg, emitPlacement: () => {},
+    });
+    for (const key of ['app:abcdabcd-abcd-4abc-8abc-abcdabcdabcd', 'CDEMO']) {
+      expect(claim(SELF)(-4, key)).toBe('claimed');
+      expect(ownReg.ownerOf(key)).toBe(SELF);
+      expect(claim(PEER)(-5, key)).toBe('owned-elsewhere');
+      expect(ownReg.ownerOf('-4')).toBeNull();
+    }
+  });
+
   it('an existing conversation created again is owned again, after its last session released it', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ofw-spawn-e2e-'));
     try {

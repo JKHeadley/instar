@@ -105,6 +105,30 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const inThreeHours = () => new Date(Date.now() + 3 * 3600_000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
 describe('overdue promise follow-through (feature is alive)', () => {
+  it('the timer can pick up an app promise without a Telegram transport', async () => {
+    const { tmpDir, stateDir } = makeHome();
+    const key = 'app:abcdabcd-abcd-4abc-8abc-abcdabcdabcd';
+    const transport = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string | URL, init?: RequestInit) =>
+      String(input).endsWith('/sessions?scope=pool')
+        ? Promise.resolve(Response.json({ sessions: [], pool: { failed: [] } })) : transport(input, init));
+    const startConversation = vi.fn(async () => ({ started: true, reason: 'started' }));
+    const running = await boot(makeConfig(tmpDir, stateDir, { dryRun: false }), stateDir, undefined, {
+      startConversation, pickupTarget: () => ({ session: () => null, stopped: () => false, standDown: () => null }),
+    });
+    try {
+      const nextUpdateDueAt = new Date(Date.now() + 23 * 3600_000).toISOString();
+      const c = running.tracker.record({
+        type: 'one-time-action', userRequest: 'Study the clay.', agentResponse: 'Inspect the glaze.',
+        sourceConversationKey: key, sourceVerified: true, source: 'agent', nextUpdateDueAt,
+      } as never);
+      await until(() => startConversation.mock.calls.length > 0, 8 * TICK_MS);
+      await wait(2 * TICK_MS);
+      expect(startConversation).toHaveBeenCalledTimes(1);
+      expect(startConversation).toHaveBeenCalledWith(key, expect.stringContaining(nextUpdateDueAt), { since: c.createdAt });
+    } finally { await running.stop(); }
+  }, 25_000);
+
   it('the timer silently starts a session once for a next update without a beacon or session epoch', async () => {
     const { tmpDir, stateDir } = makeHome();
     const sends = stubTelegramHttp();
