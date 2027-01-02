@@ -15,6 +15,7 @@ import { featureEvidence } from '../../monitoring/FeatureEvidenceLog.js';
 import type { TopicMemory } from '../../memory/TopicMemory.js';
 import type { PoolPeerTarget, RopeResultRecorder } from '../../server/poolPeerFetch.js';
 import type { ThreadLog } from '../../threadline/ThreadLog.js';
+import { TopicOperatorStore } from '../../users/TopicOperatorStore.js';
 import type { UserManager } from '../../users/UserManager.js';
 import type { AppConversationStore } from '../AppConversationStore.js';
 import { boundedHead } from '../boundedInput.js';
@@ -26,8 +27,8 @@ import { AttributionAudit, type AuditReport, type AuditSlice, AUDIT_BUDGET, type
 import { AttributionBudget, type BudgetUse } from './AttributionBudget.js';
 import { AttributionJudge } from './AttributionJudge.js';
 import { AttributionLedger, type AttributionSurface, type LedgerRow } from './AttributionLedger.js';
-import { AttributionService, type CheckContext, type CheckResult, type ClaimFinding } from './AttributionService.js';
-import { isInScope, listScopeFiles, realpathLoose, withoutManagedRegion, type ScopeOptions } from './attributionScope.js';
+import { AttributionService, canRetryFinding, type CheckContext, type CheckResult, type ClaimFinding } from './AttributionService.js';
+import { isInScope, realpathLoose, withoutManagedRegion, type ScopeOptions } from './attributionScope.js';
 import { ChannelReaders } from './channelReaders.js';
 import type { SourceChannel } from './marker.js';
 import { ownerWordsHere, ownerWordsPage, parseOwnerWordsPage, type OwnerWordRow, type OwnerWordsPage } from './ownerWords.js';
@@ -175,7 +176,7 @@ export class AttributionRuntime {
   private readonly peers: PeerFanout;
   private readonly judges: Record<'write' | 'send', AttributionJudge>;
   private readonly auditJudges: Record<AuditSlice, AttributionJudge>;
-  private readonly auditRunUse: Record<AuditSlice, number> = { newBlocks: 0, sampled: 0, retries: 0 };
+  private readonly auditRunUse: Record<AuditSlice, number> = { newBlocks: 0, retries: 0 };
   private activeSlice: AuditSlice = 'newBlocks';
   private lastDegradationAt = 0;
   private lineagePendingFile: string;
@@ -211,7 +212,7 @@ export class AttributionRuntime {
       },
       onFailure: (message) => this.reportJudgeFailure(message),
     }));
-    this.auditJudges = { newBlocks: auditJudge('newBlocks'), sampled: auditJudge('sampled'), retries: auditJudge('retries') };
+    this.auditJudges = { newBlocks: auditJudge('newBlocks'), retries: auditJudge('retries') };
 
     this.resolver = new SourceResolver({
       machineName: deps.machineName,
@@ -229,6 +230,10 @@ export class AttributionRuntime {
       judge: (surface) => this.judgeForSurface(surface),
       resolve: (ref) => this.resolveWithPinnedAuthorship(ref),
       identity: this.identity.map,
+      verifiedTopicUid: (topicId) => {
+        const operator = new TopicOperatorStore(path.join(stateDir, 'state')).getOperator(topicId);
+        return operator?.platform === 'telegram' ? operator.uid : null;
+      },
       ledger: this.ledger,
       knownRef: (ref) => this.pins.has(ref) || this.ledger.hasRef(ref),
       pin: (ref, row, authorship) => this.pins.pin(ref, row, authorship),
@@ -238,7 +243,6 @@ export class AttributionRuntime {
     this.audit = new AttributionAudit({
       stateDir,
       machine: deps.machineName,
-      listFiles: () => listScopeFiles(this.scope()),
       check: (text, context, slice) => this.auditCheck(text, context, slice),
       firstCommitHolding,
       ledger: this.ledger,
@@ -247,22 +251,16 @@ export class AttributionRuntime {
       isEnabled: () => this.enabled,
       report: ({ reason, impact }) => this.reportDegradation(reason, impact),
       scrub: scrubString,
-      counters: { sample: (miss) => { this.budget.count('sampleJudged'); if (miss) this.budget.count('sampleMisses'); } },
       suggest: (item) => this.suggestFor(item),
       machinesAnswering: () => this.machinesAnswering(),
       callsUsed: (slice) => this.auditRunUse[slice],
       beforeRun: async () => {
         this.auditRunUse.newBlocks = 0;
-        this.auditRunUse.sampled = 0;
         this.auditRunUse.retries = 0;
         await this.retryPendingLineage();
       },
       ...(now ? { now: () => now().getTime() } : {}),
     });
-    this.audit.sampleStats = () => {
-      const { counters } = this.budget.snapshot();
-      return { sampled: counters.sampleJudged, misses: counters.sampleMisses };
-    };
   }
 
   get enabled(): boolean {
@@ -363,7 +361,7 @@ export class AttributionRuntime {
     this.budget.count('checks');
     const result = await this.service.check(text, context);
     const missed = result.verdict === 'unchecked' && (result.findings.length === 0 ||
-      result.findings.some(f => f.verdict === 'unchecked' && f.strength !== 'imported'));
+      result.findings.some(f => f.verdict === 'unchecked' && canRetryFinding(f)));
     if (missed) {
       this.budget.count('unchecked');
       this.reportDegradationOnce('A check ran with no model or over budget', 'Claims were written or sent unchecked. The daily audit will re-check them.');
@@ -390,7 +388,7 @@ export class AttributionRuntime {
     return this.checkAndCount(text, context);
   }
 
-  /** Filter only automatic records. Explicit checks and daily audits still look for missing sources. */
+  /** Filter only automatic records. Explicit checks still look for missing sources. */
   private shouldRecord(text: string, surface: AttributionSurface, recentConversation?: string): boolean {
     // Use the full note block or send context seen by the judge. Keep even incomplete marker
     // prefixes for the normal parser, including marks without a known name or credit verb.
@@ -687,9 +685,6 @@ export class AttributionRuntime {
       pins: this.pins.size,
       filter: {
         skipped: counters.prefilterSkipped,
-        sampled: counters.sampleJudged,
-        misses: counters.sampleMisses,
-        estimatedMissRate: counters.sampleJudged ? counters.sampleMisses / counters.sampleJudged : null,
       },
       audit: this.audit.snapshot(),
       report,
