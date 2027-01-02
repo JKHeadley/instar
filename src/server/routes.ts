@@ -34,7 +34,8 @@ import { normalizeCreationParentRef, type AppCreationContext } from '../core/App
 
 import { withConversationPeerDeadline } from './conversationPeerDeadline.js';
 import { chatWorking, workingField } from './chatWorking.js';
-import { ConversationPeerPages, sendWithSteadyTag, waitingFields, type PeerAnswer, type PeerPart } from './conversationPeerPages.js';
+import { BACKGROUND_LIMIT_MS, ConversationPeerPages, sendWithSteadyTag, waitingFields, type PeerAnswer, type PeerPart } from './conversationPeerPages.js';
+import { ConversationReadAhead } from './conversationReadAhead.js';
 import { parseMarker } from '../messaging/AgentTelegramComms.js';
 import { signedInPinSource } from './ownerPinSource.js';
 import { OrgPackStore } from '../core/OrgPackStore.js';
@@ -446,7 +447,7 @@ import { discardPrepared, prepareReplyFiles } from '../core/appMediaReplyFiles.j
 import { MEDIA_PATH_WAIT_MS } from '../core/AppMediaReplicator.js';
 import { isNeverServed } from './fileRoutes.js';
 import { isMobileMediaEnabled } from './mobilePairingRoutes.js';
-import { appOwnerName } from './mobileConversationRoutes.js';
+import { appOwnerName, readPeerListForCopy } from './mobileConversationRoutes.js';
 import { mediaOffBody } from './mobileMediaOff.js';
 import { mountMobileOpsRoutes, machineKey, summarizeMachines } from './mobileOpsRoutes.js';
 import { mountOwnerPresenceRoutes, mountPhoneSessionBinding } from './mobileOwnerPresenceRoutes.js';
@@ -1518,6 +1519,8 @@ export interface RouteContext {
   appCredentialNotice?: ((input: { conversationKey: string; messageId: string }) => void) | null;
   /** Native app conversations (docs/specs/mobile-native-conversations.md); absent/null when off. */
   appConversations?: import('../core/AppConversationService.js').AppConversationService | null;
+  /** Pages of chats on other machines, kept here for when they are away; null on a machine that never leads. */
+  chatCopies?: import('./conversationPageCopies.js').ConversationPageCopies | null;
   /** native-conversation-base §3c: Telegram file resolution on this machine (null when Telegram is off). */
   platformMedia?: import('../core/platformMediaForSession.js').PlatformMediaForSession | null;
   /** Unread counts and read markers (docs/specs/mobile-unread-messages.md); null when native chat or unread is off. */
@@ -3454,6 +3457,9 @@ export function setInternalGeminiTierSource(src: typeof internalGeminiTierSource
 }
 
 /** Another machine's rows of one chat, as it sent them. */
+/** A page of at least this many rows is kept as a copy: a phone and a browser both open a chat with fewer. */
+const COPY_ROWS_MIN = 50;
+interface TopicPageOf { via: 'signed' | 'bearer'; page: TopicPeerRows }
 interface TopicPeerRows { working?: unknown; messages: unknown; truncated?: unknown; oldest?: unknown; rowTruncated?: unknown }
 
 export function createRoutes(ctx: RouteContext): Router {
@@ -26803,9 +26809,85 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   /** The newest page of the chats read last, as each other machine gave it: 32 pages, so eight chats over four machines.
    *  A machine that is late is named, and its newest message comes with the next read. */
-  const peerMessages = new ConversationPeerPages<{ via: 'signed' | 'bearer'; page: TopicPeerRows }>({ maxPages: 32, maxBytes: 4 * 1024 * 1024 });
+  const peerMessages = new ConversationPeerPages<TopicPageOf>({ maxPages: 32, maxBytes: 4 * 1024 * 1024 });
   /** Machines whose last answer to such a read was a refusal: they are awake. */
   const refusedMessages = new Set<string>();
+  type PoolPeerAddress = NonNullable<ReturnType<NonNullable<typeof ctx.resolvePeerUrls>>>[number];
+  interface TopicPageQuestion { topicId: number; limit: number; beforeMs: number | null; beforeMessageId: number | null; withOrigin: boolean }
+  const readTopicPage = (p: PoolPeerAddress, { topicId, limit, beforeMs, beforeMessageId, withOrigin }: TopicPageQuestion, limitMs?: number) => {
+    const command = {
+      type: 'topic-history-pull' as const, topic: topicId, limit, shape: 'pool' as const,
+      ...(beforeMs === null ? {} : { before: beforeMs }), ...(beforeMessageId === null ? {} : { beforeMessageId }),
+    };
+    return withConversationPeerDeadline((signal, remainingMs) => signedThenBearer<TopicPeerRows>({
+      machineId: p.machineId, kind: 'historyPool', peerVersion: peerVersionOf(p.machineId), capability: signedReads, versionFloor: versionFloorOf(p.machineId), onFallbackRefused: onSignedReadFallbackRefused(p.machineId, 'historyPool'),
+      signed: ctx.meshSignedRead ? () => ctx.meshSignedRead!(p.machineId, command, remainingMs()) : null,
+      accept: (result) => {
+        const b = result as Record<string, unknown> | null;
+        if (b && saysItHoldsNone(b)) return { messages: [] };
+        if (!b || b.ok !== true) return String(b?.reason ?? 'refused');
+        return { messages: b.messages, ...workingField(b.working), truncated: b.truncated, oldest: b.oldest, rowTruncated: b.rowTruncated };
+      },
+      bearer: async () => {
+        signal.throwIfAborted();
+        const allowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
+        if (!p.url || !isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allowlist).ok) throw new BearerReadRefused('peer URL refused');
+        const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/telegram/topics/${topicId}/messages?limit=${limit}${beforeMs === null ? '' : `&before=${beforeMs}`}${beforeMessageId === null ? '' : `&beforeMessageId=${beforeMessageId}`}${withOrigin ? '&includeOrigin=1' : ''}`, {
+          headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal, redirect: 'manual',
+        });
+        if (!r.ok) throw new BearerReadRefused(`HTTP ${r.status}`);
+        const payload = await r.text();
+        if (Buffer.byteLength(payload) > 512 * 1024) throw new BearerReadRefused('too-large');
+        const body = JSON.parse(payload) as { messages?: unknown; historyCursorVersion?: unknown };
+        if (beforeMessageId !== null && body.historyCursorVersion !== 2) throw new BearerReadRefused('history-cursor-upgrade-needed');
+        return { messages: body.messages, ...workingField((body as TopicPeerRows).working) };
+      },
+    }), limitMs).catch((error: unknown) => ({
+      via: null, unreachable: true,
+      error: error instanceof Error && error.name === 'TimeoutError' ? 'deadline' : operatorError(error, ctx.config.stateDir),
+    }) as const);
+  };
+  const topicPageKey = (q: TopicPageQuestion): string => `${q.topicId} ${q.limit} ${q.withOrigin}`;
+  /** The newest page of one chat from one machine. A page long enough for every reader is kept on this disk too. */
+  const newestTopicPage = async (p: PoolPeerAddress, q: TopicPageQuestion, limitMs: number, ahead = false): Promise<PeerAnswer<TopicPageOf>> => {
+    const ticket = ctx.chatCopies?.ticket();
+    const outcome = await readTopicPage(p, q, limitMs);
+    if (outcome.via !== null || outcome.unreachable) refusedMessages.delete(p.machineId); else refusedMessages.add(p.machineId);
+    // Only silence leaves the last page in use; a machine that says no is taken at its word.
+    // 'read-failed' (it could not read its own messages) and 'refused' (an answer that names no reason) are no such word.
+    const silent = outcome.via === null && (outcome.unreachable || /^(?:HTTP 5\d\d|read-failed|refused)$/.test(outcome.error));
+    /** The chat was asked for in several lengths: its rows in the other answers are void as well. An empty page stays, it is right.
+     *  Of the requests on their way, this one itself goes on; read ahead, it is none of them. */
+    const voidRows = () => peerMessages.dropIf(p.machineId, (path, kept) => path.startsWith(`${q.topicId} `)
+      && (kept === null ? ahead || path !== topicPageKey(q) : Array.isArray(kept.page.messages) && kept.page.messages.length > 0));
+    if (outcome.via === null) {
+      if (!silent && /^(?:HTTP 40[13]|peer URL refused)$/.test(outcome.error)) { peerMessages.drop(p.machineId); ctx.chatCopies?.forget(p.machineId); } // not this chat alone: it takes no question from here
+      else if (!silent) { voidRows(); ctx.chatCopies?.remove(p.machineId, q.topicId); }
+      return { kind: 'failed', reason: outcome.error, silent };
+    }
+    const value = { via: outcome.via, page: outcome.value };
+    if (!Array.isArray(outcome.value.messages) || outcome.value.messages.length === 0) { if (ctx.chatCopies?.remove(p.machineId, q.topicId, ticket) !== false) voidRows(); }
+    else if (q.limit >= COPY_ROWS_MIN) {
+      const { working: _now, ...page } = outcome.value; // "the agent is working" is true for seconds, a copy lasts for weeks
+      ctx.chatCopies?.put(p.machineId, q.topicId, { via: outcome.via, page }, ticket);
+    }
+    return { kind: 'page', value, bytes: Buffer.byteLength(JSON.stringify(outcome.value)) };
+  };
+  if (ctx.chatCopies) {
+    const peers = () => (ctx.resolvePeerUrls?.() ?? []).slice(0, 16);
+    const peer = (id: string) => peers().find((p) => p.machineId === id);
+    const gone = { kind: 'failed', reason: 'unreachable', silent: true } as const;
+    const ahead = new ConversationReadAhead(ctx.chatCopies, {
+      machines: () => peers().map((p) => p.machineId),
+      members: () => {
+        const ids = (ctx.coordinator?.managers?.identityManager?.getActiveMachines() ?? []).map((m) => m.machineId);
+        return ctx.meshSelfId && ids.includes(ctx.meshSelfId) ? ids : null;
+      },
+      list: async (id) => { const p = peer(id); return p ? readPeerListForCopy(ctx, p) : gone; },
+      page: async (id, topicId) => { const p = peer(id); return p ? newestTopicPage(p, { topicId, limit: TOPIC_HISTORY_POOL_MAX_MESSAGES, beforeMs: null, beforeMessageId: null, withOrigin: true }, BACKGROUND_LIMIT_MS, true) : gone; },
+    });
+    setInterval(() => { ahead.tick().catch(() => { /* @silent-fallback-ok — the next minute tries again; no reader waits for it */ }); }, 60_000).unref();
+  }
   router.get('/telegram/topics/:topicId/messages', async (req, res) => {
     if (!ctx.telegram) {
       res.status(503).json({ error: 'Telegram not configured' });
@@ -26936,39 +27018,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         rows.push(row);
       }
     };
-    const readPeer = (p: (typeof peers)[number], limitMs?: number, pageSize = limit) => {
-      const command = {
-        type: 'topic-history-pull' as const, topic: topicId, limit: pageSize, shape: 'pool' as const,
-        ...(beforeMs === null ? {} : { before: beforeMs }), ...(beforeMessageId === null ? {} : { beforeMessageId }),
-      };
-      return withConversationPeerDeadline((signal, remainingMs) => signedThenBearer<TopicPeerRows>({
-        machineId: p.machineId, kind: 'historyPool', peerVersion: peerVersionOf(p.machineId), capability: signedReads, versionFloor: versionFloorOf(p.machineId), onFallbackRefused: onSignedReadFallbackRefused(p.machineId, 'historyPool'),
-        signed: ctx.meshSignedRead ? () => ctx.meshSignedRead!(p.machineId, command, remainingMs()) : null,
-        accept: (result) => {
-          const b = result as Record<string, unknown> | null;
-          if (b && saysItHoldsNone(b)) return { messages: [] };
-          if (!b || b.ok !== true) return String(b?.reason ?? 'refused');
-          return { messages: b.messages, ...workingField(b.working), truncated: b.truncated, oldest: b.oldest, rowTruncated: b.rowTruncated };
-        },
-        bearer: async () => {
-          signal.throwIfAborted();
-          const allowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
-          if (!p.url || !isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allowlist).ok) throw new BearerReadRefused('peer URL refused');
-          const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/telegram/topics/${topicId}/messages?limit=${pageSize}${beforeMs === null ? '' : `&before=${beforeMs}`}${beforeMessageId === null ? '' : `&beforeMessageId=${beforeMessageId}`}${withOrigin ? '&includeOrigin=1' : ''}`, {
-            headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal, redirect: 'manual',
-          });
-          if (!r.ok) throw new BearerReadRefused(`HTTP ${r.status}`);
-          const payload = await r.text();
-          if (Buffer.byteLength(payload) > 512 * 1024) throw new BearerReadRefused('too-large');
-          const body = JSON.parse(payload) as { messages?: unknown; historyCursorVersion?: unknown };
-          if (beforeMessageId !== null && body.historyCursorVersion !== 2) throw new BearerReadRefused('history-cursor-upgrade-needed');
-          return { messages: body.messages, ...workingField((body as TopicPeerRows).working) };
-        },
-      }), limitMs).catch((error: unknown) => ({
-        via: null, unreachable: true,
-        error: error instanceof Error && error.name === 'TimeoutError' ? 'deadline' : operatorError(error, ctx.config.stateDir),
-      }) as const);
-    };
+    const readPeer = (p: PoolPeerAddress, limitMs?: number, pageSize = limit) => readTopicPage(p, { topicId, limit: pageSize, beforeMs, beforeMessageId, withOrigin }, limitMs);
     const holder = () => {
       try {
         return ctx.sessionOwnershipRegistry?.ownerOf?.(String(topicId))
@@ -27013,15 +27063,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         else takePage(p.machineId, outcome.via, outcome.value);
       }));
     } else {
-      peerMessages.retain(peers.map(p => p.machineId));
-      const parts = await Promise.all(peers.map(p => peerMessages.read(p.machineId, `${topicId} ${limit} ${withOrigin}`, async (limitMs): Promise<PeerAnswer<{ via: 'signed' | 'bearer'; page: TopicPeerRows }>> => {
-        const outcome = await readPeer(p, limitMs);
-        if (outcome.via !== null || outcome.unreachable) refusedMessages.delete(p.machineId); else refusedMessages.add(p.machineId);
-        if (outcome.via !== null) return { kind: 'page', value: { via: outcome.via, page: outcome.value }, bytes: Buffer.byteLength(JSON.stringify(outcome.value)) };
-        // Only silence leaves the last page in use; a machine that says no is taken at its word.
-        // 'read-failed' (it could not read its own messages) and 'refused' (an answer that names no reason) are no such word.
-        return { kind: 'failed', reason: outcome.error, silent: outcome.unreachable || /^(?:HTTP 5\d\d|read-failed|refused)$/.test(outcome.error) };
-      }, req.query.waiting === '1')));
+      peerMessages.retain(peers.map(p => p.machineId), true);
+      const q: TopicPageQuestion = { topicId, limit, beforeMs, beforeMessageId, withOrigin };
+      const members = () => (ctx.resolvePeerUrls?.() ?? []).map((p) => p.machineId);
+      const answers = await peerMessages.readAll(peers.map((p) => ({ machineId: p.machineId, path: topicPageKey(q), ask: (limitMs: number) => newestTopicPage(p, q, limitMs) })), members, req.query.waiting === '1');
+      const still = members();
+      // With no page in memory, after a restart here, the copy on this disk stands in; also where it was taken later.
+      const parts = answers.map((p) => 'fresh' in p || p.failure?.silent === false || !still.includes(p.machineId) || (ctx.chatCopies?.takenAt(p.machineId, topicId) ?? 0) <= (p.page?.at ?? 0) ? p : { ...p, page: ctx.chatCopies?.get<TopicPageOf>(p.machineId, topicId) ?? p.page });
       // What a machine says now goes before a remembered copy of the same message.
       for (const p of parts) if ('fresh' in p && p.fresh.kind === 'page') {
         fresh.set(p.machineId, p.fresh.value.page.working);

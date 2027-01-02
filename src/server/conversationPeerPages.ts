@@ -98,8 +98,9 @@ export const MAX_PAUSE_MS = 30_000;
 const RECENT_SILENCE_MS = 10 * 60_000;
 const MAX_AGE_MS = 24 * 60 * 60_000;
 
-/** `stale`: the machine's pages were dropped while this request was running, so its page is not kept. */
-interface Run<T> { startedAt: number; done: Promise<PeerAnswer<T>>; stale?: true }
+/** `stale`: the machine's pages were dropped while this request was running, so its page is not kept.
+ *  `dropped`: the caller dropped them, so a reader still waiting for it is not shown it either. */
+interface Run<T> { startedAt: number; done: Promise<PeerAnswer<T>>; stale?: true; dropped?: true }
 interface Machine<T> {
   running: Map<string, Run<T>>;
   /** Silences in a row, one for each full normal wait; the running request counts too (see `silences`). */
@@ -114,10 +115,13 @@ interface Machine<T> {
   settledAt: number;
 }
 interface Page<T> { machineId: string; value: T; bytes: number; at: number }
+/** One machine's part of a read over several machines that is not put together yet. */
+interface Open<T> { machineId: string; path: string; part: PeerPart<T> | null; dropped: boolean }
 
 export class ConversationPeerPages<T> {
   private readonly machines = new Map<string, Machine<T>>();
   private readonly pages = new Map<string, Page<T>>();
+  private readonly open = new Set<Open<T>>();
 
   /** `limits`: how much this kind of read may keep, the page used longest ago goes first; `pageWaitMs`, if not PAGE_WAIT_MS;
    *  and `waitMs`, the normal wait for a machine without a page. With `maxPages: 0` nothing is kept, only the wait gets shorter. */
@@ -125,9 +129,10 @@ export class ConversationPeerPages<T> {
 
   private get waitMs(): number { return this.limits.waitMs ?? CONVERSATION_PEER_DEADLINE_MS; }
 
-  /** Keep only what belongs to machines that are still in the pool. */
-  retain(machineIds: readonly string[]): void {
-    for (const id of [...this.machines.keys()]) if (!machineIds.includes(id)) this.forget(id);
+  /** Keep only what belongs to machines that are still in the pool. `whole`: the names are the whole pool and not a part
+   *  of it, so a reader still waiting for a machine that left is not shown its answer. */
+  retain(machineIds: readonly string[], whole = false): void {
+    for (const id of [...this.machines.keys()]) if (!machineIds.includes(id)) { if (whole) this.drop(id); this.forget(id); }
   }
 
   /** Drop everything known of a machine; a request still running for it is not kept either. */
@@ -137,9 +142,35 @@ export class ConversationPeerPages<T> {
   }
 
   /** Its pages are void, also those of requests still running. What is known of its silences stays. */
-  drop(machineId: string): void {
-    for (const run of this.machines.get(machineId)?.running.values() ?? []) run.stale = true;
-    this.dropPages(machineId);
+  drop(machineId: string): void { this.dropIf(machineId, () => true); }
+
+  /** Some of its pages are void, also of requests still running (their `value` is not known yet: null) and in a `readAll` that still waits for others. */
+  dropIf(machineId: string, isVoid: (path: string, value: T | null) => boolean): void {
+    for (const [path, run] of this.machines.get(machineId)?.running ?? []) if (isVoid(path, null)) run.stale = run.dropped = true;
+    for (const [k, p] of this.pages) if (p.machineId === machineId && isVoid(k.slice(machineId.length + 1), p.value)) this.pages.delete(k);
+    for (const o of this.open) {
+      const value = o.machineId === machineId ? pageIn(o.part) : null;
+      if (value !== null && isVoid(o.path, value)) o.dropped = true;
+    }
+  }
+
+  /** Reads several machines at once. A page that became void while another machine was still answering is left out, and so
+   *  is one of a machine that is not among `members` any more, asked for when all have answered. */
+  async readAll(asks: ReadonlyArray<{ machineId: string; path: string; ask: (limitMs: number) => Promise<PeerAnswer<T>> }>, members: () => readonly string[], asksAgain = false): Promise<PeerPart<T>[]> {
+    const open = asks.map((a): Open<T> => ({ machineId: a.machineId, path: a.path, part: null, dropped: false }));
+    for (const o of open) this.open.add(o);
+    try {
+      const parts = await Promise.all(asks.map(async (a, i) => (open[i].part = await this.read(a.machineId, a.path, a.ask, asksAgain))));
+      const still = members();
+      return parts.map((part, i) => {
+        if (pageIn(part) === null || (!open[i].dropped && still.includes(part.machineId))) return part;
+        return 'fresh' in part ? this.missing(part.machineId, this.machines.get(part.machineId)?.failure ?? null, null) : { ...part, page: null };
+      });
+    } finally { for (const o of open) this.open.delete(o); }
+  }
+
+  private missing(machineId: string, failure: Extract<PeerAnswer<T>, { kind: 'failed' }> | null, page: { value: T; at: number } | null): PeerPart<T> {
+    return { machineId, state: failure ? 'failed' : 'answering', reason: failure?.reason ?? 'deadline', ...(failure ? { failure } : {}), page };
   }
 
   /** `asksAgain`: the reader reads once more while a machine is still answering, so it need not stand still for the first page. */
@@ -153,14 +184,8 @@ export class ConversationPeerPages<T> {
     // The pause is never longer than its cap, also when the clock was set back.
     if (!run && (now >= m.nextAt || m.nextAt - now > MAX_PAUSE_MS)) run = this.start(m, machineId, path, ask);
     const answer = run ? await within(run.done, this.waitFor(m, run, this.pageOf(machineId, path) !== null, short)) : null;
-    if (answer && answer.kind !== 'failed') return { machineId, fresh: answer };
-    return {
-      machineId,
-      state: answer || m.failure ? 'failed' : 'answering',
-      reason: answer?.reason ?? m.failure?.reason ?? 'deadline',
-      ...(answer || m.failure ? { failure: answer ?? m.failure! } : {}),
-      page: this.pageOf(machineId, path),
-    };
+    if (answer && answer.kind !== 'failed' && !(answer.kind === 'page' && run?.dropped)) return { machineId, fresh: answer };
+    return this.missing(machineId, answer?.kind === 'failed' ? answer : m.failure, this.pageOf(machineId, path));
   }
 
   private waitFor(m: Machine<T>, run: Run<T>, hasPage: boolean, short: boolean): number {
@@ -220,7 +245,11 @@ export class ConversationPeerPages<T> {
       return;
     }
     Object.assign(m, { missed: 0, fails: 0, nextAt: 0, settledAt: now, failure: answer.kind === 'failed' ? answer : null });
-    if (answer.kind !== 'page') { this.drop(machineId); return; } // it answered, and not with rows: its old rows are void
+    if (answer.kind !== 'page') { // it answered, and not with rows: its old rows are void
+      for (const run of m.running.values()) run.stale = true;
+      this.dropPages(machineId);
+      return;
+    }
     if (stale) return;
     const key = keyOf(machineId, path);
     this.pages.delete(key);
@@ -248,6 +277,8 @@ export class ConversationPeerPages<T> {
     for (const [k, p] of this.pages) if (p.machineId === machineId) this.pages.delete(k);
   }
 }
+
+const pageIn = <T>(part: PeerPart<T> | null): T | null => part === null ? null : 'fresh' in part ? (part.fresh.kind === 'page' ? part.fresh.value : null) : part.page?.value ?? null;
 
 const keyOf = (machineId: string, path: string): string => `${machineId}\n${path}`;
 

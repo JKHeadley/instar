@@ -36,6 +36,7 @@ import { identityKeyLookup, loadMachineSigner } from '../../src/core/AppRecordSi
 import { MobileDeviceKeyLedger } from '../../src/core/MobileDeviceKeyLedger.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { ConversationPageCopies } from '../../src/server/conversationPageCopies.js';
 
 const HOST = 'echo.example.dev';
 const TOPIC = 77;
@@ -692,10 +693,11 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
     const server = await listen(peer);
     try {
       let asBrowser = false, readTo: { atMs: number; id: string } | null = null;
+      const copies = copiesOf({ rows: [{ ...theirs(809, 3), machine: 'm_peer0' }], more: false }, at);
       const e = await setup({
         peerUrls: [urlOf(server)], topics: [{ topicId: 700, topicName: 'Trail', lastActivity: days(0.1) }, { topicId: 701, topicName: 'Trail', lastActivity: days(30) }],
         beforeRoutes: (_req, _res, next) => { if (asBrowser) browser(); next(); }, // here the signature is checked already
-        work: { now: () => at,
+        work: { now: () => at, chatCopies: copies,
           unread: { enabled: () => true, resolveReader: () => ({ key: 'owner' }), touchBaseline: () => undefined, readUpTo: (_r: unknown, ref: string) => (ref === 'telegram:802' ? readTo : null),
             rowFields: () => ({ hasUnread: false, unreadCount: 0, readUpTo: null }), rowMark: () => ({ hasUnread: false, readUpTo: null }) } as never,
           creationHierarchySource: () => ({ version: 'first', complete: true, parents: new Map([701, 802, 803].map((id) => [`telegram:${id}`, 'telegram:801'])),
@@ -730,6 +732,7 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
         await ids();
         await until(() => { expect(long).toBe(before + 1); });
         await until(async () => { expect(await ids()).toEqual(left); });
+        expect(copies.takenAt('m_peer0', 'list') === null).toBe(now === 'refuses'); // its list on this disk goes with its rows
       }
     } finally { free(); server.close(); }
   });
@@ -862,6 +865,92 @@ describe('gap 2 — scope=pool on the list and the browse read', () => {
       expect(await read(1)).toEqual(once);
       up = false; // the other machine is away: its last known row stands in
       expect(await read(3)).toEqual(once);
+    } finally { server.close(); }
+  });
+
+  /** A copy folder that holds one list page of m_peer0, taken at `at`. */
+  const copiesOf = (list: unknown, at: number, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mgaps-copies-'))) => {
+    dirs.push(dir);
+    const copies = new ConversationPageCopies(dir, undefined, () => at);
+    if (list) copies.put('m_peer0', 'list', list);
+    return copies;
+  };
+
+  it.each([
+    ['refuses the list', (res: express.Response) => { res.sendStatus(401); }, []],
+    ['holds no chat any more', (res: express.Response) => { res.json({ ownerProjectionVersion: 1, conversations: [], nextCursor: null, listCoverageComplete: true }); }, []],
+    ['could not read all of its own list', (res: express.Response) => { res.json({ ownerProjectionVersion: 1, conversations: [], nextCursor: null, listCoverageComplete: false }); }, [78]],
+  ] as const)('a machine that %s and then falls silent: after a restart its old list is gone unless nothing was said about it', async (_name, answer, left) => {
+    let silent = false;
+    const peer = express();
+    peer.get('/mobile/conversations', (_req, res) => { if (silent) res.sendStatus(500); else answer(res); });
+    const server = await listen(peer);
+    try {
+      const at = Date.parse('2031-01-01T00:10:00.000Z'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mgaps-copies-'));
+      const copies = copiesOf({ rows: [{ id: 78, platform: 'telegram', title: 'Garden', lastActivity: '2031-01-01T00:03:00.000Z', lastPreview: null, machine: 'm_peer0' }], more: false }, at, dir);
+      const before = await setup({ topics: [], peerUrls: [urlOf(server)], work: { chatCopies: copies } });
+      await signed(before, 'GET', '/mobile/conversations?scope=pool');
+      silent = true;
+      const again = await setup({ topics: [], peerUrls: [urlOf(server)], work: { chatCopies: copiesOf(null, at, dir) } });
+      const { body } = await signed(again, 'GET', '/mobile/conversations?scope=pool');
+      expect(body.conversations.map((c: { id: number }) => c.id)).toEqual(left);
+    } finally { server.close(); }
+  });
+
+  it.each([
+    ['comes in late and nothing newer was said', '', false, 200, [78], 0],
+    ['comes in late and the machine has refused or emptied it since', 'taken back', false, 200, [], 1],
+    ['comes in late and the machine has left the pool', 'left', false, 200, [], 1],
+    ['comes in late and the machine has left the pool, with a copy on this disk', 'left', true, 200, [], 1],
+    ['never comes in and the machine has left the pool, with a copy on this disk', 'left', true, 500, [], 1],
+    ['never comes in and the machine is still there, with a copy on this disk', '', true, 500, [78], 1],
+  ] as const)('a list that was asked for %s', async (_name, gone, onDisk, status, left, failed) => {
+    const held: Array<() => void> = [];
+    const garden = { id: 78, platform: 'telegram', title: 'Garden', lastActivity: '2031-01-01T00:03:00.000Z', lastPreview: null };
+    let silent = false;
+    const peer = express();
+    peer.get('/mobile/conversations', (_req, res) => {
+      if (silent) res.sendStatus(500);
+      else held.push(() => { res.status(status).json(status !== 200 ? {} : { ownerProjectionVersion: 1, conversations: [garden], nextCursor: null, listCoverageComplete: true }); });
+    });
+    const server = await listen(peer);
+    try {
+      const copies = copiesOf(onDisk ? { rows: [{ ...garden, machine: 'm_peer0' }], more: false } : null, Date.parse('2031-01-01T00:10:00.000Z'));
+      const peerUrls = [urlOf(server)];
+      const e = await setup({ topics: [], peerUrls, work: { chatCopies: copies } });
+      const read = async () => { const { body } = await signed(e, 'GET', '/mobile/conversations?scope=pool'); return { ids: body.conversations.map((c: { id: number }) => c.id), failed: body.pool.failed.length, complete: body.listCoverageComplete }; };
+      const waiting = read();
+      await vi.waitFor(() => { expect(held).toHaveLength(1); });
+      if (gone === 'taken back') copies.remove('m_peer0', 'list'); // what the reading ahead does with such an answer
+      if (gone === 'left') peerUrls.pop();
+      held[0]();
+      expect(await waiting).toEqual({ ids: left, failed, complete: failed === 0 });
+      silent = true;
+      expect((await read()).ids).toEqual(left);
+    } finally { server.close(); }
+  });
+
+  it('after a restart lists the chats of a silent machine from the copy on this disk, once each, and hides what a reader may not see', async () => {
+    const dark = express();
+    dark.get('/mobile/conversations', (_req, res) => res.sendStatus(500));
+    const server = await listen(dark);
+    try {
+      const row = (id: number, title: string, minute: number) => ({ id, platform: 'telegram' as const, title, lastActivity: `2031-01-01T00:0${minute}:00.000Z`, lastPreview: null, machine: 'm_peer0' });
+      const at = Date.parse('2031-01-01T00:10:00.000Z');
+      const e = await setup({ peerUrls: [urlOf(server)], work: { chatCopies: copiesOf({ rows: [row(78, 'Garden', 3), row(TOPIC, 'Lifeline', 2), row(79, 'Shed', 1)], more: false }, at) } });
+      const ids = async (q: string) => { const { body } = await signed(e, 'GET', `/mobile/conversations?scope=pool${q}`); return { ids: body.conversations.map((c: { id: number }) => c.id), body }; };
+      const first = await ids('&waiting=1');
+      expect(first.ids).toEqual([78, TOPIC, 79]);
+      expect(first.body.pool.failed).toEqual([expect.objectContaining({ machineId: 'm_peer0' })]);
+      expect(first.body.pool.waiting).toEqual([{ machineId: 'm_peer0', state: 'failed', rowsAt: new Date(at).toISOString() }]);
+      const short = await ids('&limit=2');
+      expect(short.ids).toEqual([78, TOPIC]);
+      expect((await ids(`&limit=2&cursor=${encodeURIComponent(short.body.nextCursor)}`)).ids).toEqual([79]);
+      const allowed = e.pairing.mayUse.bind(e.pairing);
+      e.pairing.mayUse = (who, ref, op) => ref !== 'telegram:78' && allowed(who, ref, op);
+      const denied = await ids('');
+      expect(denied.ids).toEqual([TOPIC, 79]);
+      expect(JSON.stringify(denied.body)).not.toContain('Garden');
     } finally { server.close(); }
   });
 

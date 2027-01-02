@@ -12,6 +12,7 @@ import express from 'express';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { sendWithSteadyTag } from '../../src/server/conversationPeerPages.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { ConversationPageCopies } from '../../src/server/conversationPageCopies.js';
 
 type Row = Record<string, unknown>;
 type Body = { topics?: Row[]; messages?: Row[]; pool: { failed: Array<{ machineId: string; error: string }>; waiting?: Array<{ machineId: string; state: string; rowsAt: string | null }>; readAgainMs?: number } };
@@ -29,8 +30,8 @@ async function listen(app: http.RequestListener): Promise<string> {
 }
 
 /** Another machine. `hold` keeps every answer back until release(). */
-async function machine(machineId: string, first: { topics?: Row[]; serving?: boolean; messages?: Record<string, Row[]> } = {}) {
-  const m = { machineId, url: '', topics: first.topics ?? [], serving: first.serving === true, messages: first.messages ?? {}, status: 200, delayMs: 0, hold: false, asked: [] as string[], release: () => { m.hold = false; for (const go of held.splice(0)) go(); } };
+async function machine(machineId: string, first: { topics?: Row[]; serving?: boolean; messages?: Record<string, Row[]>; list?: Row[] } = {}) {
+  const m = { machineId, url: '', topics: first.topics ?? [], serving: first.serving === true, messages: first.messages ?? {}, list: first.list ?? [], status: 200, working: false, delayMs: 0, hold: false, asked: [] as string[], release: () => { m.hold = false; for (const go of held.splice(0)) go(); } };
   const held: Array<() => void> = [];
   m.url = await listen((req, res) => {
     if (m.status === 0) { req.socket.destroy(); return; }
@@ -38,7 +39,7 @@ async function machine(machineId: string, first: { topics?: Row[]; serving?: boo
     const answer = () => {
       const chat = /^\/telegram\/topics\/(\d+)\/messages/.exec(req.url!);
       res.writeHead(m.status, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(m.status !== 200 ? { error: 'refused' } : chat ? { messages: m.messages[chat[1]] ?? [], historyCursorVersion: 2 } : { topics: m.topics, serving: m.serving }));
+      res.end(JSON.stringify(m.status !== 200 ? { error: 'refused' } : req.url!.startsWith('/mobile/conversations?') ? { conversations: m.list, nextCursor: null, listCoverageComplete: true } : chat ? { ...(m.working ? { working: { v: 1, freshForMs: 10_000 } } : {}), messages: m.messages[chat[1]] ?? [], historyCursorVersion: 2 } : { topics: m.topics, serving: m.serving }));
     };
     if (m.hold) held.push(answer); else if (m.delayMs) setTimeout(answer, m.delayMs); else answer();
   });
@@ -46,12 +47,14 @@ async function machine(machineId: string, first: { topics?: Row[]; serving?: boo
 }
 type Machine = Awaited<ReturnType<typeof machine>>;
 
-async function here(machines: Machine[], own: { topics?: Row[]; holdsLease?: boolean; messages?: Row[] } = {}) {
+async function here(machines: Machine[], own: { topics?: Row[]; holdsLease?: boolean; messages?: Row[]; copies?: string; holder?: string } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'silent-machine-'));
   dirs.push(dir);
   const pool = [...machines];
   const app = express();
   app.use(createRoutes({
+    sessionOwnershipRegistry: own.holder ? { ownerOf: () => own.holder } : undefined,
+    chatCopies: own.copies ? new ConversationPageCopies(own.copies) : null,
     config: { projectName: 'echo', authToken: 'tok-1', stateDir: dir, projectDir: dir, port: 0, sessions: {} }, startTime: new Date(), scheduler: null, meshSelfId: 'm_here',
     machinePoolRegistry: { getCapacity: () => ({ nickname: 'Quiet', selfReportedLastSeen: new Date().toISOString() }), getCapacities: () => [] },
     resolvePeerUrls: () => pool.map(({ machineId, url }) => ({ machineId, url, kind: 'lan' })),
@@ -72,7 +75,7 @@ async function here(machines: Machine[], own: { topics?: Row[]; holdsLease?: boo
     const text = await r.text();
     return { status: r.status, tag: r.headers.get('etag')!, body: text ? JSON.parse(text) as Body : null };
   };
-  return { pool, again, topics: (q = '') => read(`/telegram/topics?scope=pool${q}`), chat: (id: number, q = '') => read(`/telegram/topics/${id}/messages?scope=pool&limit=30${q}`) };
+  return { pool, again, topics: (q = '') => read(`/telegram/topics?scope=pool${q}`), chat: (id: number, q = '', limit = 30) => read(`/telegram/topics/${id}/messages?scope=pool&limit=${limit}${q}`) };
 }
 
 const topic = (topicId: number, topicName: string) => ({ topicId, topicName, sessionName: null });
@@ -464,5 +467,114 @@ describe('an app that sends back the ETag of its last answer', () => {
     const owner = (await read('owner')).headers.get('etag')!;
     expect((await read('owner', owner)).status).toBe(304);
     expect((await read('guest', owner)).status).toBe(200);
+  });
+});
+
+describe('the newest page of a chat while a machine is away and this one has started again', () => {
+  const copiesDir = () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-copies-')); dirs.push(dir); return dir; };
+
+  it('opens with the messages the machine gave before, names it as missing, and takes its page when it is back', async () => {
+    const copies = copiesDir();
+    const away = await machine('m_away', { messages: { 1234: [message(1, 'first', 1), message(2, 'second', 2)] } });
+    away.working = true; // it holds the chat, and its agent is at work now
+    expect((await (await here([away], { copies, holder: 'm_away' })).chat(1234, '', 50)).body).toMatchObject({ working: { v: 1 } });
+
+    away.status = 503;
+    const again = await here([away], { copies, holder: 'm_away', messages: [message(3, 'mine', 3)] });
+    const { body } = await again.chat(1234, '&waiting=1');
+    expect(texts(body)).toEqual(['first', 'second', 'mine']);
+    expect(body).not.toHaveProperty('working'); // what was true then is not said from a copy, and not kept in one
+    expect(fs.readFileSync(path.join(copies, 'm_away.1234.json'), 'utf8')).not.toContain('working');
+    expect(body.pool.failed).toEqual([{ machineId: 'm_away', error: 'HTTP 503' }]);
+    expect(body.pool.waiting).toEqual([{ machineId: 'm_away', state: 'failed', rowsAt: expect.any(String) }]);
+    // Another chat has no copy, and nothing of this one stands in it. (Asked elsewhere: a second silence in a row brings a pause.)
+    expect(texts((await (await here([away], { copies })).chat(42)).body)).toEqual([]);
+
+    away.status = 200;
+    away.messages[1234] = [message(2, 'second', 2)]; // the first one is gone there
+    await until(async () => texts((await again.chat(1234, '', 50)).body).join() === 'second,mine');
+    away.status = 503;
+    expect(texts((await (await here([away], { copies })).chat(1234)).body)).toEqual(['second']);
+  });
+
+  it('a late answer brings no chat back that is empty by then, on this disk or in another length in memory', async () => {
+    const copies = copiesDir();
+    const other = await machine('m_other', { messages: { 7: [message(1, 'seven', 1)] } });
+    const at = await here([other], { copies });
+    await at.chat(7, '', 50);
+    await at.chat(7);
+    expect(fs.readdirSync(copies)).toEqual(['m_other.7.json']);
+    other.hold = true;
+    const asked = other.asked.length, late = at.chat(7, '', 60);
+    await until(async () => other.asked.length > asked);
+    other.hold = false;
+    other.messages[7] = [];
+    await at.chat(7, '', 50);
+    expect(fs.readdirSync(copies)).toEqual([]);
+    other.messages[7] = [message(1, 'seven', 1)]; // as it was when the first question came in
+    other.release();
+    const { body } = await late; // the reader that waited for it is not shown it either, and is told who is missing
+    expect([texts(body), body.pool.failed.map((f) => f.machineId)]).toEqual([[], ['m_other']]);
+    expect(fs.readdirSync(copies)).toEqual([]);
+    other.status = 503;
+    expect(texts((await at.chat(7)).body)).toEqual([]);
+    expect(texts((await (await here([other], { copies })).chat(7)).body)).toEqual([]);
+  });
+
+  it.each([
+    ['nothing changes', ['seven', 'eight'], []], ['it refuses', ['eight'], ['m_fast']], ['the chat is emptied there', ['eight'], ['m_fast']], ['it leaves the pool', ['eight'], ['m_fast']],
+  ] as const)('a machine answered at once and another still answers: when %s meanwhile, the answer says so', async (what, shown, missing) => {
+    for (const copies of [undefined, copiesDir()]) {
+      const fast = await machine('m_fast', { messages: { 7: [message(1, 'seven', 1)] } });
+      const slow = await machine('m_slow', { messages: { 7: [message(2, 'eight', 2)] } });
+      const at = await here([fast, slow], { copies });
+      if (copies) await at.chat(7, '', 50);
+      slow.hold = true;
+      const before = slow.asked.length, first = at.chat(7);
+      await until(async () => slow.asked.length > before);
+      slow.hold = false; // only the first question to it stays open
+      if (what === 'it refuses') fast.status = 401;
+      if (what === 'the chat is emptied there') fast.messages[7] = [];
+      await at.chat(7, '', 60); // the same chat in another length, which brings the newer word
+      if (what === 'it leaves the pool') at.pool.splice(0, 1);
+      slow.release();
+      const { body } = await first;
+      expect([texts(body), body.pool.failed.map((f) => f.machineId)]).toEqual([shown, missing]);
+    }
+  });
+
+  it('a chat that is read ahead and found empty goes from memory too, in the very length an app asked for', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const copies = copiesDir();
+    const list = [{ id: 7, platform: 'telegram', title: 'Seven', lastActivity: new Date(Date.now() + 3_600_000).toISOString(), lastPreview: null }];
+    const other = await machine('m_other', { messages: { 7: [message(1, 'seven', 1)] }, list });
+    const at = await here([other], { copies });
+    const open = async () => texts((await at.chat(7, '&includeOrigin=1', 100)).body);
+    expect(await open()).toEqual(['seven']);
+    other.messages[7] = [];
+    vi.advanceTimersByTime(60_000); // nobody asks: this computer looks by itself
+    await until(async () => fs.readdirSync(copies).join() === 'm_other.list.json');
+    other.status = 503;
+    expect(await open()).toEqual([]);
+  });
+
+  it('keeps no copy of a short page, and none of a machine that refuses or holds nothing any more', async () => {
+    const copies = copiesDir();
+    const other = await machine('m_other', { messages: { 7: [message(1, 'seven', 1)], 8: [message(2, 'eight', 2)] } });
+    const at = await here([other], { copies });
+    await at.chat(7);
+    expect(fs.readdirSync(copies)).toEqual([]);
+    await at.chat(7, '', 50);
+    await at.chat(8, '', 50);
+    expect(fs.readdirSync(copies).sort()).toEqual(['m_other.7.json', 'm_other.8.json']);
+    other.messages[7] = [];
+    await at.chat(7, '', 50);
+    expect(fs.readdirSync(copies)).toEqual(['m_other.8.json']);
+    other.messages[7] = [message(1, 'seven', 1)];
+    await at.chat(7, '', 50);
+    expect(fs.readdirSync(copies)).toHaveLength(2);
+    other.status = 401; // it takes no question from here any more: none of its chats stays
+    await at.chat(8, '', 50);
+    expect(fs.readdirSync(copies)).toEqual([]);
   });
 });

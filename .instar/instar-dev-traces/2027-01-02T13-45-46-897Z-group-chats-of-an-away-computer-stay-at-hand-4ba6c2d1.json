@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "slug": "group-chats-of-an-away-computer-stay-at-hand",
+  "sessionId": "4c0578b2-1409-4da4-9cc0-3ec30b755cf4",
+  "timestamp": "2027-01-02T13:45:46.897Z",
+  "artifactPath": "upgrades/side-effects/group-chats-of-an-away-computer-stay-at-hand.md",
+  "artifactSha256": "ce381ce8cce240d28afbcc6357d296254c7528b8fac19c5582c4ac2c5f208804",
+  "coveredFiles": [
+    "src/core/BackupManager.ts",
+    "src/core/GitStateManager.ts",
+    "src/server/AgentServer.ts",
+    "src/server/conversationKnownRows.ts",
+    "src/server/conversationPageCopies.ts",
+    "src/server/conversationPeerPages.ts",
+    "src/server/conversationReadAhead.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/mobile-native-conversations-alive.test.ts",
+    "tests/integration/mobile-native-conversations-gaps.test.ts",
+    "tests/integration/telegram-reads-silent-machine.test.ts",
+    "tests/unit/backup-manager.test.ts",
+    "tests/unit/conversation-peer-pages.test.ts",
+    "tests/unit/git-state-own-rules.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It adds a local copy of messages that this agent already reads, used only when the other machine is silent; no right, no setting and no stored original changes.",
+  "eli16Path": "upgrades/side-effects/chats-of-an-away-computer-stay-at-hand.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-chats-of-an-away-computer-stay-at-hand.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "70f56bf332c96ddd5a3299a5e4f174864d90c143ecd8d4d4f8511ccf09e0bc6c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T13:45:47.637Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one new timer: a tick once a minute, skipped while the last one still runs; every fifth tick reads the first list page of each other machine, and a tick reads at most four chats; a failed read waits for a later list"
+  }
+}

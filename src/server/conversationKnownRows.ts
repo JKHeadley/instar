@@ -41,9 +41,12 @@ export class ConversationKnownRows<R> {
   /** Changes whenever rows of a machine became void. */
   get voids(): number { return this.lastVoid; }
 
+  /** The machine refused, held nothing or left after this ticket was taken. */
+  isVoid(machineId: string, ticket: number): boolean { return ticket < (this.voided.get(machineId) ?? 0); }
+
   /** A page as the machine answered it. */
   learn(machineId: string, reader: string, cursor: string | null, page: KnownPage<R>, ticket: number): void {
-    if (ticket < (this.voided.get(machineId) ?? 0)) return;
+    if (this.isVoid(machineId, ticket)) return;
     const last = page.rows[page.rows.length - 1];
     if (page.more && !last) return; // it covers nothing that could be named
     const id = `${machineId}\n${reader}`;

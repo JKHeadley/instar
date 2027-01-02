@@ -1,8 +1,14 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { ConversationKnownRows } from '../../src/server/conversationKnownRows.js';
 import { ConversationListShown } from '../../src/server/conversationListShown.js';
+import { ConversationPageCopies, openChatCopies } from '../../src/server/conversationPageCopies.js';
 import { CONVERSATION_PEER_DEADLINE_MS } from '../../src/server/conversationPeerDeadline.js';
 import { BACKGROUND_LIMIT_MS, ConversationPeerPages, MAX_PAUSE_MS, PAGE_WAIT_MS, SILENT_WAIT_MS, type PeerAnswer } from '../../src/server/conversationPeerPages.js';
+import { ConversationReadAhead } from '../../src/server/conversationReadAhead.js';
 
 const page = (value: string, bytes = 10): PeerAnswer<string> => ({ kind: 'page', value, bytes });
 const silent: PeerAnswer<string> = { kind: 'failed', reason: 'deadline', silent: true };
@@ -295,6 +301,55 @@ describe('ConversationPeerPages', () => {
   });
 });
 
+describe('a reader that still waits for a machine', () => {
+  beforeEach(() => { vi.useFakeTimers({ now: 1_800_000_000_000 }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('is not shown a page that was dropped meanwhile, or whose machine left', async () => {
+    const ends: Array<(pages: ConversationPeerPages<string>) => void> = [
+      (pages) => pages.drop('m2'), (pages) => pages.dropIf('m2', (path) => path === '/list'), (pages) => pages.retain(['m3'], true),
+    ];
+    for (const end of ends) {
+      const pages = new ConversationPeerPages<string>();
+      const m = machine({ after: 300, answer: page('old') });
+      const waiting = pages.read('m2', '/list', m.ask);
+      end(pages);
+      expect((await timed(waiting)).part).toEqual({ machineId: 'm2', state: 'answering', reason: 'deadline', page: null });
+      m.answer = page('asked after it');
+      expect((await timed(pages.read('m2', '/list', m.ask))).part).toMatchObject({ fresh: { value: 'asked after it' } });
+    }
+  });
+
+  it('of several machines is not shown what one of them took back while another still answered', async () => {
+    const nothing = (): void => undefined;
+    for (const remembered of [false, true]) for (const [end, kept] of [
+      [nothing, true], [(pages: ConversationPeerPages<string>) => pages.dropIf('m2', (path) => path === '/other'), true],
+      [(pages: ConversationPeerPages<string>) => pages.drop('m2'), false], ['left', false],
+    ] as const) {
+      const pages = new ConversationPeerPages<string>();
+      const fast = machine({ after: 5, answer: page('garden') }), slow = machine({ after: 300, answer: page('shed') });
+      if (remembered) { await timed(pages.read('m2', '/list', fast.ask)); fast.answer = silent; }
+      let members = ['m2', 'm3'];
+      const reading = pages.readAll([{ machineId: 'm2', path: '/list', ask: fast.ask }, { machineId: 'm3', path: '/list', ask: slow.ask }], () => members);
+      await vi.advanceTimersByTimeAsync(100); // the first has answered, the second has not
+      if (end === 'left') members = ['m3']; else end(pages);
+      const [first, second] = (await timed(reading)).part;
+      expect(second).toMatchObject({ fresh: { value: 'shed' } });
+      if (!kept) expect(first).toMatchObject({ machineId: 'm2', state: remembered ? 'failed' : 'answering', page: null });
+      else expect(first).toMatchObject(remembered ? { state: 'failed', page: { value: 'garden' } } : { fresh: { value: 'garden' } });
+      expect([fast.asked, slow.asked]).toEqual([remembered ? 2 : 1, 1]); // nobody is asked a second time
+    }
+  });
+
+  it('gets its answer although the same machine refuses another question, or a part of the pool is read beside it', async () => {
+    const pages = new ConversationPeerPages<string>();
+    const waiting = pages.read('m2', '/search?q=garden', machine({ after: 300, answer: page('garden') }).ask);
+    await timed(pages.read('m2', '/search?q=', machine({ after: 5, answer: { kind: 'failed', reason: 'http-400', silent: false } }).ask));
+    pages.retain(['m3']);
+    expect((await timed(waiting)).part).toMatchObject({ fresh: { value: 'garden' } });
+  });
+});
+
 describe('the known rows of a machine, for later pages', () => {
   type Row = { id: string; at: number };
   let clock = 1_800_000_000_000;
@@ -362,5 +417,138 @@ describe('what a list read page by page has shown', () => {
     const l = new ConversationListShown(2);
     const a = read(l, null, 'a', 'x|telegram:1'), b = read(l, a.next, 'b', 'w|telegram:2'), c = read(l, b.next, 'c', 'v|telegram:3');
     expect([a, b, c].map((p) => read(l, p.next, '', null).had)).toEqual(['', 'b', 'bc']); // also what a kept page stands on
+  });
+});
+
+describe('copies of the chats of other machines on this disk', () => {
+  let dir: string;
+  let now: number;
+  const open = (limits?: { maxFiles: number; maxBytes: number; maxAgeMs: number }) => new ConversationPageCopies(dir, limits, () => now);
+  const files = () => fs.readdirSync(dir).sort();
+  beforeEach(() => { now = 1_800_000_000_000; dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'copies-')), 'chat-copies'); });
+  afterEach(() => { SafeFsExecutor.safeRmSync(path.dirname(dir), { recursive: true, force: true, operation: 'tests/unit/conversation-peer-pages.test.ts' }); });
+
+  it('are for the owner of this computer only, and a broken one costs the copy and nothing else', () => {
+    open().put('m_two', 5, { rows: ['one'] });
+    expect([fs.statSync(dir).mode & 0o777, fs.statSync(path.join(dir, 'm_two.5.json')).mode & 0o777]).toEqual([0o700, 0o600]);
+    expect(open().get('m_two', 5)).toEqual({ value: { rows: ['one'] }, at: now });
+    fs.writeFileSync(path.join(dir, 'm_two.5.json'), '{"at":18');
+    expect(open().get('m_two', 5)).toBeNull();
+    expect(files()).toEqual([]);
+  });
+
+  it('stay within their number and their age, the oldest goes first', () => {
+    const copies = open({ maxFiles: 2, maxBytes: 1_000_000, maxAgeMs: 60_000 });
+    for (const id of [1, 2, 3]) { copies.put('m_two', id, { id }); now += 1000; }
+    expect(files()).toEqual(['m_two.2.json', 'm_two.3.json']);
+    now += 58_500;
+    expect(copies.get('m_two', 2)).toBeNull();
+    expect(copies.get('m_two', 3)).not.toBeNull();
+  });
+
+  it('clear only their own files: another file kept in this folder stays', () => {
+    const copies = open({ maxFiles: 1, maxBytes: 1_000_000, maxAgeMs: 60_000 });
+    copies.put('m_two', 1, { id: 1 });
+    fs.writeFileSync(path.join(dir, 'projects.json'), '{}');
+    fs.utimesSync(path.join(dir, 'projects.json'), 1, 1);
+    now += 1000;
+    open({ maxFiles: 1, maxBytes: 1_000_000, maxAgeMs: 60_000 }).put('m_two', 2, { id: 2 });
+    expect(files()).toEqual(['m_two.2.json', 'projects.json']);
+    expect(openChatCopies(dir, false)).toBeNull();
+    expect(files()).toEqual(['projects.json']);
+  });
+
+  it('clear what a write that was cut off left, and close a folder and a file that stood open', () => {
+    const copies = open();
+    copies.put('m_two', 5, { id: 5 });
+    fs.writeFileSync(path.join(dir, 'm_two.6.json.tmp'), '{"at":1,"value":{"text":"The beds are dug."}}');
+    fs.writeFileSync(path.join(dir, 'projects.json.tmp'), '{}');
+    fs.chmodSync(dir, 0o755);
+    fs.chmodSync(path.join(dir, 'm_two.5.json'), 0o644);
+    const again = open();
+    expect(files()).toEqual(['m_two.5.json', 'projects.json.tmp']);
+    expect([fs.statSync(dir).mode & 0o777, fs.statSync(path.join(dir, 'm_two.5.json')).mode & 0o777]).toEqual([0o700, 0o600]);
+    fs.mkdirSync(path.join(dir, 'm_two.7.json')); // the page cannot take its name: nothing of it stays
+    again.put('m_two', 7, { id: 7 });
+    expect(files()).toEqual(['m_two.5.json', 'm_two.7.json', 'projects.json.tmp']);
+  });
+
+  it('do not come back with a late answer: not after a newer page, an empty answer, a refusal or a machine that left', () => {
+    const copies = open();
+    const late = copies.ticket(), newer = copies.ticket();
+    copies.put('m_two', 5, { id: 'newer' }, newer);
+    copies.put('m_two', 5, { id: 'late' }, late);
+    copies.remove('m_two', 5, late);
+    expect(open().get('m_two', 5)?.value).toEqual({ id: 'newer' });
+    for (const end of [() => copies.remove('m_two', 5, copies.ticket()), () => copies.remove('m_two', 5), () => copies.forget('m_two')]) {
+      const before = copies.ticket();
+      end();
+      copies.put('m_two', 5, { id: 'late' }, before);
+      expect(files()).toEqual([]);
+      copies.put('m_two', 5, { id: 'asked after it' }, copies.ticket());
+      expect(files()).toEqual(['m_two.5.json']);
+    }
+  });
+
+  it('are taken again after an hour where none could be kept, though nothing new was written', async () => {
+    const copies = open();
+    let reads = 0;
+    let full = true;
+    const ahead = new ConversationReadAhead(copies, {
+      machines: () => ['m_two'], members: () => null,
+      list: async () => ({ kind: 'page', bytes: 1, value: { rows: [{ id: 5, platform: 'telegram', lastActivity: new Date(now - 600_000).toISOString() }] } }),
+      page: async (machineId, topicId) => { reads += 1; if (!full) copies.put(machineId, topicId, { topicId }); return { kind: 'page', value: null, bytes: 1 }; },
+    });
+    for (let i = 0; i < 56; i++) await ahead.tick();
+    expect(reads).toBe(1);
+    full = false;
+    for (let i = 0; i < 70; i++) await ahead.tick();
+    expect([reads, copies.takenAt('m_two', 5)]).toEqual([2, now]);
+  });
+
+  it('lose the list only when the machine read all of it and holds no chat', async () => {
+    const copies = open();
+    copies.put('m_two', 'list', { rows: [{ id: 5 }] });
+    let empty = false;
+    const ahead = new ConversationReadAhead(copies, {
+      machines: () => ['m_two'], members: () => null,
+      list: async () => ({ kind: 'page', bytes: 1, value: { rows: [], ...(empty ? { empty: true as const } : {}) } }),
+      page: async () => ({ kind: 'page', value: null, bytes: 1 }),
+    });
+    const before = copies.ticket();
+    await ahead.tick();
+    expect([files(), copies.isVoid('m_two', 'list', before)]).toEqual([['m_two.list.json'], false]);
+    empty = true;
+    for (let i = 0; i < 5; i++) await ahead.tick();
+    expect([files(), copies.isVoid('m_two', 'list', before), copies.isVoid('m_two', 'list', copies.ticket())]).toEqual([[], true, false]);
+  });
+
+  it('are taken before anybody asks: written chats first, a few in a minute, none twice for one date and none of a silent machine', async () => {
+    const copies = open();
+    const asked: Array<string | number> = [];
+    let silentNow = false;
+    let members: string[] | null = ['m_here', 'm_two'];
+    let newest = now;
+    const row = (id: number | string, platform: string, at: number) => ({ id, platform, lastActivity: new Date(at).toISOString() });
+    const ahead = new ConversationReadAhead(copies, {
+      machines: () => ['m_two'], members: () => members,
+      list: async () => { asked.push('list'); return silentNow ? { kind: 'failed', reason: 'deadline', silent: true } : { kind: 'page', bytes: 1, value: { rows: [row('app-1', 'app', newest), ...[2, 3, 4, 5, 6].map((id) => row(id, 'telegram', 1_799_999_000_000 - id)), row(1, 'telegram', newest)] } }; },
+      page: async (machineId, topicId) => { asked.push(topicId); copies.put(machineId, topicId, { topicId }); return { kind: 'page', value: null, bytes: 1 }; },
+    });
+    const minutes = async (n: number) => { asked.length = 0; for (let i = 0; i < n; i++) await ahead.tick(); return [...asked]; };
+    expect(await minutes(1)).toEqual(['list', 1, 2, 3, 4]);
+    expect(await minutes(4)).toEqual([5, 6]);
+    expect(await minutes(5)).toEqual(['list']);
+    now += 300_000; newest = now;
+    expect(await minutes(5)).toEqual(['list', 1]);
+    silentNow = true;
+    expect(await minutes(5)).toEqual(['list']);
+    // The register cannot be read just now: nothing is thrown away. The machine left: all of it goes.
+    members = null;
+    await minutes(5);
+    expect(copies.machines()).toEqual(['m_two']);
+    members = ['m_here'];
+    await minutes(5);
+    expect(files()).toEqual([]);
   });
 });

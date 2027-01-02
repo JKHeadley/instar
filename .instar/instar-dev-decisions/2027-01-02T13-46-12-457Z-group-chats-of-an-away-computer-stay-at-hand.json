@@ -1,0 +1,167 @@
+{
+  "ts": "2027-01-02T13:46:12.457Z",
+  "slug": "group-chats-of-an-away-computer-stay-at-hand",
+  "headCommit": "ffe9502d59b26f85e54e324fe5fbe0f19a180abf",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 514,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/BackupManager.ts",
+      "src/core/GitStateManager.ts",
+      "src/server/AgentServer.ts",
+      "src/server/conversationKnownRows.ts",
+      "src/server/conversationPageCopies.ts",
+      "src/server/conversationPeerPages.ts",
+      "src/server/conversationReadAhead.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 439,
+    "deletedLines": 75
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "70f56bf332c96ddd5a3299a5e4f174864d90c143ecd8d4d4f8511ccf09e0bc6c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one new timer: a tick once a minute, skipped while the last one still runs; every fifth tick reads the first list page of each other machine, and a tick reads at most four chats; a failed read waits for a later list"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It adds a local copy of messages that this agent already reads, used only when the other machine is silent; no right, no setting and no stored original changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T13-45-46-897Z-group-chats-of-an-away-computer-stay-at-hand-4ba6c2d1.json",
+      "hash": "f67d9218be360471436b4e2a51da483dd94187d5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-chats-of-an-away-computer-stay-at-hand.md",
+      "hash": "b8940a29745ac0440e00f2106c2eff6c8797c469",
+      "stagedHash": "b8940a29745ac0440e00f2106c2eff6c8797c469"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 56
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 200
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 124
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 79
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 150
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 293
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 203
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 144
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1596
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "0037a3c99b745320f95fd0269fafc4f59a2f1c1d",
+        "stagedBlob": "1e57e261f4111a46ce5782ed964561370724787c"
+      },
+      {
+        "path": "src/core/GitStateManager.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "4d8ef518a43f9896589859be2133fc2df055280f",
+        "stagedBlob": "975348e282986653d7ab89ccb2337d2346587258"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "00f767c548d8ce75bdfe227c67a6df0be7800ad8",
+        "stagedBlob": "cd074f3ef8f8191d45f387eef9eef19f2c51c226"
+      },
+      {
+        "path": "src/server/conversationKnownRows.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "a960cead6bd7022cb9d01959c09f272b1d15995c",
+        "stagedBlob": "c417f8719cc70a579ac5554d16e841fc13cb89f6"
+      },
+      {
+        "path": "src/server/conversationPageCopies.ts",
+        "added": 156,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5857b0ad374c7b1e497b1ee987cb47df0ef640cf"
+      },
+      {
+        "path": "src/server/conversationPeerPages.ts",
+        "added": 48,
+        "deleted": 17,
+        "baseBlob": "9cefa70cd4970ca4de56b16592ce6f562e0df43d",
+        "stagedBlob": "45fe9f22f75f3ba7c63fd134d4fec22b0480c150"
+      },
+      {
+        "path": "src/server/conversationReadAhead.ts",
+        "added": 73,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9e39d89d881f338e10462dd49d30007a8f4beee6"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 55,
+        "deleted": 10,
+        "baseBlob": "ff3888d9e5d5f5ff1895d77140601f498b158461",
+        "stagedBlob": "142efda1eadeb91dd9f1c8c7b1db46c7292d9f63"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 93,
+        "deleted": 45,
+        "baseBlob": "8ff8c7176ecaffd98f719d80b5728dbac67c5c85",
+        "stagedBlob": "f0c7c78d3f4a7094ccbc01f7a10a88dfa0f8bf74"
+      }
+    ]
+  }
+}
