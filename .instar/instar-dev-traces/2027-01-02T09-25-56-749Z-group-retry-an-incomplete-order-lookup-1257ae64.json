@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-retry-an-incomplete-order-lookup",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T09:25:56.749Z",
+  "artifactPath": "upgrades/side-effects/group-retry-an-incomplete-order-lookup.md",
+  "artifactSha256": "a0226e026d7aec4c5aed5e0e93484597be2ff8fdde44d66abc621cb606c3daf7",
+  "coveredFiles": [
+    "src/orders/OrderService.ts",
+    "tests/e2e/orders-come-back-alive.test.ts",
+    "tests/integration/orders-routes.test.ts",
+    "tests/unit/orders-store-service.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The change uses the existing error and receipt paths. It adds no setting, storage or permission.",
+  "eli16Path": "upgrades/side-effects/retry-an-incomplete-order-lookup.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-retry-an-incomplete-order-lookup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0954265bf98f19e100318057379ee300336ed52f51bddce362bad8ee8c98f6f3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T09:25:57.209Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

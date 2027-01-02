@@ -408,12 +408,20 @@ export class OrderService {
     const copies: PoolOrderCopy[] = [];
     const local = this.d.store.findLocal(orderId);
     if (local) copies.push({ block: local.block, machineId: this.d.selfMachineId(), local: true });
+    let incomplete = false;
     if (!local || local.block.adoptedBy) {
       const peers = await this.d.readPeers?.({}) ?? { copies: [], unreadable: [] };
+      incomplete = peers.unreadable.length > 0;
       copies.push(...peers.copies.filter((c) => c.block.orderId === orderId));
     }
     const live = copies.filter((c) => !c.block.adoptedBy);
-    if (!live.length) return null;
+    if (!live.length) {
+      // A matching adoption marker is evidence of an order even if every peer answered.
+      if (incomplete || copies.length) {
+        throw new OrderError('order-not-readable', "The machine that keeps this order can't be read yet. Ask again in a minute.", 503);
+      }
+      return null;
+    }
     const block = live.length > 1 ? mergeOrderCopies(live.map((c) => c.block)) : live[0].block;
     return { block, view: replayOrder(block), holders: live.map((c) => c.machineId) };
   }
