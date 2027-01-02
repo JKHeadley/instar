@@ -12,9 +12,12 @@
  * divergence), in which case it is left entirely alone (reach is not authority).
  */
 import { describe, it, expect } from 'vitest';
-import { migrateConfigStateSyncStoresDevGate } from '../../src/core/PostUpdateMigrator.js';
-import { applyDefaults, getMigrationDefaults } from '../../src/config/ConfigDefaults.js';
-import { resolveDevAgentGate } from '../../src/core/devAgentGate.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { PostUpdateMigrator, migrateConfigStateSyncStoresDevGate } from '../../src/core/PostUpdateMigrator.js';
+import { applyDefaults, getMigrationDefaults, withNewAgentFeatures } from '../../src/config/ConfigDefaults.js';
+import { resolveDevAgentGate, resolveStateSyncStores } from '../../src/core/devAgentGate.js';
 
 const STORES = [
   'preferences',
@@ -114,5 +117,58 @@ describe('migrateConfigStateSyncStoresDevGate', () => {
     expect(migrateConfigStateSyncStoresDevGate({})).toBe(false);
     expect(migrateConfigStateSyncStoresDevGate({ multiMachine: {} })).toBe(false);
     expect(migrateConfigStateSyncStoresDevGate({ multiMachine: { stateSync: {} } })).toBe(false);
+  });
+
+  it('shares review records on install and update without overriding a saved choice', () => {
+    const fresh: any = withNewAgentFeatures({});
+    expect(fresh.multiMachine?.stateSync?.classReview).toEqual({ enabled: true, dryRun: false });
+    const defaults = getMigrationDefaults('managed-project');
+    const existing: any = { multiMachine: { stateSync: { classReview: {} } } };
+    applyDefaults(existing, defaults);
+    expect(existing.multiMachine.stateSync.classReview).toEqual({ enabled: true, dryRun: false });
+    expect(applyDefaults(existing, defaults).patched).toBe(false);
+    const disabled: any = { multiMachine: { stateSync: { classReview: { enabled: false, dryRun: true } } } };
+    applyDefaults(disabled, defaults);
+    expect(disabled.multiMachine.stateSync.classReview).toEqual({ enabled: false, dryRun: true });
+    const preview: any = { multiMachine: { stateSync: { classReview: { enabled: true, dryRun: true } } } };
+    applyDefaults(preview, defaults);
+    expect(preview.multiMachine.stateSync.classReview).toEqual({ enabled: true, dryRun: true });
+    expect(resolveStateSyncStores(preview)?.classReview.enabled).toBe(false);
+    expect(resolveStateSyncStores(disabled)?.classReview.enabled).toBe(false);
+  });
+
+  it('upgrades only the former one-key review preview and keeps the result on a second update', () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-update-'));
+    try {
+      const file = path.join(stateDir, 'config.json');
+      const migrator = new PostUpdateMigrator({
+        projectDir: stateDir, stateDir, projectName: 'sample', port: 0, hasTelegram: false,
+      });
+      const update = () => {
+        const result = { upgraded: [], skipped: [], errors: [] };
+        migrator['migrateConfig'](result);
+        expect(result.errors).toEqual([]);
+        return JSON.parse(fs.readFileSync(file, 'utf8'));
+      };
+      for (const [classReview, expected, live] of [
+        [{ dryRun: true }, { enabled: true, dryRun: false }, true],
+        [{ enabled: true, dryRun: true }, { enabled: true, dryRun: true }, false],
+        [{ enabled: false }, { enabled: false, dryRun: false }, false],
+        [{ dryRun: true, extra: true }, { enabled: true, dryRun: true, extra: true }, false],
+      ] as const) {
+        fs.writeFileSync(file, JSON.stringify({ multiMachine: { stateSync: { classReview } } }));
+        const first = update();
+        expect(first.multiMachine.stateSync.classReview).toEqual(expected);
+        expect(resolveStateSyncStores(first)?.classReview.enabled).toBe(live);
+        expect(update().multiMachine.stateSync.classReview).toEqual(expected);
+      }
+      fs.writeFileSync(file, JSON.stringify({
+        _instar_noMigrate: ['multiMachine.stateSync.classReview'],
+        multiMachine: { stateSync: { classReview: { dryRun: true } } },
+      }));
+      expect(update().multiMachine.stateSync.classReview).toEqual({ dryRun: true });
+    } finally {
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
   });
 });
