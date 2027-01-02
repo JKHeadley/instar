@@ -21,6 +21,12 @@ function deps(fetchImpl: typeof fetch) {
 }
 
 describe('relayOutbound — kind metadata survives the hop', () => {
+  it('returns the reason when only the holder knows someone is waiting', async () => {
+    const result = await relayOutbound(42, 'The shelves are dry.', { silent: true, kindMetadata: { quiet: true } },
+      deps(async () => new Response(JSON.stringify({ messageId: 7, destinationStoreConfirmed: true, quietIgnored: 'reply' }))));
+    expect(result).toMatchObject({ messageId: 7, quietIgnored: 'reply' });
+  });
+
   it('forwards metadata in the holder POST body', async () => {
     const fetchImpl = vi.fn(async () =>
       new Response(JSON.stringify({ ok: true, messageId: 9, destinationStoreConfirmed: true }), { status: 200 }),

@@ -34,6 +34,7 @@ export type RelayResult = QuietReceipt | {
   destinationStoreConfirmed?: boolean;
   /** The answers the holder put under it as buttons; an older holder names none. */
   answers?: string[];
+  quietIgnored?: string;
 }
 
 /**
@@ -152,7 +153,7 @@ export async function relayOutbound(
       log(`[telegram-relay] holder ${url} returned ${resp.status} for topic ${topicId} (${Date.now() - started}ms) — reply not delivered`);
       return null;
     }
-    const j = (await resp.json().catch(() => ({}))) as { messageId?: number; destinationStoreConfirmed?: boolean; delivered?: boolean; recorded?: boolean; quietId?: string; answers?: unknown };
+    const j = (await resp.json().catch(() => ({}))) as { messageId?: number; destinationStoreConfirmed?: boolean; delivered?: boolean; recorded?: boolean; quietId?: string; answers?: unknown; quietIgnored?: unknown };
     if (j.recorded === true && j.delivered === false && typeof j.quietId === 'string' && j.quietId.length > 0 && j.quietId.length <= 200) return { delivered: false, recorded: true, quietId: j.quietId, topicId };
     // Truthful success: the holder must report a REAL positive Telegram
     // messageId. A 2xx with a missing/0 messageId means the holder accepted the
@@ -169,7 +170,9 @@ export async function relayOutbound(
       return null;
     }
     const answers = answersTaken({ answers: Array.isArray(j.answers) && j.answers.length ? j.answers : undefined });
-    return { messageId: j.messageId, topicId, destinationStoreConfirmed: true, ...(answers ? { answers } : {}) };
+    return { messageId: j.messageId, topicId, destinationStoreConfirmed: true,
+      ...(opts?.kindMetadata?.quiet === true && typeof j.quietIgnored === 'string' ? { quietIgnored: j.quietIgnored } : {}),
+      ...(answers ? { answers } : {}) };
   } catch (err) {
     const reason = ac.signal.aborted
       ? `timeout after ${deps.timeoutMs}ms`
