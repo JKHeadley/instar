@@ -13,7 +13,7 @@
  *      (count, setAccum) from the IDENTITY-FREE projection (not a same-process hash).
  *   5. diverged → bounded backfill → STICKY terminal diverged-unreconcilable, one
  *      Attention item, no loop.
- *   6. Dev-gating — the resolver JOIN is LIVE on a dev agent, DARK on the fleet.
+ *   6. Explicit off and preview choices survive an update.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -27,7 +27,6 @@ import { ThreadLog } from '../../src/threadline/ThreadLog.js';
 import { ConversationStore } from '../../src/threadline/ConversationStore.js';
 import { ThreadMessageRecorder } from '../../src/threadline/recordThreadMessage.js';
 import { honorPeerThreadSync, localThreadSync } from '../../src/threadline/threadSymmetry.js';
-import { resolveDevAgentGate } from '../../src/core/devAgentGate.js';
 import { applyDefaults, getMigrationDefaults } from '../../src/config/ConfigDefaults.js';
 import { DIGEST_VERSION } from '../../src/threadline/threadDigest.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -89,10 +88,10 @@ describe('F3 incident reproduced + fixed', () => {
 
 describe('F5 incident reproduced + fixed (resolver)', () => {
   it('a (peer, workstream) stays ONE canonical thread across a restart; an explicit fork makes a second', async () => {
-    const { recorder, store } = buildStack({ developmentAgent: true });
-    const PEER = 'fp-dawn-stable';
-    // ENFORCE the resolver (a dev agent flips dryRun off): replies JOIN the canonical.
-    const opts = { peerPrincipal: PEER, subject: 'feedback cutover', enabled: true, dryRun: false, workstreamKeyMode: 'subject-slug' as const, isHolder: true };
+    const { recorder, config } = buildStack();
+    const PEER = 'fixture-peer';
+    const opts = { peerPrincipal: PEER, subject: 'sample work', ...config.threadline.canonicalHistory.conversationDiscipline,
+      workstreamKeyMode: 'subject-slug' as const, isHolder: true };
     const first = await recorder.resolveOutboundThread({ ...opts, mintedThreadId: 'uuid-1' });
     expect(first.decision).toBe('minted:no-binding');
     const join = await recorder.resolveOutboundThread({ ...opts, mintedThreadId: 'uuid-2' });
@@ -108,7 +107,7 @@ describe('F5 incident reproduced + fixed (resolver)', () => {
     // An explicit fork DOES create a second thread (and never steals the canonical).
     const forked = await recorder2.resolveOutboundThread({ ...opts, mintedThreadId: 'uuid-fork', fork: true });
     expect(forked).toMatchObject({ threadId: 'uuid-fork', decision: 'minted:fork-requested' });
-    expect(store2.resolveCanonicalThread(PEER, 'feedback-cutover')).toEqual({ kind: 'found', threadId: 'uuid-1' });
+    expect(store2.resolveCanonicalThread(PEER, 'sample-work')).toEqual({ kind: 'found', threadId: 'uuid-1' });
   });
 });
 
@@ -167,18 +166,18 @@ describe('Symmetry across the send→receive boundary', () => {
   });
 });
 
-describe('Dev-gating (the Phase-1 miss, now enforced)', () => {
-  it('the resolver JOIN is LIVE on a dev agent and DARK on the fleet (resolveDevAgentGate)', () => {
-    const devCfg: any = { developmentAgent: true };
-    applyDefaults(devCfg, getMigrationDefaults('managed-project'));
-    const fleetCfg: any = { developmentAgent: false };
-    applyDefaults(fleetCfg, getMigrationDefaults('managed-project'));
-    const path0 = (c: any) => c.threadline?.canonicalHistory?.conversationDiscipline?.enabled;
-    // The default OMITS `enabled` so the gate decides at runtime.
-    expect(path0(devCfg)).toBeUndefined();
-    expect(resolveDevAgentGate(path0(devCfg), devCfg)).toBe(true);   // LIVE on dev
-    expect(resolveDevAgentGate(path0(fleetCfg), fleetCfg)).toBe(false); // DARK on fleet
-    // And dryRun ships true (live-on-dev only emits telemetry, no reroute).
-    expect(devCfg.threadline.canonicalHistory.conversationDiscipline.dryRun).toBe(true);
+describe('Saved thread choices', () => {
+  it('keeps explicit off and preview sends on their supplied candidate thread', async () => {
+    const { recorder, store } = buildStack();
+    await store.bindCanonicalThread('existing', 'peer', 'paper');
+    for (const choice of [{ enabled: false }, { enabled: true, dryRun: true }]) {
+      const config: any = { threadline: { canonicalHistory: { conversationDiscipline: choice } } };
+      applyDefaults(config, getMigrationDefaults('managed-project'));
+      const result = await recorder.resolveOutboundThread({
+        peerPrincipal: 'peer', subject: 'paper', mintedThreadId: 'candidate', isHolder: true,
+        workstreamKeyMode: 'subject-slug', ...config.threadline.canonicalHistory.conversationDiscipline,
+      });
+      expect(result.threadId).toBe('candidate');
+    }
   });
 });

@@ -1,0 +1,4 @@
+---
+title: Keeping replies together
+---
+When answering a peer, supply the thread ID if you know it. Otherwise the same verified peer, workstream and sending topic normally use one thread. A run without a topic that names its session keeps its own thread. A name found only in the known agents list does not qualify for joining. To start another, send without a thread ID and with `newThread: true` in `threadline_send` (`fork: true` on the route). The answer names the new thread ID: give it with every further message of that work, because a send without an ID goes back to the usual thread. When two questions are open in one thread, answer with the ID of the message you answer. Set `threadline.canonicalHistory.conversationDiscipline.enabled` to false to disable joining. For preview, save both `enabled: true` and `dryRun: true`. The old standalone `dryRun: true` default becomes live on update.

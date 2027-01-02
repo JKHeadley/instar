@@ -175,10 +175,11 @@ describe('HardKill', () => {
   });
 
   it('kills a real process that ignores SIGTERM (escalates to SIGKILL)', async () => {
-    const child = spawn(process.execPath, ['-e', "process.on('SIGTERM',()=>{}); setInterval(()=>{},1000)"], {
-      stdio: 'ignore',
+    // The program says when it ignores SIGTERM: a fixed wait is too short on a busy computer.
+    const child = spawn(process.execPath, ['-e', "process.on('SIGTERM',()=>{}); process.stdout.write('ready'); setInterval(()=>{},1000)"], {
+      stdio: ['ignore', 'pipe', 'ignore'],
     });
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => child.stdout!.once('data', r));
     const exited = new Promise<NodeJS.Signals | null>((r) => child.once('exit', (_c, s) => r(s)));
     await createHardKill().kill(pidHandle(child.pid!), { graceMs: 300 });
     expect(await exited).toBe('SIGKILL');
