@@ -20,6 +20,12 @@ describe('the order', () => {
     expect(order(['a', 'b'], () => [msg('b', 3, true), msg('b', 1), msg('b', 25)])).toEqual(['b', 'a']);
   });
 
+  it('does not count as waiting what another reading knows as answered', () => {
+    const answered = { ...msg('a', 2), answeredAt: now - 1.5 * hour };
+    expect(order(['a', 'b'], () => [msg('a', 2, true), answered, msg('b', 1, true)])).toEqual(['b', 'a']);
+    expect(order(['a', 'b'], () => [msg('a', 1, true), answered, msg('b', 1, true)])).toEqual(['a', 'b']);
+  });
+
   it('stays as it stood without a reading, and when the reading fails', () => {
     expect(order(['b', 'a'])).toEqual(['b', 'a']);
     expect(order(['b', 'a'], () => { throw new Error('unreadable'); })).toEqual(['b', 'a']);
@@ -36,9 +42,33 @@ describe('the copy the last leader sent', () => {
     expect(personMessageInTail('700', [row(5, { via: 'mobile-device' })], now)).toMatchObject([{ at: now - 5 * 60_000, waiting: true }]);
   });
 
+  it('still counts a person who has waited for hours, for a day at most', () => {
+    expect(personMessageInTail('700', [row(61)], now)).toMatchObject([{ waiting: true }]);
+    expect(personMessageInTail('700', [row(300), row(90)], now)).toMatchObject([{ at: now - 90 * 60_000, waiting: true }]);
+    expect(personMessageInTail('700', [row(300), row(200, { fromUser: false })], now)).toMatchObject([{ waiting: false }]);
+    expect(personMessageInTail('700', [row(25 * 60)], now)).toMatchObject([{ waiting: false }]);
+  });
+
+  it('says when an answer or a stop came, so that an older list is corrected', () => {
+    const stopped = personMessageInTail('700', [row(30), row(20, { messageId: 8, text: 'stop' })], now);
+    expect(stopped).toMatchObject([{ waiting: false, answeredAt: now - 20 * 60_000 }]);
+    const own = { sessionKey: '700', at: now - 20 * 60_000 + 40, waiting: true }; // the same stop, listed a moment later
+    expect(order(['700', '701'], () => [own, ...stopped, msg('701', 1, true)])).toEqual(['701', '700']);
+  });
+
+  it('uses an answer although the message of the person has left the copy', () => {
+    const only = personMessageInTail('700', [row(30, { fromUser: false })], now);
+    expect(order(['700', '701'], () => [msg('700', 1, true), ...only, msg('701', 1, true)])).toEqual(['701', '700']);
+  });
+
+  it('counts a person who writes right behind an answer', () => {
+    const behind = personMessageInTail('701', [row(5, { fromUser: false }), { ...row(5), timestamp: new Date(now - 5 * 60_000 + 3_000).toISOString() }], now);
+    expect(order(['700', '701'], () => [msg('700', 1), ...behind])).toEqual(['701', '700']);
+  });
+
   it('never takes a message of an agent or a job for a person', () => {
     for (const more of [{ fromUser: false }, { authorship: 'agent-signed' }, { provenance: 'automation' }, { rowOrigin: 'relay' }]) {
-      expect(personMessageInTail('700', [row(5, more)], now)).toEqual([]);
+      expect(personMessageInTail('700', [row(5, more)], now).filter((m) => m.waiting || Number.isFinite(m.at))).toEqual([]);
     }
   });
 });
