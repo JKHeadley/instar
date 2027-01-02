@@ -187,6 +187,16 @@ describe('/intent routes', () => {
     expect(one.body.request.sources[0].judgedBefore).toMatchObject([{ kinds: ['new-request'] }]);
   });
 
+  it('leaves the HTTP request list unchanged with repeat checks off by default', async () => {
+    const list = () => request(app).get('/intent/requests').expect(200);
+    const before = await list();
+    const calls = readings.length;
+    await rt.repeats.tick();
+    expect(readings).toHaveLength(calls);
+    expect(rt.store.all().some(r => r.t === 'repeat')).toBe(false);
+    expect((await list()).body.requests).toEqual(before.body.requests);
+  });
+
   it('nothing is writable', async () => {
     expect((await request(app).post('/intent/requests').send({})).status).toBe(404);
     expect((await request(app).patch('/intent/requests/x').send({ state: 'done' })).status).toBe(404);
