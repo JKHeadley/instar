@@ -121,6 +121,44 @@ describe('overdue promise follow-through — routes', () => {
     beaconEnabled: true, softDeadlineAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
   } as never);
 
+  it('picks up recorded dates once without contacting a person or opening the late window', async () => {
+    context.liveConfig = undefined;
+    Object.assign(context.config as object, { developmentAgent: false, commitments: {} });
+    context.ordersBridge = { startConversation: vi.fn() };
+    context.state = { get: () => undefined, listSessions: () => [] };
+    const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+    const sample = { type: 'one-time-action', topicId: 7, source: 'agent', userRequest: 'Inspect clay.' };
+    for (const fields of [
+      { nextUpdateDueAt: at(10) }, { checkInAt: at(-2) },
+      { checkInAt: at(-3), softDeadlineAt: at(-4), beaconEnabled: true }, { nextUpdateDueAt: at(-1500) },
+      { nextUpdateDueAt: at(-12000) },
+    ]) tracker.record({ ...sample, agentResponse: 'Inspect the clay.', beaconEnabled: false, ...fields } as never);
+    const run = () => api('/commitments/check-in-reminder/pass', { method: 'POST', body: '{}' });
+    for (const cfg of [{ enabled: false }, { dryRun: true }]) {
+      Object.assign(context.config as object, { commitments: { checkInReminder: cfg } });
+      if ('dryRun' in cfg) Object.assign(context.config as object, { developmentAgent: true });
+      expect((await run()).status).toBe('dryRun' in cfg ? 200 : 503);
+      expect(injected).toHaveLength(0);
+    }
+    expect(fs.existsSync(path.join(dir, 'state', 'promise-pickup-epoch.json'))).toBe(false);
+    // The timer switch stops the timer only; a pass asked for by hand still runs.
+    Object.assign(context.config as object, { developmentAgent: false, commitments: { checkInReminder: { tickEnabled: false } } });
+    for (let i = 0; i < 2; i++) {
+      const result = await run();
+      expect(result.status).toBe(200);
+      expect(result.body.pickup).toMatchObject({ live: true, older: 2 });
+      expect(result.body.late.ran).toBe(false);
+      expect(result.body.errors).toEqual([]);
+    }
+    expect(injected).toHaveLength(3);
+    expect(new Set(injected.map(item => item.text)).size).toBe(3);
+    expect(injected.every(item => item.text.includes('Keep this handoff internal'))).toBe(true);
+    expect(sends).toEqual([]);
+    expect(onTopicMessage).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(dir, 'state', 'late-notice-epoch.json'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'state', 'promise-pickup-epoch.json'))).toBe(true);
+  });
+
   it('a sleeping peer permits pickup only when the owner answers and a replacement session stays live', async () => {
     const startConversation = vi.fn(async () => ({ started: true }));
     const send = vi.fn(async () => ({ phase: 'delivered' }));
@@ -287,6 +325,29 @@ describe('overdue promise follow-through — routes', () => {
     expect(sends).toEqual([]);
   });
 
+  it('counts a missing receiver and retries only the internal letter when the main session returns', async () => {
+    const { c, send, startConversation } = await closeGarden();
+    const run = async () => (await api('/commitments/check-in-reminder/pass', { method: 'POST', body: '{}' })).body;
+    expect((await run()).pickup).toMatchObject({ noReceiver: 1, notDelivered: 1 });
+    expect(tracker.get(c.id)?.pickupLetters?.[0]).toMatchObject({ sent: false, reason: 'no receiver' });
+    let alive = false;
+    Object.assign(context.telegram as object, { getLifelineTopicId: () => 9,
+      getSessionForTopic: (topic: number) => topic === 9 ? 'main' : null });
+    Object.assign(context.sessionManager as object, { isSessionAlive: () => alive });
+    send.mockResolvedValue({ phase: 'delivered', delivered: true });
+    expect((await run()).pickup).toMatchObject({ noReceiver: 0, notDelivered: 1 });
+    expect(send).not.toHaveBeenCalled();
+    alive = true;
+    await run();
+    await run();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ session: 'main' }),
+      'handoff', 'high', expect.any(String), expect.stringContaining(c.id));
+    expect(tracker.get(c.id)?.pickupLetters?.[0].sent).toBe(true);
+    expect(startConversation).not.toHaveBeenCalled();
+    expect(sends).toEqual([]);
+  });
+
   it('a configured but unreachable chief keeps the letter pending for the next pass', async () => {
     const { pool, startConversation } = await closeGarden();
     Object.assign(context.state as object, { get: (key: string) => key === 'chief-of-staff-topic' ? 5 : undefined });
@@ -367,12 +428,47 @@ describe('overdue promise follow-through — routes', () => {
     expect(injected).toHaveLength(0);
   });
 
+  it.each(['nextUpdateDueAt', 'hardDeadlineAt'])('POST keeps an opted-out %s internal across live passes', async field => {
+    context.ordersBridge = { startConversation: vi.fn() };
+    context.state = { get: () => undefined, listSessions: () => [] };
+    const due = new Date(Date.now() - 60_000).toISOString();
+    const choice = { beaconEnabled: false, followThroughOptOutReason: 'Internal review only' };
+    const created = await api('/commitments', { method: 'POST', body: JSON.stringify({
+      type: 'one-time-action', userRequest: 'Review the glaze.', topicId: 7,
+      agentResponse: `I will check the kiln before ${inThreeHours()}.`, ...choice, [field]: due,
+    }) });
+    expect(created.status).toBe(201);
+    expect(tracker.get(created.body.id)).toMatchObject({ ...choice, [field]: due });
+    expect(created.body.dateMissing).toBeUndefined();
+    for (let i = 0; i < 2; i++) {
+      const result = await api('/commitments/check-in-reminder/pass', { method: 'POST', body: '{}' });
+      expect(result.body.errors).toEqual([]);
+    }
+    expect(injected).toHaveLength(1);
+    expect(injected[0].text).toContain(due);
+    expect(injected[0].text).toContain('Keep this handoff internal');
+    expect(sends).toHaveLength(0);
+    expect(onTopicMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps soft dates out of the opt-out exception and requires a follow-through choice', async () => {
+    const iso = new Date(Date.now() + 3600_000).toISOString();
+    const sample = { type: 'one-time-action', userRequest: 'Inspect the glaze.', topicId: 7,
+      agentResponse: 'I will inspect the glaze.', beaconEnabled: false, nextUpdateDueAt: iso };
+    for (const extra of [{}, { followThroughOptOutReason: 'Internal only', softDeadlineAt: iso }]) {
+      expect((await api('/commitments', { method: 'POST', body: JSON.stringify({ ...sample, ...extra }) })).status).toBe(400);
+    }
+  });
+
   it('POST /commitments carries dateMissing for "by <time>" with no promised time; none when one is set', async () => {
     const noDate = await api('/commitments', { method: 'POST', body: JSON.stringify({
       type: 'one-time-action', userRequest: 'x', agentResponse: `I'll have it done before ${inThreeHours()}.`, topicId: 7, followThroughOptOutReason: 'fixture',
     }) });
     expect(noDate.status).toBe(201);
-    expect(noDate.body.dateMissing?.suggestedSoftDeadlineAt).toMatch(/Z$/);
+    expect(noDate.body.dateMissing?.suggestedNextUpdateDueAt).toMatch(/Z$/);
+    expect(noDate.body.dateMissing.ask).toContain('"nextUpdateDueAt"');
+    expect(noDate.body.dateMissing.ask).not.toContain('softDeadlineAt');
+    expect(noDate.body.dateMissing.suggestedSoftDeadlineAt).toBeUndefined();
     const withDate = await api('/commitments', { method: 'POST', body: JSON.stringify({
       type: 'one-time-action', userRequest: 'x', agentResponse: `I'll have it done before ${inThreeHours()}.`, topicId: 7,
       beaconEnabled: true, softDeadlineAt: new Date(Date.now() + 3600_000).toISOString(),

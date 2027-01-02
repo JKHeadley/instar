@@ -138,9 +138,13 @@ The text grants no authority. Every action it names is one any message can alrea
 
 It calls `handOffPromise`. It never sends to the person and never starts a session. It stamps `dueSoonNudgeFor` first, whatever the outcome: a missed nudge is backed up by the late notice, and a repeated one is noise. Text: `[promise due soon: CMT-n, due {time}]`, the same fenced record, then "Deliver it before then, or tell the user now what is done and the new time, and record it (PATCH … softDeadlineAt)." It shares the late batch's cap and is skipped in dry-run.
 
+A separate internal reminder applies to an eligible open promise with the beacon off and no soft deadline or check-in. The reminder check uses nextUpdateDueAt first and otherwise uses hardDeadlineAt. From 30 minutes before that time through seven days after it, the check can offer a private note to a running Telegram session on the responsible computer. A paused project can still have a running session. A stop or manual closure prevents the handoff. The check saves the time only after acceptance and retries a refusal on a later eligible pass. If the promise remains open 24 hours past its time, it can appear in the existing Chief of Staff letter once per promise and UTC due day. A session running only on another computer cannot accept the local note. Running app and Slack sessions do not receive this handoff.
+
 ### 3.5 Ask once for a missing date (record time)
 
-`POST /commitments` with a `topicId` and no `softDeadlineAt` or `checkInAt` (a `hardDeadlineAt` does not count; it is often synthetic) runs a guard over `agentResponse`. The guard is `detectPromisedTime`, a new pure export of `promisedUpdateDetector`: the existing clock resolver, limited to `by` / `before` + a clock time, noon or midnight. It still skips negated and retrospective sentences, with a horizon of 2 min to 36 h, or a week when a weekday is named. When it matches, the 201 body carries:
+POST /commitments accepts nextUpdateDueAt, hardDeadlineAt or both with an explicit opt-out reason and the beacon off. A soft deadline remains outside this exception. For a Telegram promise without a soft deadline or check-in, the server looks for a time in the words unless an opted-out promise already has either internal time. When it finds a time on an undated opt-out, dateMissing returns suggestedNextUpdateDueAt and asks the agent to confirm that time with PATCH. The suggestion saves nothing by itself. The example below with suggestedSoftDeadlineAt applies when there is no opt-out.
+
+The guard over `agentResponse` is `detectPromisedTime`, a new pure export of `promisedUpdateDetector`: the existing clock resolver, limited to `by` / `before` + a clock time, noon or midnight. It still skips negated and retrospective sentences, with a horizon of 2 min to 36 h, or a week when a weekday is named. When it matches, the 201 body carries:
 
 `"dateMissing": {"found": "by noon", "suggestedSoftDeadlineAt": "<ISO>", "suggestedLocal": "Wednesday 18 November, 12:00 PM", "ask": "This promise names a time but has no date, so nothing will tell the person if it slips. If that time is the promise, set it: PATCH /commitments/CMT-n {\"softDeadlineAt\": \"<ISO>\"}."}`
 
@@ -152,7 +156,7 @@ PATCH changes: setting a non-null `softDeadlineAt` clears `followThroughOptOutRe
 
 A new entry, `src/data/awareness/overdue-promise-follow-through.md`, tells every agent four things:
 
-- recording a promise with a time means setting `softDeadlineAt`;
+- Use softDeadlineAt for a personal late notice and nextUpdateDueAt for an internal reminder with an explicit opt-out.
 - what `dateMissing` means and what to do with it;
 - what `[promise due soon]` and `[promise overdue]` ask of the session;
 - that the person is told when a promised time passes. This is the stated exception to "normal agent replies remain the user-facing follow-through path" in the existing promised-update awareness text.
