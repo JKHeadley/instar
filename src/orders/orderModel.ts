@@ -10,6 +10,7 @@
  * Signal vs authority: nothing here refuses work. The only refusals the routes
  * make are of incomplete records (no date, result, kind or known assignee).
  */
+import { decision, namedWait, peerFindings, question, type Day, type Finding, type Wait } from './dayWaits.js';
 import crypto from 'node:crypto';
 
 export const ORDER_OPT_OUT_REASON = 'order: followed through by the order pass';
@@ -37,7 +38,7 @@ export const ORDER_CLOSED_STATES: readonly OrderState[] = ['delivered', 'withdra
 
 export type OrderEventKind =
   | 'create' | 'confirm' | 'dismiss' | 'deliver' | 'withdraw'
-  | 'reschedule' | 'reassign' | 'adopt' | 'expire-unconfirmed';
+  | 'reschedule' | 'reassign' | 'adopt' | 'expire-unconfirmed' | 'handed-in';
 
 export interface OrderActor {
   session?: string;
@@ -68,9 +69,18 @@ export function orderRun(raw: unknown): OrderRun {
 }
 
 export interface OrderEvent {
+  day?: Day;
+  findings?: Finding[];
+  waitDayId?: string;
+  waitAnswer?: Wait;
+  askedForWait?: boolean;
   run?: OrderRun;
   /** A worker confirmation does not confirm a proposal or alter its terms. */
-  worker?: 'start' | 'late';
+  worker?: 'start' | 'late' | 'estimate';
+  recordShown?: boolean;
+  recordShownAt?: string;
+  revision?: boolean;
+  informed?: boolean;
   assignment?: string;
   estimateMinutes?: number;
   /** Generated on the machine where the write originates; dedupes retries. */
@@ -162,13 +172,10 @@ export function readOrderDueAt(raw: unknown, nowMs: number): { dueAt: string } |
   return { dueAt: new Date(due).toISOString() };
 }
 
-/** Asks nobody and refuses nothing: the one who gave the day reads it in the answer. */
-const FAR_DAY = 'This day is more than 24 hours ahead. If nothing outside holds the work, start now and give an earlier day. If something does, or a person set the day, say so in the text; if that is said already, nothing is needed.';
-
-/** The line for the first of these days, when it is more than 24 hours ahead; nothing otherwise. */
+/** Advisory only. A near day can still be late for a short estimate. */
 export function farDay(days: ReadonlyArray<string | null | undefined>, nowMs: number): { farDay?: string } {
-  const first = Math.min(...days.map((d) => (d ? Date.parse(d) : NaN)).filter(Number.isFinite));
-  return Number.isFinite(first) && first - nowMs > 24 * 60 * 60_000 ? { farDay: FAR_DAY } : {};
+  const first = Math.min(...days.map(d => Date.parse(d ?? '')).filter(t => t - nowMs > 86400000));
+  return Number.isFinite(first) ? question(decision(new Date(nowMs).toISOString(), new Date(first).toISOString(), undefined, undefined, undefined)) : {};
 }
 
 export function orderExternalKey(orderId: string): string {
@@ -238,7 +245,7 @@ export function normalizeRefs(raw: unknown): string[] {
 // the issuer's list, so no other character is accepted.
 export const ORDER_CONV_KEY_RE = /^(telegram:[1-9][0-9]{0,15}|slack:[A-Za-z0-9_.:-]{1,120}|app:[A-Za-z0-9_-]{1,120}|[A-Za-z0-9_-]{8,120})$/;
 export const ORDER_DONE_CHECK_RE = /^(PR [\w.-]+\/[\w.-]+#\d+ merged|page https?:\/\/\S+ contains ".{1,200}")$/;
-export const ORDER_EVENT_KINDS: readonly OrderEventKind[] = ['create', 'confirm', 'dismiss', 'deliver', 'withdraw', 'reschedule', 'reassign', 'adopt', 'expire-unconfirmed'];
+export const ORDER_EVENT_KINDS: readonly OrderEventKind[] = ['create', 'confirm', 'dismiss', 'deliver', 'withdraw', 'reschedule', 'reassign', 'adopt', 'expire-unconfirmed', 'handed-in'];
 /** The event kinds another machine may forward through the `events` op (the order actions); create,
  *  adopt and expire-unconfirmed are only ever written by the machine that holds the order. */
 export const ORDER_FORWARDED_EVENT_KINDS: readonly OrderEventKind[] = ['confirm', 'dismiss', 'deliver', 'withdraw', 'reschedule', 'reassign'];
@@ -268,7 +275,15 @@ function optToken(raw: unknown, re = TOKEN_RE): string | undefined | null {
   return typeof raw === 'string' && re.test(raw) ? raw : null;
 }
 
-/** One event from another machine, rebuilt from its known fields only; null when malformed. */
+function validDay(raw: unknown, at: string, target?: string): Day | undefined {
+  if (!raw || typeof raw !== 'object') return;
+  const d = raw as Day;
+  if (typeof d.to !== 'string' || !Number.isFinite(Date.parse(d.to)) || (target && target !== d.to)) return;
+  const from = typeof d.from === 'string' && Number.isFinite(Date.parse(d.from)) ? new Date(d.from).toISOString() : undefined;
+  return decision(at, new Date(d.to).toISOString(), from, namedWait(d.waitsFor), d.minutes, !d.asked);
+}
+
+/** One event from another machine, rebuilt from its known fields only. */
 export function validatePeerEvent(raw: unknown, nowMs: number): OrderEvent | null {
   if (!raw || typeof raw !== 'object') return null;
   const e = raw as Record<string, unknown>;
@@ -277,7 +292,7 @@ export function validatePeerEvent(raw: unknown, nowMs: number): OrderEvent | nul
   const kind = e.kind as OrderEventKind;
   const at = isoNotAhead(e.at, nowMs);
   if (!eventId || !originMachineId || !ORDER_EVENT_KINDS.includes(kind) || !at) return null;
-  if (e.worker !== undefined && (kind !== 'confirm' || (e.worker !== 'start' && e.worker !== 'late') ||
+  if (e.worker !== undefined && (kind !== 'confirm' || (e.worker !== 'start' && e.worker !== 'late' && e.worker !== 'estimate') ||
       !optToken(e.assignment) || !eventId.startsWith('worker-confirm:' + e.worker + ':'))) return null;
   const a = (e.actor && typeof e.actor === 'object') ? e.actor as Record<string, unknown> : null;
   if (!a || typeof a.verified !== 'boolean') return null;
@@ -296,12 +311,22 @@ export function validatePeerEvent(raw: unknown, nowMs: number): OrderEvent | nul
   if (to === null || from === null) return null;
   const reason = e.reason === undefined ? undefined : cleanOrderText(e.reason);
   const evidence = e.evidence === undefined ? undefined : cleanOrderText(e.evidence);
+  const day = kind === 'create' || kind === 'reschedule' ? validDay(e.day, at, kind === 'reschedule' ? to : undefined) : undefined;
   return {
     eventId, originMachineId, kind, at, actor,
-    ...((kind === 'confirm' || kind === 'deliver') && e.run ? { run: orderRun(e.run) } : {}),
-    ...(kind === 'confirm' && (e.worker === 'start' || e.worker === 'late') && optToken(e.assignment)
-      ? { worker: e.worker, assignment: e.assignment as string,
-        ...(validEstimate(e.estimateMinutes) ? { estimateMinutes: e.estimateMinutes } : {}) } : {}),
+    ...((kind === 'confirm' || kind === 'deliver' || kind === 'reschedule' || kind === 'handed-in') && e.run ? { run: orderRun(e.run) } : {}),
+    ...(kind === 'confirm' && (e.worker === 'start' || e.worker === 'late' || e.worker === 'estimate') ? { worker: e.worker } : {}),
+    ...((e.worker || kind === 'handed-in' || kind === 'deliver' || kind === 'reschedule' || kind === 'confirm') && optToken(e.assignment)
+      ? { assignment: e.assignment as string,
+        ...(kind === 'handed-in' && e.recordShown === true && isoNotAhead(e.recordShownAt, nowMs)
+          ? { recordShown: true, recordShownAt: e.recordShownAt as string } : {}),
+        ...(kind !== 'handed-in' && validEstimate(e.estimateMinutes)
+          ? { estimateMinutes: e.estimateMinutes, informed: e.informed === true, revision: e.revision === true } : {}) } : {}),
+    ...(day ? { day } : {}),
+    ...(kind === 'deliver' && Array.isArray(e.findings) ? { findings: peerFindings(e.findings) } : {}),
+    ...((kind === 'confirm' || kind === 'reschedule') && optToken(e.waitDayId)
+      ? { waitDayId: e.waitDayId as string, waitAnswer: namedWait(e.waitAnswer),
+        ...(kind === 'confirm' && e.askedForWait === true ? { askedForWait: true } : {}) } : {}),
     ...(reason ? { reason } : {}), ...(evidence ? { evidence } : {}),
     ...(to ? { to } : {}), ...(from ? { from } : {}),
   };
@@ -428,10 +453,10 @@ const CLOSING: Partial<Record<OrderEventKind, OrderState>> = {
 
 // The reserved id also survives a trip through an older peer that drops optional fields.
 export function workerConfirmation(e: OrderEvent): boolean {
-  return e.kind === 'confirm' && (!!e.worker || /^worker-confirm:(start|late):/.test(e.eventId));
+  return e.kind === 'confirm' && (!!e.worker || /^worker-confirm:(start|late|estimate):/.test(e.eventId));
 }
 
-export function workerEventId(kind: 'start' | 'late', assignment: string, id: string): string {
+export function workerEventId(kind: 'start' | 'late' | 'estimate', assignment: string, id: string): string {
   const key = crypto.createHash('sha256').update(JSON.stringify([assignment, id])).digest('hex');
   return 'worker-confirm:' + kind + ':' + key;
 }
@@ -472,7 +497,23 @@ export function workerProgress(block: OrderBlock) {
     late = events.find(e => e.kind === 'confirm' && e.worker === 'late' && e.assignment === assignment &&
       e.actor.conversationKey === key && Date.parse(e.at) >= from && Date.parse(e.at) <= closedAt);
   }
-  return { assignment, start, late, startUnreadable: !start && stripped };
+  const own = events.filter(e => e.assignment === assignment && e.actor.conversationKey === key &&
+    Date.parse(e.at) >= assignedAt && Date.parse(e.at) <= closedAt);
+  const handedIn = own.find(e => e.kind === 'handed-in');
+  const estimates = own.filter(e => validEstimate(e.estimateMinutes) && e.kind !== 'deliver' &&
+    (e.kind === 'reschedule' || e.kind === 'confirm') && (e.worker !== 'late' || e === late));
+  // Several submissions can have the same millisecond. Keep a known revision behind the first.
+  estimates.sort((a, b) => Number(!!a.revision) - Number(!!b.revision) || compareEvents(a, b));
+  return { assignment, start, late, handedIn, estimates, startUnreadable: !start && stripped };
+}
+
+/** The same assignment has one receipt, even across retries and machines. */
+export function receipt(block: OrderBlock, view: OrderView, machine: string, now: number, recordShown: boolean, run?: OrderRun): OrderEvent {
+  const { assignment } = workerProgress(block);
+  return { kind: 'handed-in', eventId: 'handed-in:' + crypto.createHash('sha256').update(assignment).digest('hex'),
+    assignment, at: new Date(now).toISOString(), originMachineId: machine, recordShown, run,
+    ...(recordShown ? { recordShownAt: new Date(now).toISOString() } : {}),
+    actor: { server: 'order-pass', conversationKey: view.assigneeKey, verified: false } };
 }
 
 export function replayOrder(block: OrderBlock): OrderView {
@@ -492,7 +533,7 @@ export function replayOrder(block: OrderBlock): OrderView {
     }
     if (closingEvent) continue;
     if (ev.kind === 'confirm' && !workerConfirmation(ev)) unconfirmed = false;
-    else if (ev.kind === 'reschedule' && ev.to) { dueAt = ev.to; moves++; }
+    else if (ev.kind === 'reschedule' && ev.to && ev.from !== ev.to) { dueAt = ev.to; moves++; }
     else if (ev.kind === 'reassign' && ev.to) assigneeKey = ev.to;
   }
   return {
@@ -514,7 +555,15 @@ export function mergeOrderCopies(copies: OrderBlock[]): OrderBlock {
   if (copies.length === 0) throw new Error('mergeOrderCopies: no copies');
   const [first] = copies;
   const seen = new Map<string, OrderEvent>();
-  for (const c of copies) for (const ev of c.history) if (!seen.has(ev.eventId)) seen.set(ev.eventId, ev);
+  for (const c of copies) for (const ev of c.history) {
+    const prior = seen.get(ev.eventId);
+    if (!prior) seen.set(ev.eventId, ev);
+    else if (ev.kind === 'handed-in' && prior.kind === 'handed-in') {
+      const first = compareEvents(ev, prior) < 0 ? ev : prior;
+      const shown = [ev.recordShownAt, prior.recordShownAt].filter((at): at is string => !!at).sort()[0];
+      seen.set(ev.eventId, shown ? { ...first, recordShown: true, recordShownAt: shown } : first);
+    }
+  }
   const rank = { pending: 0, 'gave-up': 1, sent: 2 } as const;
   let creationNotice = first.creationNotice;
   for (const c of copies) {
@@ -572,7 +621,7 @@ export function isDueSoon(block: OrderBlock, view: OrderView, nowMs: number): bo
 }
 
 function lastDateSetAt(block: OrderBlock, view: OrderView): number {
-  const res = [...block.history].sort(compareEvents).filter((e) => e.kind === 'reschedule' && e.to === view.dueAt);
+  const res = [...block.history].sort(compareEvents).filter((e) => e.kind === 'reschedule' && e.from !== e.to && e.to === view.dueAt);
   const at = res.length ? res[res.length - 1].at : block.createdAt;
   const t = Date.parse(at);
   return Number.isFinite(t) ? t : 0;
@@ -661,6 +710,7 @@ export function buildIssuerDigest(input: {
     for (const ev of block.history) {
       if (Date.parse(ev.at) < input.sinceMs) continue;
       if (!['deliver', 'withdraw', 'reassign', 'reschedule'].includes(ev.kind)) continue;
+      if (ev.kind === 'reschedule' && ev.from === ev.to) continue;
       const byIssuer = ev.actor.conversationKey === block.issuer.conversationKey;
       if (byIssuer || ev.actor.server) continue;
       // The assignee delivering or rescheduling its own order is its job, not news.
@@ -718,10 +768,12 @@ export function renderIssuerDigest(d: IssuerDigest, opts: { maxLines?: number; d
 }
 
 /** The ways to close an order, the reply that carries the result first. */
-export const closeOrderLine = (orderId: string): string => `When you begin, you may POST /orders/${orderId}/confirm with {"start":true}, optionally adding estimateMinutes, and the header X-Instar-Session-Id: $INSTAR_SESSION_ID. Close it with the letter that carries your result: add "closesOrder":"${orderId}" to that POST /messages/send to the session that gave the order. Or POST /orders/${orderId}/deliver {evidence} with the header "X-Instar-Session-Id: $INSTAR_SESSION_ID", which says who closed it, /reschedule {newTime, reason}, or ask its sender to withdraw it.`;
+export const closeOrderLine = (orderId: string, record?: string, ask = true): string =>
+  (ask ? `How many minutes of work is this for you? Say it before you begin. On your next progress letter add "orderId":"${orderId}","estimateMinutes":N. No extra call needed.\n${record ? record + '\n' : ''}To record a start, POST /orders/${orderId}/confirm {"start":true,"estimateMinutes":N} with X-Instar-Session-Id: $INSTAR_SESSION_ID. ` : '') +
+  `Close it with the letter that carries your result: add "closesOrder":"${orderId}" to that POST /messages/send to the session that gave the order. Or POST /orders/${orderId}/deliver {evidence} with the header "X-Instar-Session-Id: $INSTAR_SESSION_ID", which says who closed it, /reschedule {newTime, reason}, or ask its sender to withdraw it.`;
 
 /** The order message an assignee receives. Fixed template; never person-facing text. */
-export function renderAssigneeNotice(moment: 'created' | 'due-soon' | 'overdue' | 'pickup', block: OrderBlock, view: OrderView): string {
+export function renderAssigneeNotice(moment: 'created' | 'due-soon' | 'overdue' | 'pickup', block: OrderBlock, view: OrderView, record?: string): string {
   const head = {
     created: 'You have a new order.',
     'due-soon': 'An order you owe is due in 30 minutes.',
@@ -737,7 +789,7 @@ export function renderAssigneeNotice(moment: 'created' | 'due-soon' | 'overdue' 
   if (block.doneCheck) parts.push(`Done check: ${fenceUntrusted('order.doneCheck', block.doneCheck)}`);
   if (block.sourceMessageId) parts.push(`It belongs to a letter you were sent: GET /messages/${block.sourceMessageId}.`);
   if (block.body) parts.push(`Details: ${fenceUntrusted('order.body', block.body)}`);
-  parts.push(closeOrderLine(block.orderId));
+  parts.push(closeOrderLine(block.orderId, record, moment === 'created' && !workerProgress(block).handedIn?.recordShown && !workerProgress(block).estimates.length));
   return parts.join('\n');
 }
 
