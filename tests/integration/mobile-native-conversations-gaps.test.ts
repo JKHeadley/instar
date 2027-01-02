@@ -1160,13 +1160,14 @@ describe('review follow-ups — peer rows are re-validated, and pool browse cove
   it('a peer-only browse row carries no peer attachment data and a strict ISO time', async () => {
     const e = await setup();
     const key = (await signed(e, 'POST', '/mobile/conversations', { title: 'Plans', requestId: rid() })).body.conversationKey as string;
+    const here = (await signed(e, 'POST', `/mobile/chat/app/${key}`, { text: 'Which tree do we plant?', requestId: rid() })).body.eventId as string;
     const peer = express();
     peer.get('/mobile/chat/app/:key/messages', (_req, res) => {
       res.json({ messages: [
         { eventId: 'agent-ev-1', messageId: 'agent-msg-1', role: 'agent', text: 'here is the file', at: '2099-01-01T01:00:00+01:00', machineId: 'm_peer0', deliveryState: 'delivered',
           attachments: [{ attachmentId: '../../etc/passwd', sha256: 'x', size: -1, filename: '<script>', url: 'http://evil.example/' }, { junk: true }] },
         { eventId: 'agent-ev-2', messageId: 'agent-msg-2', role: 'agent', text: 'bad time', at: '0', machineId: 'm_peer0', deliveryState: 'delivered' },
-        { eventId: 'agent-ev-3', messageId: 'agent-msg-3', role: 'agent', text: 'odd state', at: '2099-01-02T00:00:00.000Z', machineId: 'm_peer0', deliveryState: '<b>' },
+        { eventId: 'agent-ev-3', messageId: 'agent-msg-3', role: 'agent', text: 'odd state', at: '2099-01-02T00:00:00.000Z', machineId: 'm_peer0', deliveryState: '<b>', reply: { eventId: here, preview: 'made up by the other machine' } },
       ], nextBefore: null });
     });
     const server = await listen(peer);
@@ -1180,6 +1181,8 @@ describe('review follow-ups — peer rows are re-validated, and pool browse cove
       expect(byText['here is the file'].filesOnOtherMachine).toBe(2);
       expect(JSON.stringify(r.body)).not.toContain('passwd');
       expect(byText['odd state'].deliveryState).toBe('unknown');
+      // The answered message is this machine's own record, and nothing here proves that the person chose it.
+      expect(byText['odd state'].reply).toMatchObject({ state: 'available', eventId: here, preview: 'Which tree do we plant?', verified: false });
     } finally { server.close(); }
   });
 
