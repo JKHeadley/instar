@@ -223,6 +223,19 @@ describe('machineCoherenceManifest — resolution semantics (§3.3, both sides)'
     expect(resolveFlagValue(pfl, view({ multiMachine: { pollFollowsLease: { enabled: false } } }))).toBe('off');
   });
 
+  it('classReview follows the rule of the sharing itself: shared unless switched off, in preview or not set up', () => {
+    const entry = COHERENCE_CRITICAL_FLAGS.find((e) => e.key === 'stateSync.classReview.enabled')!;
+    const value = (classReview?: Record<string, unknown>, developmentAgent = false) =>
+      resolveFlagValue(entry, view({ developmentAgent, multiMachine: { stateSync: classReview ? { classReview } : {} } }));
+    for (const dev of [false, true]) {
+      expect(value({}, dev)).toBe('live');
+      expect(value({ enabled: true, dryRun: false }, dev)).toBe('live');
+      expect(value({ enabled: true, dryRun: true }, dev)).toBe('dry-run');
+      expect(value({ enabled: false }, dev)).toBe('off');
+      expect(value(undefined, dev)).toBe('off');
+    }
+  });
+
   it('getByPath reads dotted paths and misses to undefined', () => {
     expect(getByPath({ a: { b: { c: 1 } } }, 'a.b.c')).toBe(1);
     expect(getByPath({ a: {} }, 'a.b.c')).toBeUndefined();
