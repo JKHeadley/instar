@@ -9,11 +9,11 @@ How the 1.x registry and the 2.0 purpose and rule book compare, rule by rule. A 
 
 | Item | Count |
 |---|---|
-| 1.x articles with a `**Rule.**` line | 113 in the registry; all 113 have a row below (92 at #2323, plus TCC from #2194, plus One Constitution, Two Books Aligned from #2708, plus The Person Decides; the Agent Does the Rest from #2734, plus Attributed Statements Trace to Their Source and No Feature May Require a Purchased Service, both from #2812, plus An Instar Agent Always Serves a Team from #3046, plus Security Fixes Keep the Experience Whole from the security program, plus Trust Is Earned by Work and Granted Only by the Person from #3219, plus At a Glance — Visuals Lead, Detail Waits for a Tap from #4573, plus The Owner Needs Only a Phone and a Face or Fingerprint from #4634, plus A Safeguard Must Leave a Benefit and Documents Stand on Their Own from #3473, plus Delight the User from #3486, plus Security Must Leave a Way Forward, The Owner Approves Security Trade-offs and The Owner Approves Metered API Spend from #4187, plus A Design Composes With Instar's Shipped and In-Progress Designs from #4148, plus Claims Carry Their Evidence and Its Limits and Deadlines Reflect the Work and the Wait from #4625, plus Every Warning Has a Path from #2826, plus Frontier Models Design and Review; Efficient Models Build from this change). |
-| 2.0 rule rows | 123 (numbers 1 to 123, each once, with instar-2 #189, #190, #191 and #192, and #200) |
+| 1.x articles with a `**Rule.**` line | 114 in the registry; all 114 have a row below (92 at #2323, plus TCC from #2194, plus One Constitution, Two Books Aligned from #2708, plus The Person Decides; the Agent Does the Rest from #2734, plus Attributed Statements Trace to Their Source and No Feature May Require a Purchased Service, both from #2812, plus An Instar Agent Always Serves a Team from #3046, plus Security Fixes Keep the Experience Whole from the security program, plus Trust Is Earned by Work and Granted Only by the Person from #3219, plus At a Glance — Visuals Lead, Detail Waits for a Tap from #4573, plus The Owner Needs Only a Phone and a Face or Fingerprint from #4634, plus A Safeguard Must Leave a Benefit and Documents Stand on Their Own from #3473, plus Delight the User from #3486, plus Security Must Leave a Way Forward, The Owner Approves Security Trade-offs and The Owner Approves Metered API Spend from #4187, plus A Design Composes With Instar's Shipped and In-Progress Designs from #4148, plus Claims Carry Their Evidence and Its Limits and Deadlines Reflect the Work and the Wait from #4625, plus Every Warning Has a Path from #2826, plus Frontier Models Design and Review; Efficient Models Build from #5252, plus A Smaller Context Never Costs Coherence from this change). |
+| 2.0 rule rows | 124 (numbers 1 to 123, and 132 with instar-2 #212, each once, with instar-2 #189, #190, #191 and #192, and #200) |
 | Purpose rules | 19, labelled Rule (Rule 5 is labelled Value, so it is not counted); 14 Values |
 
-Map result: **55 aligned, 41 differs, 17 1.x-only**, plus 25 rule rows 2.0-only and 13 purpose rules 2.0-only (6 partial).
+Map result: **56 aligned, 41 differs, 17 1.x-only**, plus 25 rule rows 2.0-only and 13 purpose rules 2.0-only (6 partial).
 
 Of the differs rows: 7 `CONFLICT`, 10 `CONFLICT?` (a conflict on one reading, unsure), 15 `1x-extra`, 3 `2.0-extra`, 2 `both-extra`, 4 `minor`.
 
@@ -198,6 +198,7 @@ Also #2323 itself (2026-10-23) is the header naming 2.0 as master. No purpose-do
 | 111 | Deadlines Reflect the Work and the Wait | NONE | 1.x-only | — | Nearest 2.0 is R23 and R97, which is adjacent only. No 2.0 rule on how an estimate is set or on recording a deadline that was too far out. Proposed as Rule 131 in open instar-2 #210. Not listed as a proposed amendment in the registry header. | — |
 | 112 | Every Warning Has a Path | NONE | 1.x-only | — | Proposed for 2.0 in open instar-2 #193, numbered 122 there; that number is taken on main by No Feature May Require a Purchased Service. | — |
 | 113 | Frontier Models Design and Review; Efficient Models Build | 124 (proposed) | 1.x-only | — | The 2.0 counterpart is still open: the current 2.0 main book ends at Rule 123. | — |
+| 114 | A Smaller Context Never Costs Coherence | 132 | aligned | — | The operator approved the text on 2026-11-21. Rule 132 (instar-2 #212) carries the same article word for word. | — |
 
 ## 6. 2.0 rule rows with no 1.x article
 

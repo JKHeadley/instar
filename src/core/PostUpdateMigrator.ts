@@ -3972,6 +3972,7 @@ export class PostUpdateMigrator {
     this.migrateSpecExperienceReview(result);
     this.migrateSpecExperienceReview(result, true);
     this.migrateSpecConformanceNotChecked(result);
+    this.migrateSpecSmallerContextQuestion(result);
     this.migrateRecordedDesignReview(result);
     this.migrateDesignRoundLimit(result);
     this.migrateRetireStaleReleaseReadinessEvalFailureAttention(result);
@@ -4154,25 +4155,38 @@ export class PostUpdateMigrator {
    * anchor, never over a customized, learned or externally linked copy.
    */
   private migrateSpecConformanceNotChecked(result: MigrationResult): void {
-    const marker = '<!-- INSTAR:CONFORMANCE_NOT_CHECKED -->';
+    this.insertSpecReviewBlock(result, 'spec-converge not-checked rule', 'conformanceNotChecked', 'CONFORMANCE_NOT_CHECKED',
+      ['checked: false', 'never as `ran (0 flags)`']);
+  }
+
+  /** Deliver the reviewer question of *A Smaller Context Never Costs Coherence* the same way. */
+  private migrateSpecSmallerContextQuestion(result: MigrationResult): void {
+    this.insertSpecReviewBlock(result, 'spec-converge smaller-context question', 'smallerContextQuestion', 'SMALLER_CONTEXT_QUESTION',
+      ['every one of the seven obligations']);
+  }
+
+  /** Insert one marked block of the bundled skill once, before the lessons-aware anchor. */
+  private insertSpecReviewBlock(result: MigrationResult, title: string, operation: string, name: string, mustContain: string[]): void {
+    const marker = `<!-- INSTAR:${name} -->`;
+    const end = `<!-- /INSTAR:${name} -->`;
     let block: string;
     try {
       const bundled = fs.readFileSync(path.join(__dirname, '..', '..', 'skills', 'spec-converge', 'SKILL.md'), 'utf8');
-      const blocks = bundled.match(/<!-- INSTAR:CONFORMANCE_NOT_CHECKED -->[\s\S]*?<!-- \/INSTAR:CONFORMANCE_NOT_CHECKED -->/g);
-      if (blocks?.length !== 1 || !blocks[0].includes('checked: false') || !blocks[0].includes('never as `ran (0 flags)`')) {
-        result.errors.push('spec-converge not-checked rule: bundled lens is missing or incomplete');
+      const blocks = bundled.match(new RegExp(`${marker}[\\s\\S]*?${end}`, 'g'));
+      if (blocks?.length !== 1 || !mustContain.every(text => blocks[0].includes(text))) {
+        result.errors.push(`${title}: bundled lens is missing or incomplete`);
         return;
       }
       block = blocks[0];
     } catch (err) {
       // @silent-fallback-ok: migration failure is returned explicitly in result.errors; no fallback lens is installed.
-      result.errors.push(`spec-converge not-checked rule: ${err instanceof Error ? err.message : String(err)}`);
+      result.errors.push(`${title}: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
-    this.patchSpecReviewCopies(result, 'spec-converge not-checked rule', 'conformanceNotChecked', current => {
+    this.patchSpecReviewCopies(result, title, operation, current => {
       const markers = current.split(marker).length - 1;
       if (markers === 1 && current.includes(block)) return current;
-      if (markers > 0 || current.includes('<!-- /INSTAR:CONFORMANCE_NOT_CHECKED -->')) return null;
+      if (markers > 0 || current.includes(end)) return null;
       const anchors = [...current.matchAll(/^\*\*The lessons-aware reviewer is not optional\*\*[^\n]*$/gm)];
       if (anchors.length !== 1) return null;
       const at = anchors[0].index!;

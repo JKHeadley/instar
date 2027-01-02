@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "areas": {
     "Building": {
-      "lastAuditedAt": "2026-12-25T20:15:00.000Z",
-      "auditRef": "docs/audits/frontier-design-review-family-audit-2026-12-25.json",
-      "auditSha256": "b159715e4495ecb7b57e604424e00475f8b6e5d7d6b6cc1d260b60a19dca0fa2",
-      "areaSha256": "1d6aaf84dc2696878dc94fd29633d22069da42b2e6903f1e10babbe7a1da9aa9",
+      "lastAuditedAt": "2026-12-26T18:58:00.000Z",
+      "auditRef": "docs/audits/smaller-context-family-audit-2026-12-26.json",
+      "auditSha256": "1f512854ab079115ab770189e0d1b2a5747bec0737041113eabc6f21515178a6",
+      "areaSha256": "c19c1ddeab1c5c78e60a2768f53a1ac637026068ebcbf87947852c9f487e9237",
       "refResolutionFloor": {
         "enforced": 34,
         "total": 40
@@ -52,10 +52,10 @@
       }
     },
     "The Substrate": {
-      "lastAuditedAt": "2026-12-12T10:16:12.000Z",
-      "auditRef": "docs/audits/ratified-provenance-and-deadlines-family-audit-2026-12-12.json",
-      "auditSha256": "e498af2dfb45b45716be02af573c902102da954cce5f41dc42167cef386b5c16",
-      "areaSha256": "9197930f6f6f929b58d1d638cedcdc4f4b2ab7958ac248aa020f33ebe0291d6f",
+      "lastAuditedAt": "2026-12-26T18:58:00.000Z",
+      "auditRef": "docs/audits/smaller-context-family-audit-2026-12-26.json",
+      "auditSha256": "1f512854ab079115ab770189e0d1b2a5747bec0737041113eabc6f21515178a6",
+      "areaSha256": "b0fc506b401b2ef0e890941cee06a428d15d60e5688b8e15771d96affede70ce",
       "refResolutionFloor": {
         "enforced": 16,
         "total": 26

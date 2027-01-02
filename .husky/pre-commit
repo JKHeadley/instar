@@ -16,6 +16,8 @@ set -e
 node scripts/check-private-view-links.mjs
 node scripts/check-repo-invariants.mjs
 npm run lint:parallel
+# A warning only: which listed places in this commit can make a session's context smaller.
+git diff --cached --no-ext-diff --no-color -U0 | node scripts/warn-context-reductions.mjs || true
 node scripts/lint-migration-consumer-completeness.js --staged
 
 # Report-Backed Converging Audit (docs/specs/CONVERGING-AUDIT-DEFAULT.md, Part B).
