@@ -11,7 +11,7 @@ import type { MessageAuthorship } from '../AspAuthorshipJoin.js';
 import type { SourceChannel } from './marker.js';
 
 export type RecordStrength = 'verified' | 'logged-unclassified' | 'identity-only';
-export type IneligibleReason = 'not-inbound' | 'unproven-provenance' | 'forwarded' | 'agent-authored' | 'identity-unverified' | 'not-this-person';
+export type IneligibleReason = 'not-inbound' | 'missing-provenance' | 'unproven-provenance' | 'forwarded' | 'agent-authored' | 'identity-unverified' | 'not-this-person';
 
 export type Eligibility =
   | { eligible: true; strength: RecordStrength; platformId: string }
@@ -64,15 +64,18 @@ export function checkEligibility(input: EligibilityInput): Eligibility {
   switch (input.channel) {
     case 'telegram': {
       if (row.fromUser !== true) return { eligible: false, reason: 'not-inbound' };
-      if (row.provenance !== 'user') return { eligible: false, reason: 'unproven-provenance' };
+      // Rows from before the mark existed: every refusal their other fields can prove still comes first.
+      const unmarked = !Object.hasOwn(row, 'provenance');
+      if (!unmarked && row.provenance !== 'user') return { eligible: false, reason: 'unproven-provenance' };
       // A message sent from the app has no `forwarded` field. Weaker, not refused.
       const fromApp = row.via === 'mobile-device' && row.forwarded === undefined;
-      if (!fromApp && row.forwarded !== false) return { eligible: false, reason: 'forwarded' };
+      if (unmarked ? row.forwarded === true : !fromApp && row.forwarded !== false) return { eligible: false, reason: 'forwarded' };
       if (input.authorship === 'agent-outbound' || input.authorship === 'agent-verified' || input.authorship === 'rejected') {
         return { eligible: false, reason: 'agent-authored' };
       }
       const checked = checkIdentity(input, row.telegramUserId);
       if ('eligible' in checked) return checked;
+      if (unmarked) return { eligible: false, reason: 'missing-provenance' };
       if (fromApp) return { eligible: true, strength: 'identity-only', platformId: checked.platformId };
       return {
         eligible: true,

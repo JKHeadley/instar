@@ -63,29 +63,6 @@ export function isInScope(filePath: string, options: ScopeOptions): boolean {
   return at >= 0 && parts[at + 1] === scope.projectMemorySegment && parts[at + 2] === 'memory';
 }
 
-/** Every text note in scope, for the audit. A missing path is simply not listed. */
-export function listScopeFiles(options: ScopeOptions, maxFiles = 5_000): string[] {
-  const scope = resolveScope(options);
-  const out = new Set<string>();
-  for (const file of scope.files) if (fs.existsSync(file) && fs.statSync(file).isFile()) out.add(file);
-  const walk = (dir: string) => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (out.size >= maxFiles) return;
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && /\.(md|mdc|txt)$/i.test(entry.name)) out.add(full);
-    }
-  };
-  for (const dir of scope.dirs) walk(dir);
-  return [...out];
-}
-
 /** Blanks instar's managed region of CLAUDE.md, which an agent neither wrote nor can be refused for. */
 export function withoutManagedRegion(filePath: string, text: string): string {
   if (path.basename(filePath) !== 'CLAUDE.md') return text;
