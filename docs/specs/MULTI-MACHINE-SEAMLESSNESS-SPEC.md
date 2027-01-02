@@ -265,7 +265,7 @@ source-of-truth or an export feed — never file-level copy.
   per interval, not every intermediate write). **Journal-kind discipline:** each new
   replicated store/record class is a NEW JournalKind whose retention + rate-cap entry
   ships in the same PR — and this governs EVERY new replicated kind in this spec (WS2
-  stores, WS4.1 ack records, WS4.3 claim leases, WS1.3 ownership/reconcile records,
+  stores, WS4.3 claim leases, WS1.3 ownership/reconcile records,
   WS1.4 autonomous-run ownership), all counted inside ONE aggregate replicated-journal
   budget (config-declared ceiling) with a test enforcing the budget across kinds.
   Sustained-failure breaker when a peer rejects repeatedly.
@@ -343,19 +343,12 @@ neutralization), never instructions.
   machines raising the same episode (e.g. each machine's tripwire for one pool-wide
   event) present as ONE item; the merge is read-only and per-machine budgets remain
   the write-side bound — the burst test drives N machines × budget and asserts the
-  merged view stays within the pool bound. **/ack is durable and machine-independent:**
-  the ack writes a replicated ack record (user intent survives the owner being dark);
-  the owning machine reconciles on return. The ack record BINDS the authenticated
-  OPERATOR principal that performed it (the same audience-bound assertion pattern as
-  WS4.4 — never a bare peer-authored record), is epoch-fenced and idempotent, and the
-  owner REVALIDATES that operator binding at reconcile before applying it. Reconcile
-  precedence: the owner's CURRENT item state wins — a stale resolve against an item
-  that has since escalated to HIGH/URGENT is rejected (and surfaced), never applied.
-  Ack replication is governed by the WS2 replicated-store mechanics (HLC ordering,
-  retention/rate-cap, the aggregate journal budget). Remote ack is a MUTATING mesh
-  verb with its own RBAC class (authenticated same-operator peer + receiver
-  revalidation); HIGH/URGENT items (split-brain demotion, guard tripwires) are never
-  remotely resolvable without operator-authenticated action.
+  merged view stays within the pool bound.
+  Status changes belong to the machine that holds the item. Done on the phone
+  uses the local PATCH. If that call cannot connect, the phone gets a failure
+  and can retry when the machine returns. A pool read never schedules a write.
+  During a mixed-version update the owner still rejects stale completions from
+  older peers for HIGH and URGENT items with HTTP 425.
 - **WS4.2 Idle vs broken machine empty-state (F7):** sessions view renders explicit
   per-machine states: "online — no active sessions" / "offline since <t>" /
   "unreachable (last seen <t>)". Mobile-responsive like the rest of the dashboard.

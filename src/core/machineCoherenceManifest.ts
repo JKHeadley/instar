@@ -328,7 +328,6 @@ export const COHERENCE_MANIFEST_EXCLUSIONS: CoherenceManifestExclusion[] = [
   { configPath: 'multiMachine.deferRoleRestartOnSelfLapse', reason: 'per-process restart timing after this machine\'s own fence trips; the fenced lease is the coherence authority, not this flag' },
   { configPath: 'multiMachine.seamlessness.ws3OneVoice', reason: 'per-machine speaker-election posture; the single-negotiator lease is the coherence authority, not this flag' },
   { configPath: 'multiMachine.writeAdmission.enabled', reason: 'per-machine write-admission gate (ships typed-refusal); a mixed pool degrades to the legacy standby-read-only boolean, not silent loss' },
-  { configPath: 'multiMachine.seamlessness.ws41DurableAck', reason: 'durable remote-ack: a non-participant degrades to today\'s in-memory ack, surfaced by its own route' },
   { configPath: 'multiMachine.accountFollowMe.enabled', reason: 'account/quota metadata projection; operator-mandate-gated per machine, not a silent guarantee' },
   { configPath: 'multiMachine.seamlessness.ws43RoleGuard', reason: 'spawn-boundary role re-check; a non-participant keeps today\'s behavior, raises its own deduped item' },
   { configPath: 'multiMachine.durableOwnership.enabled', reason: 'per-machine durable-ownership record; ownership placement has its own coherence surface' },

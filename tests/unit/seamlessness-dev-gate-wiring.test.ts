@@ -1,6 +1,6 @@
 /**
- * mm-pool-seamlessness-devgate (operator directive 2026-06-13, topic 13481): the 5
- * multiMachine.seamlessness coherence flags (ws3OneVoice, ws13Reconcile, ws41DurableAck,
+ * Remaining development gates for the
+ * multiMachine.seamlessness coherence flags (ws3OneVoice, ws13Reconcile,
  * ws43RoleGuard, ws43JournalLease) moved from hardcoded `false` in ConfigDefaults to the
  * developmentAgent gate — config OMITS them, the runtime resolves via resolveDevAgentGate
  * (flag-on-dev / dark-fleet), mirroring the ws44PoolLinks/ws44PoolCache precedent.
@@ -25,14 +25,12 @@ import { DEV_GATED_FEATURES, DARK_GATE_EXCLUSIONS } from '../../src/core/devGate
 const FLAGS = [
   'ws3OneVoice',
   'ws13Reconcile',
-  'ws41DurableAck',
   'ws43RoleGuard',
   'ws43JournalLease',
 ] as const;
 
 const srcDir = path.join(process.cwd(), 'src');
 const serverSrc = fs.readFileSync(path.join(srcDir, 'commands', 'server.ts'), 'utf-8');
-const routesSrc = fs.readFileSync(path.join(srcDir, 'server', 'routes.ts'), 'utf-8');
 const configDefaultsSrc = fs.readFileSync(path.join(srcDir, 'config', 'ConfigDefaults.ts'), 'utf-8');
 
 describe('seamlessness dev-gate — A. resolution (live-on-dev / dark-fleet)', () => {
@@ -96,11 +94,6 @@ describe('seamlessness dev-gate — B. no-missed-consumer (every read routes thr
     expect(serverSrc).toMatch(/dryRun:\s*\(\)\s*=>\s*ws13Cfg\(\)\.ws13DryRun !== false/);
   });
 
-  it('ws41DurableAck — routes.ts ws41DurableAckEnabled reads through resolveDevAgentGate(..., ctx.config)', () => {
-    expect(routesSrc).toMatch(/resolveDevAgentGate\(\s*\(\(ctx\.config[\s\S]{0,160}?\)\.ws41DurableAck,\s*ctx\.config/);
-    expect(routesSrc).not.toMatch(/\.ws41DurableAck === true;/);
-  });
-
   it('ws43RoleGuard — scheduler.setRoleGuard enabled reads through resolveDevAgentGate', () => {
     expect(serverSrc).toMatch(/resolveDevAgentGate\(config\.multiMachine\?\.seamlessness\?\.ws43RoleGuard,\s*config\)/);
     expect(serverSrc).not.toMatch(/enabled:\s*config\.multiMachine\?\.seamlessness\?\.ws43RoleGuard === true/);
@@ -126,7 +119,7 @@ describe('seamlessness dev-gate — B. no-missed-consumer (every read routes thr
 });
 
 describe('seamlessness dev-gate — registry coherence', () => {
-  it('all 5 flags are registered in DEV_GATED_FEATURES by configPath', () => {
+  it('all remaining flags are registered in DEV_GATED_FEATURES by configPath', () => {
     for (const f of FLAGS) {
       const entry = DEV_GATED_FEATURES.find((e) => e.configPath === `multiMachine.seamlessness.${f}`);
       expect(entry, `${f} registered in DEV_GATED_FEATURES`).toBeDefined();
@@ -134,7 +127,7 @@ describe('seamlessness dev-gate — registry coherence', () => {
     }
   });
 
-  it('none of the 5 flags are in DARK_GATE_EXCLUSIONS (they are dev-gated, not dark-for-everyone)', () => {
+  it('none of the remaining flags are in DARK_GATE_EXCLUSIONS (they are dev-gated, not dark-for-everyone)', () => {
     for (const f of FLAGS) {
       const excl = DARK_GATE_EXCLUSIONS.find((e) => e.configPath === `multiMachine.seamlessness.${f}`);
       expect(excl, `${f} NOT in DARK_GATE_EXCLUSIONS`).toBeUndefined();
