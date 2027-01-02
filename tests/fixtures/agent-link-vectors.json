@@ -129,6 +129,16 @@
     "ref": "tr-0123456789ab-ABC123",
     "comment": null
    }
+  },
+  {
+   "name": "one needs request",
+   "fragment": "v=1&i=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&t=needs&r=0123456789abcdef0123456789abcdef",
+   "parsed": {
+    "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "target": "needs",
+    "ref": "0123456789abcdef0123456789abcdef",
+    "comment": null
+   }
   }
  ],
  "reject": [
@@ -291,6 +301,34 @@
   {
    "name": "an approval request with a comment",
    "fragment": "v=1&i=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&t=trust&r=tr-0123456789ab-ABC123&c=p1:12345678-1234-1234-1234-123456789abc"
+  },
+  {
+   "name": "needs missing ref",
+   "fragment": "v=1&i=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&t=needs"
+  },
+  {
+   "name": "needs 31 digits",
+   "fragment": "v=1&i=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&t=needs&r=0123456789abcdef0123456789abcde"
+  },
+  {
+   "name": "needs 33 digits",
+   "fragment": "v=1&i=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&t=needs&r=0123456789abcdef0123456789abcdef0"
+  },
+  {
+   "name": "needs uppercase",
+   "fragment": "v=1&i=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&t=needs&r=0123456789ABCDEF0123456789ABCDEF"
+  },
+  {
+   "name": "needs nonhex",
+   "fragment": "v=1&i=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&t=needs&r=0123456789abcdef0123456789abcdeg"
+  },
+  {
+   "name": "needs comment",
+   "fragment": "v=1&i=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&t=needs&r=0123456789abcdef0123456789abcdef&c=p:12345678-1234-1234-1234-123456789abc"
+  },
+  {
+   "name": "needs duplicate ref",
+   "fragment": "v=1&i=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&t=needs&r=0123456789abcdef0123456789abcdef&r=0123456789abcdef0123456789abcdef"
   }
  ]
 }
