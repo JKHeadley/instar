@@ -17,6 +17,7 @@ import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { phoneLabel } from './linkedDashboard.js';
 import { BoundSecretStore, activeOwnerPhone, signedHost, verifyPresenceSignature } from './mobileConsoleTicket.js';
 import { approveAnswer, isPairingApproveEnabled, personFields, type MobilePairingService } from './mobilePairingRoutes.js';
+import { readAppClient } from '../core/appClient.js';
 
 export const PAIRING_APPROVE_VERSION = 'instar-pairing-approve-v1';
 
@@ -154,7 +155,8 @@ export function mountPairingApprovalDeviceRoutes(router: Router, svc: MobilePair
     const d = waitingRow(id);
     if (!d) { ended(res, approver, id); return; }
     if (!proven(req, res, approver, 'approve', d)) return;
-    const outcome = svc.approvePending(id, 'owner-phone', { approvedBy: approver });
+    const approvedWith = readAppClient(req.body);
+    const outcome = svc.approvePending(id, 'owner-phone', { approvedBy: approver, ...(approvedWith ? { approvedWith } : {}) });
     if (outcome === 'approved') svc.tellOwnerPhoneApproved(approver, d);
     approveAnswer(res, outcome, id);
   });

@@ -61,6 +61,7 @@ import { isTeamSwitchSetting, type TeamSwitchSetting } from '../core/TeamSwitche
 import { isNewAccountKind, type NewAccountKind } from '../core/newSubscriptionAccountId.js';
 import { keyHashOf, parseDevicePublicKey } from '../core/MobileDeviceKeys.js';
 import { arrivedLocallyUnforwarded, trustAnswerStatus, type MobileTrustPort } from './mobileTrustApproval.js';
+import { readAppClient, type AppClient } from '../core/appClient.js';
 
 export const MOBILE_PERMISSIONS_SCHEMA_VERSION = 1;
 export const PERMISSION_ACTION_VERSION = 'instar-permission-action-v1';
@@ -491,7 +492,7 @@ export class ActionChallengeStore {
 // ── audit ─────────────────────────────────────────────────────────────────────
 
 export type PermissionAuditEvent = 'github-approval' | 'project-tap' | 'trust-approved' | 'trust-declined' | 'trust-acceptance' | 'trust-withdrawn' | 'work-card-tap' | 'work-card-created' | 'work-card-replayed' | 'group-project-confirmed' | 'account-sign-in' | 'account-add' | 'team-changed' | 'challenge' | 'approved' | 'declined' | 'feature-set' | 'secret-requested' | 'secret-cancelled' | 'session-action' | 'endorsed' | 'endorsement-refused' | 'refused';
-export interface PermissionAuditRow { at: string; event: PermissionAuditEvent; deviceId: string | null; route?: string; personId?: string | null; action?: string; target?: string; requestKey?: string; value?: string; reason?: string; status?: number; proof?: 'device' }
+export interface PermissionAuditRow { at: string; event: PermissionAuditEvent; deviceId: string | null; route?: string; personId?: string | null; action?: string; target?: string; requestKey?: string; value?: string; reason?: string; status?: number; proof?: 'device'; client?: AppClient }
 
 /** Metadata-only trail of every phone permission write (never a decline text, never a secret). A record, not a gate. */
 export class PermissionActionAudit {
@@ -1083,13 +1084,13 @@ export function mountMobilePermissionsRoutes(router: Router, deps: MobilePermiss
   };
   const proven = (req: Request, res: Response, g: { deviceId: string; personId: string | null; host: string; presenceKey: string; svc?: MobilePairingService }, action: PermissionAction): boolean => provenDetail(req, res, g, action) !== null;
 
-  const finish = (res: Response, event: PermissionAuditEvent, action: PermissionAction, g: { deviceId: string; personId: string | null }, r: ActionResult, by: 'presence' | 'device' = 'presence'): void => {
+  const finish = (res: Response, event: PermissionAuditEvent, action: PermissionAction, g: { deviceId: string; personId: string | null }, r: ActionResult, by: 'presence' | 'device' = 'presence', client?: AppClient): void => {
     const ok = r.status >= 200 && r.status < 300;
     // A request's signed target is `new`; its one-way key ties the row to the request it made.
     const madeKey = rec(r.body).key;
     // The action kind only: a target can name a secret path.
     if (ok) featureEvidence.record('mobilePairing.permissionActions', { kind: 'fired', reason: event, context: { action: action.kind } });
-    audit.record({ event: ok ? event : 'refused', deviceId: g.deviceId, personId: g.personId, action: action.kind, target: action.target, ...(by === 'device' ? { proof: by } : {}), ...(action.kind === 'request-secret' && typeof madeKey === 'string' ? { requestKey: madeKey } : {}), ...(action.kind === 'set-feature' ? { value: action.value } : {}), status: r.status, ...(ok ? {} : { reason: errorCode(r.body) }) });
+    audit.record({ event: ok ? event : 'refused', deviceId: g.deviceId, personId: g.personId, action: action.kind, target: action.target, ...(by === 'device' ? { proof: by } : {}), ...(action.kind === 'request-secret' && typeof madeKey === 'string' ? { requestKey: madeKey } : {}), ...(action.kind === 'set-feature' ? { value: action.value } : {}), ...(ok && client ? { client } : {}), status: r.status, ...(ok ? {} : { reason: errorCode(r.body) }) });
     res.status(r.status).json(r.body);
   };
 
@@ -1370,14 +1371,15 @@ export function mountMobilePermissionsRoutes(router: Router, deps: MobilePermiss
     const proof = provenDetail(req, res, g, built.action);
     if (!proof) return;
     const a = built.action as Extract<PermissionAction, { kind: 'github-approval' }>;
+    const client = readAppClient(req.body);
     const stored = githubHeads.get(proof.ref);
     githubHeads.delete(proof.ref);
     if (!stored) {
-      finish(res, 'github-approval', a, g, { status: 409, body: { error: 'challenge-expired', detail: 'That approval timed out. Tap Approve again.' } });
+      finish(res, 'github-approval', a, g, { status: 409, body: { error: 'challenge-expired', detail: 'That approval timed out. Tap Approve again.' } }, 'presence', client);
       return;
     }
     if (stored.headSha !== b.headSha) {
-      finish(res, 'github-approval', a, g, { status: 409, body: { error: 'head-changed', detail: 'The version you approved is not the one you were shown. Look again and approve the version on screen.' } });
+      finish(res, 'github-approval', a, g, { status: 409, body: { error: 'head-changed', detail: 'The version you approved is not the one you were shown. Look again and approve the version on screen.' } }, 'presence', client);
       return;
     }
     let r: ActionResult;
@@ -1388,7 +1390,7 @@ export function mountMobilePermissionsRoutes(router: Router, deps: MobilePermiss
       report('MobilePermissions.githubApproval', 'a phone GitHub approval runs', 'the phone is told to check GitHub', err);
       r = { status: 500, body: { error: 'approval-failed', detail: 'The approval did not finish. Check on GitHub before trying again.' } };
     }
-    finish(res, 'github-approval', a, g, r);
+    finish(res, 'github-approval', a, g, r, 'presence', client);
   });
 
   // The result of an approval that answered 202 (or the latest for this PR). Read-only.

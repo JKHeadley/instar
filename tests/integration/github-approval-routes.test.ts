@@ -102,6 +102,21 @@ describe('POST /mobile/github/approvals/:pr/approve', () => {
     expect(rows.find((x) => x.event === 'github-approval')).toMatchObject({ deviceId: owner.id, action: 'github-approval', target: '3478', status: 200 });
   });
 
+  it('the record of an accepted approval carries the app version the phone reported, a refused one never', async () => {
+    const c = setup();
+    const owner = c.pair();
+    const appClient = { platform: 'ios', version: '1.5.0', build: '601' };
+    const ch = await send(c.app, owner, '/mobile/permissions/challenge', { action: 'github-approval', target: '3478', headSha: HEAD });
+    const moved = await send(c.app, owner, ROUTE, { headSha: NEWER, challenge: ch.body.challenge, presenceSig: sig(owner, ch.body.challenge, 'github-approval 3478'), appClient });
+    expect(moved.body.error).toBe('head-changed');
+    const next = await send(c.app, owner, '/mobile/permissions/challenge', { action: 'github-approval', target: '3478', headSha: HEAD });
+    const ok = await send(c.app, owner, ROUTE, { headSha: HEAD, challenge: next.body.challenge, presenceSig: sig(owner, next.body.challenge, 'github-approval 3478'), appClient });
+    expect(ok.status).toBe(200);
+    const rows = fs.readFileSync(path.join(c.dir, 'state', 'mobile-permission-actions.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(rows.find((x) => x.event === 'github-approval')).toMatchObject({ status: 200, client: appClient });
+    expect(rows.filter((x) => x.event === 'refused').map((x) => 'client' in x)).toEqual([false]);
+  });
+
   it('the challenge needs the head and is refused before Face ID when the head moved', async () => {
     const c = setup({ live: { head: NEWER } });
     const owner = c.pair();

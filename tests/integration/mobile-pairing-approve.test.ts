@@ -504,3 +504,143 @@ describe('the code path is intact', () => {
     expect((await signed(ctx.app, w.dev, w.deviceId, 'GET', '/mobile/device')).body.status).toBe('expired');
   });
 });
+
+describe('app version at enrollment and approval (S2560)', () => {
+  async function redeemWith(ctx: Ctx, redeemExtra: Record<string, unknown> = {}) {
+    const m = await bearer(request(ctx.app).post('/mobile/pairing-codes')).send({ label: 'mine' });
+    expect(m.status).toBe(200);
+    const dev = makeDevice();
+    const r = await request(ctx.app).post('/mobile/pairing-codes/redeem').set('Host', HOST)
+      .send({ code: m.body.code, deviceName: 'Test Phone', devicePublicKey: dev.publicKey, ...redeemExtra });
+    expect(r.status).toBe(200);
+    return { dev, deviceId: r.body.deviceId as string, redeem: r };
+  }
+
+  it('enrollment and approval without appClient keep record and answer as today, and PIN or chat approval writes nothing', async () => {
+    const ctx = setup();
+    const approver = await ownerPhone(ctx);
+    const w = await waiting(ctx);
+    const fp = ctx.svc.devices.get(w.deviceId)!.fingerprint!;
+    const a = await signed(ctx.app, approver.dev, approver.deviceId, 'POST', `/mobile/pairing-requests/${w.deviceId}/approve`, await faceId(ctx, approver, w.deviceId, 'approve', fp));
+    expect(a.status).toBe(200);
+    expect(a.body).toEqual({ status: 'active', deviceId: w.deviceId });
+    const row = ctx.svc.devices.get(w.deviceId)!;
+    expect('enrolledWith' in row).toBe(false);
+    expect('approvedWith' in row).toBe(false);
+
+    const ctxPin = setup();
+    const wPin = await waiting(ctxPin);
+    expect((await operator(request(ctxPin.app).post(`/mobile/pairing-approvals/${wPin.deviceId}/approve`)).send({ appClient: { platform: 'ios', version: '1.2.3', build: '401' } })).status).toBe(200);
+    expect('approvedWith' in ctxPin.svc.devices.get(wPin.deviceId)!).toBe(false);
+
+    const ctxTg = setup({ telegramOwner: true });
+    const wTg = await waiting(ctxTg);
+    expect(ctxTg.svc.approveByNonce(ctxTg.dms[0]!.decline.slice(5))).toBe('approved');
+    expect('approvedWith' in ctxTg.svc.devices.get(wTg.deviceId)!).toBe(false);
+  });
+
+  it('enrolled with one build and approved by a phone with another keeps each on its own side after reopening the registry', async () => {
+    const ctx = setup();
+    const approver = await ownerPhone(ctx);
+    const w = await redeemWith(ctx, { appClient: { platform: 'macos', version: '1.2.3', build: '401' } });
+    const pending = ctx.svc.devices.get(w.deviceId)!;
+    expect(pending.enrolledWith).toEqual({ platform: 'macos', version: '1.2.3', build: '401' });
+    expect(pending.approvedWith).toBeUndefined();
+
+    const beforeList = await bearer(request(ctx.app).get('/mobile/devices'));
+    const beforeItem = (beforeList.body.devices as Array<Record<string, unknown>>).find((d) => d.id === w.deviceId)!;
+    expect(beforeItem.enrolledWith).toBeUndefined();
+
+    const proof = await faceId(ctx, approver, w.deviceId, 'approve', pending.fingerprint!);
+    const a = await signed(ctx.app, approver.dev, approver.deviceId, 'POST', `/mobile/pairing-requests/${w.deviceId}/approve`, {
+      ...proof,
+      appClient: { platform: 'ios', version: '1.2.4', build: '402' },
+    });
+    expect(a.status).toBe(200);
+    expect(ctx.svc.devices.get(w.deviceId)).toMatchObject({
+      status: 'active',
+      approvedBy: approver.deviceId,
+      enrolledWith: { platform: 'macos', version: '1.2.3', build: '401' },
+      approvedWith: { platform: 'ios', version: '1.2.4', build: '402' },
+    });
+    expect(ctx.svc.devices.get(approver.deviceId)!.approvedWith).toBeUndefined();
+
+    const list = await bearer(request(ctx.app).get('/mobile/devices'));
+    const item = (list.body.devices as Array<Record<string, unknown>>).find((d) => d.id === w.deviceId)!;
+    expect(item.enrolledWith).toEqual({ platform: 'macos', version: '1.2.3', build: '401' });
+    expect(item.approvedWith).toEqual({ platform: 'ios', version: '1.2.4', build: '402' });
+
+    const reopened = new MobilePairingService(ctx.svc.deps);
+    services.push(reopened);
+    expect(reopened.devices.get(w.deviceId)).toMatchObject({
+      enrolledWith: { platform: 'macos', version: '1.2.3', build: '401' },
+      approvedWith: { platform: 'ios', version: '1.2.4', build: '402' },
+    });
+  });
+
+  it('a repeated approval with another version leaves the first one intact', async () => {
+    const ctx = setup();
+    const approver = await ownerPhone(ctx);
+    const w = await redeemWith(ctx, { appClient: { platform: 'ios', version: '1.3.0', build: '410' } });
+    const fp = ctx.svc.devices.get(w.deviceId)!.fingerprint!;
+    const proof = await faceId(ctx, approver, w.deviceId, 'approve', fp);
+    expect((await signed(ctx.app, approver.dev, approver.deviceId, 'POST', `/mobile/pairing-requests/${w.deviceId}/approve`, {
+      ...proof,
+      appClient: { platform: 'ios', version: '1.3.1', build: '411' },
+    })).status).toBe(200);
+
+    const again = await signed(ctx.app, approver.dev, approver.deviceId, 'POST', `/mobile/pairing-requests/${w.deviceId}/approve`, {
+      ...proof,
+      appClient: { platform: 'ios', version: '9.9.9', build: '999' },
+    });
+    expect(again.status).toBe(409);
+    expect(again.body.error).toBe('pairing-ended');
+
+    ctx.svc.devices.applyConfirm(w.deviceId, {
+      ok: true,
+      approvedVia: 'owner-phone',
+      approvedBy: 'other-phone',
+      approvedWith: { platform: 'macos', version: '8.8.8', build: '888' },
+    });
+    expect(ctx.svc.devices.get(w.deviceId)).toMatchObject({
+      enrolledWith: { platform: 'ios', version: '1.3.0', build: '410' },
+      approvedWith: { platform: 'ios', version: '1.3.1', build: '411' },
+    });
+  });
+
+  it('malformed appClient fields give the same status and answer as without them and store nothing', async () => {
+    const ctx = setup();
+    const approver = await ownerPhone(ctx);
+    const w = await redeemWith(ctx, { appClient: { platform: 'android', version: 'v1.2', build: '1.2.3.4' } });
+    expect('enrolledWith' in ctx.svc.devices.get(w.deviceId)!).toBe(false);
+
+    const fp = ctx.svc.devices.get(w.deviceId)!.fingerprint!;
+    const proof = await faceId(ctx, approver, w.deviceId, 'approve', fp);
+    const a = await signed(ctx.app, approver.dev, approver.deviceId, 'POST', `/mobile/pairing-requests/${w.deviceId}/approve`, {
+      ...proof,
+      appClient: ['ios'],
+    });
+    expect(a.status).toBe(200);
+    expect(a.body).toEqual({ status: 'active', deviceId: w.deviceId });
+    expect('approvedWith' in ctx.svc.devices.get(w.deviceId)!).toBe(false);
+  });
+
+  it('a valid appClient with a wrong signature is refused as today and stores nothing', async () => {
+    const ctx = setup();
+    const approver = await ownerPhone(ctx);
+    const w = await waiting(ctx);
+    const fp = ctx.svc.devices.get(w.deviceId)!.fingerprint!;
+    const proof = await faceId(ctx, approver, w.deviceId, 'approve', fp);
+    const wrongSig = approver.dev.sign(pairingApproveMessage(approver.deviceId, HOST, proof.challenge, pairingApproveLine('approve', w.deviceId, fp)));
+    const bad = await signed(ctx.app, approver.dev, approver.deviceId, 'POST', `/mobile/pairing-requests/${w.deviceId}/approve`, {
+      challenge: proof.challenge,
+      presenceSig: wrongSig,
+      appClient: { platform: 'ios', version: '1.3.2', build: '412' },
+    });
+    expect(bad.status).toBe(401);
+    expect(bad.body.error).toBe('presence-invalid');
+    const row = ctx.svc.devices.get(w.deviceId)!;
+    expect(row.status).toBe('pending');
+    expect('approvedWith' in row).toBe(false);
+  });
+});

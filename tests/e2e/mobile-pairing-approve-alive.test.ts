@@ -169,4 +169,54 @@ describe('Approve instead of a code — production wiring', () => {
     expect([200, 401]).toContain(r.status);
     expect(mp.devices.get(w.deviceId)!.status).toBe('pending');
   });
+
+  it('records enrolledWith and approvedWith on the started server and reads them back from the device list', async () => {
+    const { app, mp } = await boot();
+    const m1 = await auth(request(app).post('/mobile/pairing-codes')).send({});
+    expect(m1.status).toBe(200);
+    const dev1 = makeDevice();
+    const r1 = await request(app).post('/mobile/pairing-codes/redeem').set('Host', HOST)
+      .send({ code: m1.body.code, deviceName: 'First Test Phone', devicePublicKey: dev1.publicKey, appClient: { platform: 'ios', version: '1.4.0', build: '501' } });
+    expect(r1.status).toBe(200);
+    const firstId = r1.body.deviceId as string;
+
+    const unlock = await request(app).post('/dashboard/unlock').send({ pin: PIN });
+    expect(unlock.status).toBe(200);
+    const pinApprove = await auth(request(app).post(`/mobile/pairing-approvals/${firstId}/approve`))
+      .set('X-Instar-Operator-Session', unlock.body.operatorSessionToken).send({});
+    expect(pinApprove.status).toBe(200);
+
+    const list1 = await auth(request(app).get('/mobile/devices'));
+    expect(list1.status).toBe(200);
+    const row1 = (list1.body.devices as Array<Record<string, unknown>>).find((d) => d.id === firstId);
+    expect(row1?.enrolledWith).toEqual({ platform: 'ios', version: '1.4.0', build: '501' });
+    expect(row1?.approvedWith).toBeUndefined();
+
+    const presence = makeDevice();
+    expect(markApproverForTest(mp, firstId, presence.publicKey)).toBe('set');
+    const m2 = await auth(request(app).post('/mobile/pairing-codes')).send({});
+    expect(m2.status).toBe(200);
+    const dev2 = makeDevice();
+    const r2 = await request(app).post('/mobile/pairing-codes/redeem').set('Host', HOST)
+      .send({ code: m2.body.code, deviceName: 'Second Test Mac', devicePublicKey: dev2.publicKey, appClient: { platform: 'macos', version: '1.4.1', build: '502' } });
+    expect(r2.status).toBe(200);
+    const secondId = r2.body.deviceId as string;
+    const fp2 = mp.devices.get(secondId)!.fingerprint!;
+
+    const ch = await send(app, dev1, firstId, 'POST', `/mobile/pairing-requests/${secondId}/challenge`, { action: 'approve' });
+    expect(ch.status).toBe(200);
+    const presenceSig = presence.sign(pairingApproveMessage(firstId, HOST, ch.body.challenge, pairingApproveLine('approve', secondId, fp2)));
+    const ap = await send(app, dev1, firstId, 'POST', `/mobile/pairing-requests/${secondId}/approve`, {
+      challenge: ch.body.challenge,
+      presenceSig,
+      appClient: { platform: 'ios', version: '1.4.2', build: '503' },
+    });
+    expect(ap.status).toBe(200);
+
+    const list2 = await auth(request(app).get('/mobile/devices'));
+    expect(list2.status).toBe(200);
+    const row2 = (list2.body.devices as Array<Record<string, unknown>>).find((d) => d.id === secondId);
+    expect(row2?.enrolledWith).toEqual({ platform: 'macos', version: '1.4.1', build: '502' });
+    expect(row2?.approvedWith).toEqual({ platform: 'ios', version: '1.4.2', build: '503' });
+  });
 });
