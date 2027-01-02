@@ -205,6 +205,18 @@ export function isNeverServed(relativePath: string): boolean {
 
 // ── Path validation (6-layer defense) ────────────────────────────────
 
+/** A path the way the folder lists write it: normalized, with `/`, without one at the end. `.` is the whole project. */
+function asListed(p: string): string {
+  const n = path.normalize(p).split(path.sep).join('/');
+  return n.length > 1 && n.endsWith('/') ? n.slice(0, -1) : n;
+}
+
+/** Is this project-relative path one of the allowed folders, or inside one (whole segments only)? */
+function isInAllowedFolder(relativePath: string, config: FileViewerConfig): boolean {
+  const asked = asListed(relativePath);
+  return config.allowedPaths.map(asListed).some((a) => a === '.' || asked === a || asked.startsWith(a + '/'));
+}
+
 interface PathValidationResult {
   valid: boolean;
   error?: string;
@@ -247,6 +259,11 @@ export function checkRelativePathAllowed(
   requestedPath: string,
   config: FileViewerConfig,
 ): { ok: true; normalized: string } | { ok: false; error: string; status: number } {
+  // Windows reserves `:` in file names, so no ordinary project path holds one there. Elsewhere it is a letter.
+  if (path.sep === '\\' && requestedPath.includes(':')) {
+    return { ok: false, error: 'Paths with a colon are not allowed', status: 403 };
+  }
+
   // Layer 1: Normalize
   const normalized = path.normalize(requestedPath);
 
@@ -267,18 +284,7 @@ export function checkRelativePathAllowed(
   }
 
   // Layer 4: Check against allowedPaths
-  // Strip trailing slashes for comparison — path.normalize() may or may not
-  // preserve them depending on Node version, causing false 403s.
-  const stripTrailing = (p: string) => p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p;
-  const normalizedClean = stripTrailing(normalized);
-  const allowed = config.allowedPaths.some(ap => {
-    const normalizedAllowed = stripTrailing(path.normalize(ap));
-    // '.' means project root — allow everything within the project
-    if (normalizedAllowed === '.') return true;
-    return normalizedClean === normalizedAllowed ||
-           normalizedClean.startsWith(normalizedAllowed + '/');
-  });
-  if (!allowed) {
+  if (!isInAllowedFolder(normalized, config)) {
     return { ok: false, error: 'Path not in allowed directories', status: 403 };
   }
   return { ok: true, normalized };
@@ -310,16 +316,7 @@ async function validatePath(
     }
     // 5d: Post-dereference re-check against allowedPaths
     const relativAfterResolve = path.relative(realProjectDir, realPath);
-    const allowedAfterResolve = config.allowedPaths.some(ap => {
-      const normalizedAllowed = path.normalize(ap);
-      // '.' means project root — allow everything within the project
-      if (normalizedAllowed === '.' || normalizedAllowed === './') return true;
-      return relativAfterResolve === normalizedAllowed.replace(/\/$/, '') ||
-             relativAfterResolve.startsWith(normalizedAllowed.endsWith('/') ? normalizedAllowed : normalizedAllowed + '/') ||
-             // Handle exact match with the allowed path itself (e.g. listing .claude/)
-             (normalizedAllowed.replace(/\/$/, '') === relativAfterResolve);
-    });
-    if (!allowedAfterResolve) {
+    if (!isInAllowedFolder(relativAfterResolve, config)) {
       return { valid: false, error: 'Resolved path not in allowed directories', status: 403 };
     }
     // Layer 5e: Never-served deny against the FULLY-RESOLVED project-relative
@@ -485,8 +482,8 @@ export interface FileSearchResult {
 function searchRoots(config: FileViewerConfig): string[] {
   const roots = new Set<string>();
   for (const ap of config.allowedPaths) {
-    const n = path.normalize(ap).replace(/\/$/, '');
-    if (n === '.' || n === '') return [''];
+    const n = asListed(ap);
+    if (n === '.') return [''];
     if (path.isAbsolute(n) || n.includes('..')) continue;
     roots.add(n);
   }
@@ -771,10 +768,7 @@ export function createFileRoutes(options: { config: InstarConfig; liveConfig?: {
     // If no path specified, return the root allowed directories
     if (!requestedPath) {
       // If allowedPaths includes './' (project root), list the project directory directly
-      const hasProjectRoot = config.allowedPaths.some(ap => {
-        const normalized = path.normalize(ap).replace(/\/$/, '');
-        return normalized === '.';
-      });
+      const hasProjectRoot = config.allowedPaths.some(ap => asListed(ap) === '.');
 
       if (hasProjectRoot) {
         // List the project root directory contents directly
@@ -808,7 +802,7 @@ export function createFileRoutes(options: { config: InstarConfig; liveConfig?: {
 
       const roots: Array<{ name: string; type: string }> = [];
       for (const ap of config.allowedPaths) {
-        const normalizedAp = path.normalize(ap).replace(/\/$/, '');
+        const normalizedAp = asListed(ap);
         const absPath = path.resolve(projectDir, normalizedAp);
         try {
           const stat = await fs.promises.lstat(absPath);

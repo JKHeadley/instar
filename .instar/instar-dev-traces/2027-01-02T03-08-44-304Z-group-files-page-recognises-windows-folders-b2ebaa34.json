@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-files-page-recognises-windows-folders",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-02T03:08:44.304Z",
+  "artifactPath": "upgrades/side-effects/group-files-page-recognises-windows-folders.md",
+  "artifactSha256": "df4ec1b2c1903a6de060877ce26cbe02b7d6bd74726650467459977ca6472acb",
+  "coveredFiles": [
+    "src/server/fileRoutes.ts",
+    "tests/e2e/files-never-serve-key-material-alive.test.ts",
+    "tests/helpers/windowsPaths.ts",
+    "tests/unit/fileRoutes-link-allowed-paths.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two small functions in one file replace five spellings, with no new route, setting or stored form. A revert takes them away.",
+  "eli16Path": "upgrades/side-effects/files-page-recognises-windows-folders.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-files-page-recognises-windows-folders.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cb93b5ce9ef55994914c897e9c2e6dedf79a3c8cb116019a30f7484c57e15b68",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T03:08:44.592Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
