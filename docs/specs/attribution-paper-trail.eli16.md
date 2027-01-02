@@ -19,7 +19,7 @@ The second is always allowed, so an honest agent can never get stuck. What is no
 
 - **When a note or rule is saved.** The agent's attempt to save is checked first, on both Claude and Codex. If it credits someone with no source, the save is refused, with suggested real messages and the honest wording as the way through.
 - **When a message is sent.** The existing check on outgoing messages gets one more rule. If a message says "your rule" and nothing backs it, the agent has to fix it or give a recorded reason. This also catches "I can't do that, that's a standing rule", even if no person is named. Messages to other agents get a warning and a record, and are never held.
-- **Once a day, as a report.** A background check reads the notes, including ones saved in ways the first check cannot see. It reports what it finds and changes nothing. Corrections are made by a session, so they pass the same check.
+- **Once a day, as a report.** A background check re-checks messages and memory saves that could not be checked at the time, and checks named files only when somebody asks for them. It reports what it finds and changes nothing. Corrections are made by a session, so they pass the same check.
 
 A label only counts if it removes the credit. "Justin's standing rule: X [source unknown]" still credits him, so it is refused. "X. An earlier note credited this to Justin; source unknown." passes.
 
@@ -48,7 +48,7 @@ Every claim checked is recorded in an append-only history: the exact wording, wh
 
 ## What it cannot do
 
-It cannot read minds: a real quote can still be misread, and the model's ruling on that is a judgment rather than a proof. It does not protect against an agent deliberately editing the history files. Saves made through shell commands are only caught by the daily report. Terminal input, email, lines the owner wrote by hand and learned preferences have no source pointer yet; each gets a tracked follow-up.
+It cannot read minds: a real quote can still be misread, and the model's ruling on that is a judgment rather than a proof. It does not protect against an agent deliberately editing the history files. Saves made through shell commands are no longer noticed by themselves, only when somebody asks for that file. Terminal input, email, lines the owner wrote by hand and learned preferences have no source pointer yet; each gets a tracked follow-up.
 
 ## What you decide
 

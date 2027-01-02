@@ -270,10 +270,10 @@ describe('attribution paper trail: feature alive, dark on the fleet', () => {
     expect(res.body.findings[0]).toMatchObject({ reason: 'cannot-be-shown', outcome: 'not-found' });
   });
 
-  it('the audit runs through the route and writes nothing to the note', async () => {
+  it('the audit runs for named files through the route and writes nothing to the note', async () => {
     fs.writeFileSync(memory(enforced), 'Justin corrected me long ago.\n');
     const before = fs.readFileSync(memory(enforced), 'utf8');
-    const res = await request(enforced.server.getApp()).post('/attribution/audit').set(auth).send({});
+    const res = await request(enforced.server.getApp()).post('/attribution/audit').set(auth).send({ paths: [memory(enforced)] });
     expect(res.status).toBe(200);
     expect(res.body.report.unsourced.length).toBeGreaterThan(0);
     expect(fs.readFileSync(memory(enforced), 'utf8')).toBe(before);
