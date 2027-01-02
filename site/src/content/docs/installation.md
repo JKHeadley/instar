@@ -7,7 +7,11 @@ description: Install Instar from the Mac app or with one command.
 
 [Download the Mac app](/#download), open it and tap **Create my agent**. It installs everything on that Mac. The rest of this page is for installing from the terminal.
 
-## One Command
+## From the terminal
+
+You need Node.js 22.13 or later with npm and npx. If you don’t have it, [install Node.js](https://nodejs.org/en/download) first. If you see `npx: command not found`, check that Node.js and npm are installed, then open a new terminal.
+
+You also need a Claude or ChatGPT subscription. If you’re starting without Claude Code or Codex, run `npx instar@latest install` to install your choice and sign in. If you already have Claude Code or Codex, use the command below.
 
 ```bash
 npx instar

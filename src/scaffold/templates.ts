@@ -293,6 +293,15 @@ Read each candidate in context. For each unresolved claim, check its source once
 
 Evaluate the rest of the file against these criteria:`;
 
+/** Step 4 of memory-hygiene: Claude Code loads only the first 200 lines or 25,000 bytes of this index into a session. */
+export const MEMORY_INDEX_CHECK = String.raw`Then measure Claude Code's auto-memory index. A session loads only its first 200 lines or 25,000 bytes, whichever comes first. The rest is not loaded by itself.
+
+~~~sh
+if test -f .instar/agent-memory/MEMORY.md; then wc -lc .instar/agent-memory/MEMORY.md; else echo "no index"; fi
+~~~
+
+"no index": go on. No numbers and no "no index": the command failed, say so in the handoff note. Above 190 lines or 24,000 bytes: read the whole index, then make room. Shorten a line only after you opened its linked file and found the detail there. Append finished lines unchanged to MEMORY-full-index.md in the same folder and replace nothing in it. Look that each copy stands there, only then take the line out of the index. Use the pointer to that file that is already there, or add one. If writing or the look fails, the line stays. Keep every rule that forbids something, with its scope and exceptions, inside both limits. If that cannot be done safely, change nothing and say so in the handoff note. Never delete a linked file. Measure again, then go back to .instar/MEMORY.md for step 5.`;
+
 export function generateMemoryMd(agentName: string): string {
   return `# ${agentName}'s Memory
 
