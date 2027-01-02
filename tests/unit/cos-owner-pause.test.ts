@@ -286,6 +286,8 @@ describe('source floor (checkOwnerPauseSource)', () => {
     expect((await checkOwnerPauseSource(deps({ authorship: 'UNRESOLVED' }), MARKER) as { reason: string }).reason).toBe('not-human');
     expect((await checkOwnerPauseSource(deps({}, { ...row, forwarded: true }), MARKER) as { reason: string }).reason).toBe('forwarded');
     expect((await checkOwnerPauseSource(deps({}, { ...row, provenance: 'agent' }), MARKER) as { reason: string }).reason).toBe('unproven-provenance');
+    const { provenance: _provenance, ...olderRow } = { ...row, provenance: 'user' };
+    expect((await checkOwnerPauseSource(deps({}, olderRow), MARKER) as { reason: string }).reason).toBe('unproven-provenance');
     expect((await checkOwnerPauseSource(deps({}, { ...row, telegramUserId: 555 }), MARKER) as { reason: string }).reason).toBe('not-owner');
     expect((await checkOwnerPauseSource(deps({}, row, null), MARKER) as { reason: string }).reason).toBe('owner-unknown');
     expect((await checkOwnerPauseSource(deps({}, { ...row, text: '' }), MARKER) as { reason: string }).reason).toBe('message-unreadable');
