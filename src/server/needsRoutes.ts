@@ -24,6 +24,8 @@
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
+import { waitEpisodeId } from '../core/ChiefOfStaffWaitCards.js';
+import { needRef } from '../core/AgentLinks.js';
 import { atomicWriteFileSync } from '../core/hostSemaphoreCore.js';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -120,6 +122,8 @@ export const NEED_SOURCE_POSTURE: Record<string, { posture: 'replicated' | 'pool
 export type NeedsViewerRole = 'owner' | 'member' | 'guest' | 'team' | 'msp';
 
 export interface NeedItem {
+  /** Opaque reference to this source request, independent of display grouping. */
+  linkRef?: string;
   waitEpisode?: string;
   reminder?: { ref: string; changedMs: number; until: number | null };
   id: string;
@@ -197,6 +201,8 @@ export type NeedsReadOrigin = 'needs' | 'mobile-needs';
 
 export interface NeedsDeps {
   placementRead?: () => Pick<import('../core/accountPlacementExclusions.js').PlacementGateState, 'state' | 'handsOff'>;
+  workHistory?: () => Pick<import('../core/WorkBoardService.js').WorkBoardService, 'cardIds' | 'view'> | null;
+  settledDocument?: (ref: string) => boolean;
   inboxOwner?: (req: Request) => boolean;
   inboxMarkers?: import('../core/ConversationReadMarkers.js').ConversationReadMarkerStore | null;
   /** GET one of this server's own routes with its own token. */
@@ -334,6 +340,43 @@ const DEFAULT_WHY: Record<string, string> = {
   'document-decisions': 'A document asks for your decision. Decide on your phone.',
 };
 
+type Lookup = { ref: string; ours?: boolean; held?: boolean; elsewhere?: boolean; incomplete?: boolean; representative?: string };
+const presentKey = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
+function attentionRef(entry: Rec): string | undefined {
+  const key = presentKey(entry.conditionKey) ? entry.conditionKey : entry.id;
+  return presentKey(key) ? needRef('attention:' + key) : undefined;
+}
+
+function cardRef(card: Rec): string | undefined {
+  if (!presentKey(card.id) || !presentKey(card.status)) return;
+  const key = 'work:' + card.id;
+  if (card.status === 'needs-approval') return presentKey(card.materialHash) && /^[a-f0-9]{64}$/.test(card.materialHash)
+    ? needRef(key + ':approve:' + card.materialHash) : undefined;
+  if (card.question != null) {
+    const q = (card.question as Rec).id;
+    return presentKey(q) ? needRef(key + ':question:' + q) : undefined;
+  }
+  if (card.waitEpisode != null) return presentKey(card.waitEpisode) && /^[a-f0-9]{16}$/.test(card.waitEpisode)
+    ? needRef(key + ':wait:' + card.waitEpisode) : undefined;
+  return needRef(key);
+}
+
+// Keep identity tied to the exact snapshot that supplied the words and action, even on a grace read.
+function waitingCards(data: Rec | undefined): Map<string, Rec> {
+  const lane = Array.isArray(data?.lanes) && data.lanes.find(l => l?.lane === 'waiting-on-you');
+  const cards: Rec[] = Array.isArray(lane?.cards) ? lane.cards.filter((c: Rec) => c?.id) : [];
+  return new Map(cards.map(c => [String(c.id), c]));
+}
+
+function rowRef(row: Rec, source: string): string | undefined {
+  if (source === 'attention' || source === 'workBoard' || source === 'document-decisions')
+    return presentKey(row.linkRef) && /^[a-f0-9]{32}$/.test(row.linkRef) ? row.linkRef : undefined;
+  if (source === 'chief-of-staff' && typeof row.key === 'string' && row.key.endsWith(':')) return;
+  if (source === 'promises' && !presentKey((row.action as Rec)?.id)) return;
+  if (!presentKey(row.key) || row.positional || source === 'secrets' || source === 'feedback') return;
+  return needRef(row.key);
+}
+
 function toItem(row: Rec, source: string): NeedItem {
   const a = (row.action && typeof row.action === 'object' ? row.action : {}) as Rec;
   let action: NeedItem['action'];
@@ -345,9 +388,11 @@ function toItem(row: Rec, source: string): NeedItem {
   else if (a.kind === 'action-approval' && typeof a.purpose === 'string' && typeof a.actionKey === 'string'
     && a.purpose.length > 0 && a.purpose.length <= 120 && a.actionKey.length > 0 && a.actionKey.length <= 512) action = { kind: 'action-approval', purpose: a.purpose, actionKey: a.actionKey };
   else action = { kind: 'attention' };
+  const linkRef = rowRef(row, source);
   const sub = clean(row.sub, DETAIL_MAX);
   const detail = clean(row.detail, DETAIL_MAX);
   return {
+    ...(linkRef ? { linkRef } : {}),
     // An action-approval row's id is its exact pair, so two keys sharing a long prefix stay two rows.
     id: action.kind === 'action-approval' ? `approval:${action.purpose}:${action.actionKey}` : clean(row.key, 240) || `${source}:${clean(row.main, 80)}`,
     title: clean(row.main, TITLE_MAX) || 'Something needs you',
@@ -553,8 +598,8 @@ function page(answer: Composed, start: number): Composed {
  * both name the same wait episode. A card that lags a new episode, a missing episode on either side, or a card that was
  * hidden leaves the Chief of Staff row as today. Not a hide: the card row carries the same ask.
  */
-function suppressCoveredWaits(items: NeedItem[], shownRows: Map<NeedItem, { row: Rec; source: string; grace?: true }>, onCovered?: (item: NeedItem) => void): void {
-  const cardEpisodes = new Set<string>();
+function suppressCoveredWaits(items: NeedItem[], shownRows: Map<NeedItem, { row: Rec; source: string; grace?: true }>, onCovered?: (item: NeedItem, lead: NeedItem) => void): void {
+  const cardEpisodes = new Map<string, NeedItem>();
   for (const it of items) {
     const from = shownRows.get(it);
     if (!from || from.source !== 'workBoard') continue;
@@ -562,7 +607,7 @@ function suppressCoveredWaits(items: NeedItem[], shownRows: Map<NeedItem, { row:
     if (from.grace) continue;
     const b = from.row.board && typeof from.row.board === 'object' ? from.row.board as Rec : null;
     if (!b || b.serverOwned !== true || typeof b.waitEpisode !== 'string' || !Array.isArray(b.covers)) continue;
-    for (const k of b.covers) if (typeof k === 'string' && k.startsWith('cos:waiting:')) cardEpisodes.add(`${k}|${b.waitEpisode}`);
+    for (const k of b.covers) if (typeof k === 'string' && k.startsWith('cos:waiting:')) cardEpisodes.set(k + '|' + b.waitEpisode, it);
   }
   if (!cardEpisodes.size) return;
   for (let i = items.length - 1; i >= 0; i--) {
@@ -573,7 +618,8 @@ function suppressCoveredWaits(items: NeedItem[], shownRows: Map<NeedItem, { row:
     // The row key is the cover key with the composer's `need:` prefix.
     const key = typeof from.row.key === 'string' ? from.row.key.replace(/^need:/, '') : '';
     if (!key.startsWith('cos:waiting:') || typeof from.row.waitEpisode !== 'string') continue;
-    if (cardEpisodes.has(`${key}|${from.row.waitEpisode}`)) { onCovered?.(items[i]); items.splice(i, 1); }
+    const lead = cardEpisodes.get(key + '|' + from.row.waitEpisode);
+    if (lead) { onCovered?.(items[i], lead); items.splice(i, 1); }
   }
 }
 
@@ -584,7 +630,7 @@ function suppressCoveredWaits(items: NeedItem[], shownRows: Map<NeedItem, { row:
  * their words and link but name different models ("sorts incoming reports" / "decides which reports get fixed").
  * An admitted row, or any row whose action is not a plain link, is never folded.
  */
-export function foldRepeatedLegacyRows(items: NeedItem[], onMerged?: (item: NeedItem) => void): void {
+export function foldRepeatedLegacyRows(items: NeedItem[], onMerged?: (item: NeedItem, lead: NeedItem) => void): void {
   const words = (t: unknown) => String(t ?? '').toLowerCase().replace(/\s+/g, ' ').replace(/[.\s…]+$/, '').trim();
   const groups = new Map<string, number[]>();
   items.forEach((it, i) => {
@@ -602,7 +648,7 @@ export function foldRepeatedLegacyRows(items: NeedItem[], onMerged?: (item: Need
     const leadWhy = typeof lead.why === 'string' ? lead.why : '';
     const counted = String(lead.title ?? '').trim().startsWith(`${n} `) || leadWhy.startsWith(`${n} of these`);
     items[idx[0]] = { ...lead, why: counted ? lead.why : [`${n} of these`, leadWhy].filter(Boolean).join(' · ') };
-    for (const i of idx.slice(1)) { drop.add(i); onMerged?.(items[i]); }
+    for (const i of idx.slice(1)) { drop.add(i); onMerged?.(items[i], lead); }
   }
   for (let i = items.length - 1; i >= 0; i--) if (drop.has(i)) items.splice(i, 1);
 }
@@ -660,12 +706,14 @@ function createFullComposer(deps: ComposerDeps) {
     return result;
   };
 
-  const finish = async (rows: Array<{ row: Rec; source: string; grace?: true }>, sources: NeedsAnswer['sources'], notes: string[], mode: ComposeMode = 'legacy', request?: Request, providerFailed = new Set<string>(), results?: OwnerNeedsSourceContext['results']) => {
+  const finish = async (rows: Array<{ row: Rec; source: string; grace?: true }>, sources: NeedsAnswer['sources'], notes: string[], mode: ComposeMode = 'legacy', request?: Request, providerFailed = new Set<string>(), results?: OwnerNeedsSourceContext['results'], lookup?: Lookup): Promise<Composed> => {
     const seen = new Set<string>();
     const ids = new Set<string>();
     const items: NeedItem[] = [];
     const heldRows = new Set<string>();
     const divertedRows = new Set<string>();
+    // Only rows the agent itself handles. A held row is diverted too, but the owner may still have to act on it.
+    const agentRows = new Set<string>();
     const unavailableApprovals = new Set<string>();
     /** The source row behind each shown schema 2 item (the one-row-per-card pass reads it). */
     const shownRows = new Map<NeedItem, { row: Rec; source: string; grace?: true }>();
@@ -692,12 +740,12 @@ function createFullComposer(deps: ComposerDeps) {
       if (mode !== 'strict') { seen.add(rowKey); push(it); continue; }
       // A failed source's last good row (grace copy): kept exactly as today with its link, never admitted. Only the
       // composer floor applies: a row its own source flagged as agent work stays hidden while that source is failing.
-      if (grace) { if (flaggedAgentWork(source, row)) { divertedRows.add(rowKey); continue; } keepAsToday(it, row, grace); continue; }
+      if (grace) { if (flaggedAgentWork(source, row)) { divertedRows.add(rowKey); agentRows.add(rowKey); continue; } keepAsToday(it, row, grace); continue; }
       // Only a shown row claims its key: a later copy of a held or hidden row is still decided on its own.
       let result: OwnerNeedsSourceResult;
       // A provider that cannot answer leaves the row as today: unsure never hides (§1).
       try { result = await classify('strict', it, row, source, request, contextRows, results); } catch { providerFailed.add(source); keepAsToday(it, row); continue; }
-      if (result === undefined) { divertedRows.add(rowKey); continue; }
+      if (result === undefined) { divertedRows.add(rowKey); agentRows.add(rowKey); continue; }
       if (isLegacyResult(result) || result === null) { keepAsToday(it, row); continue; }
       const candidate = result;
       const admitted = admitOwnerNeedsCard(candidate);
@@ -711,28 +759,44 @@ function createFullComposer(deps: ComposerDeps) {
           continue;
         }
         if (!candidate.ownerAction) divertedRows.add(rowKey);
+        if (lookup && admitted.reason !== 'request-unavailable' && rowRef(row, source) === lookup.ref) lookup.held = true;
         if (admitted.reason !== 'request-unavailable' && candidate.responsibility === 'owner-required') heldRows.add(rowKey);
         deps.onPlacement?.({ source, id: it.id, placement: candidate.ownerAction ? 'held' : 'diverted', reason: `admission held: ${String(admitted.reason)}` });
         continue;
       }
-      if (admitted.disposition === 'route-to-agent') { divertedRows.add(rowKey); deps.onPlacement?.({ source, id: it.id, placement: 'diverted', reason: 'admission routed it to the agent' }); continue; }
+      if (admitted.disposition === 'route-to-agent') { divertedRows.add(rowKey); agentRows.add(rowKey); deps.onPlacement?.({ source, id: it.id, placement: 'diverted', reason: 'admission routed it to the agent' }); continue; }
       if (admitted.disposition !== 'show') { deps.onPlacement?.({ source, id: it.id, placement: 'held', reason: `admission disposition ${String(admitted.disposition)}` }); continue; }
       const presentation = ownerNeedsPresentation(candidate.presentation, admitted.action.kind);
-      if (!presentation) { heldRows.add(rowKey); deps.onPlacement?.({ source, id: it.id, placement: 'held', reason: 'no reviewed presentation for this action' }); continue; }
+      if (!presentation) { heldRows.add(rowKey); if (lookup && rowRef(row, source) === lookup.ref) lookup.held = true; deps.onPlacement?.({ source, id: it.id, placement: 'held', reason: 'no reviewed presentation for this action' }); continue; }
       const wantsDetail = OWNER_NEEDS_DETAIL_PRESENTATIONS.has(presentation.key);
       // A presentation that must show the owner what they act on, without that detail, stays as today.
       if (wantsDetail && !candidate.detail) { keepAsToday(it, row); continue; }
       const { card: _card, alsoOpens: _alsoOpens, ...plain } = it;
       const { action, ownerAction } = admitted;
+      if (source === 'workBoard' && action.kind === 'answer') {
+        plain.linkRef = needRef('work:' + action.cardId + ':question:' + action.questionId);
+      }
+      if (source === 'workBoard' && action.kind === 'approval' && candidate.detail && 'materialHash' in candidate.detail) {
+        const cardId = (row.board as Rec)?.cardId;
+        if (presentKey(cardId)) plain.linkRef = cardRef({ id: cardId, status: 'needs-approval', materialHash: candidate.detail.materialHash });
+      }
       seen.add(rowKey);
       // An instructions row names its reviewed template beside the two-key action (appendix).
       const template = action.kind === 'instructions' ? admitted.template : undefined;
       push({ ...plain, presentation: presentation.key, ...(template ? { template } : {}), title: presentation.title, why: presentation.why, detail: wantsDetail ? candidate.detail! : presentation.detail, ownerAction, action }, { row, source });
     }
-    if (mode === 'strict') suppressCoveredWaits(items, shownRows, deps.onPlacement ? (it) => deps.onPlacement!({ source: it.source, id: it.id, placement: 'covered', reason: 'shown once, through its Work Board card' }) : undefined);
-    if (mode === 'strict') foldRepeatedLegacyRows(items, deps.onPlacement ? (it) => deps.onPlacement!({ source: it.source, id: it.id, placement: 'merged', reason: 'the same words and link as another row of this source: shown once with its count' }) : undefined);
+    if (mode === 'strict') suppressCoveredWaits(items, shownRows, (it, lead) => {
+      if (lookup && (it.linkRef === lookup.ref || it.id === lookup.representative)) lookup.representative = lead.id;
+      deps.onPlacement?.({ source: it.source, id: it.id, placement: 'covered', reason: 'shown once, through its Work Board card' });
+    });
+    if (mode === 'strict') foldRepeatedLegacyRows(items, (it, lead) => {
+      if (lookup && (it.linkRef === lookup.ref || it.id === lookup.representative)) lookup.representative = lead.id;
+      deps.onPlacement?.({ source: it.source, id: it.id, placement: 'merged', reason: 'the same words and link as another row of this source: shown once with its count' });
+    });
     sources = sources.map((s) => (providerFailed.has(s.id) && s.state === 'ok' ? { ...s, state: 'failed' } : s));
     const couldNotCheck = sources.filter((s) => s.state === 'failed').map((s) => s.label);
+    if (lookup && !lookup.ours && agentRows.size) lookup.ours = rows.some(({ row, source }) =>
+      rowRef(row, source) === lookup.ref && agentRows.has(JSON.stringify([source, toItem(row, source).id])));
     const held = heldRows.size > 0;
     const divertedCount = divertedRows.size;
     const couldNotCheckApprovalCount = unavailableApprovals.size;
@@ -745,22 +809,22 @@ function createFullComposer(deps: ComposerDeps) {
     return { ...base(), ...(mode === 'strict' ? { schemaVersion: 2, divertedCount, couldNotCheckApprovalCount } : {}), count: items.length, complete: couldNotCheck.length === 0, items, truncated: items.length > NEEDS_MAX_ITEMS, sources: withPosture, couldNotCheck, notes: ownerNotes };
   };
 
-  const owner = async (request?: Request, contract?: NeedsContract, origin?: NeedsReadOrigin, handsOff = currentHandsOff(deps)): Promise<Composed> => {
+  const owner = async (request?: Request, contract?: NeedsContract, origin?: NeedsReadOrigin, lookup?: Lookup, handsOff = currentHandsOff(deps)): Promise<Composed> => {
     const mode: ComposeMode = !deps.ownerCardCandidate ? 'legacy' : (contract ?? 'v2') === 'v2' ? 'strict' : 'filtered';
-    if (mode !== 'strict') return compose(mode, handsOff, request, origin);
+    if (mode !== 'strict') return compose(mode, handsOff, request, origin, lookup);
     const principalKey = strictPrincipal(request);
     strictInFlight.set(principalKey, (strictInFlight.get(principalKey) ?? 0) + 1);
-    try { return await compose(mode, handsOff, request, origin, principalKey, ++strictReadSeq); } finally {
+    try { return await compose(mode, handsOff, request, origin, lookup, principalKey, ++strictReadSeq); } finally {
       const n = (strictInFlight.get(principalKey) ?? 1) - 1;
       if (n > 0) strictInFlight.set(principalKey, n); else { strictInFlight.delete(principalKey); sweepStrictGrace(now()); }
     }
   };
 
-  const compose = async (mode: ComposeMode, handsOff: ReadonlySet<string>, request?: Request, origin?: NeedsReadOrigin, principalKey = '', seq = 0) => {
+  const compose = async (mode: ComposeMode, handsOff: ReadonlySet<string>, request?: Request, origin?: NeedsReadOrigin, lookup?: Lookup, principalKey = '', seq = 0) => {
     const strict = mode === 'strict';
     const order = ++repairs.started;
     const startedAt = now();
-    const known: Record<string, Rec> = strict ? {} : mode === 'legacy' ? legacyKnown : { ...legacyKnown };
+    const known: Record<string, Rec> = strict ? {} : mode === 'legacy' && !lookup ? legacyKnown : { ...legacyKnown };
     const { needs: N, home: H } = await loadModels(dir);
     const t = now();
     const cache = new Map<string, Promise<Rec>>();
@@ -787,7 +851,22 @@ function createFullComposer(deps: ComposerDeps) {
       strictLastGood.delete(principalKey); strictLastGood.set(principalKey, lastGood);
       for (const [id, g] of lastGood) if (g.rows && t - g.rowsAt <= NEEDS_GRACE_MS && known[id]) known[id] = { ...known[id], rows: g.rows, rowsAt: g.rowsAt };
     }
-    let surfaced = N.surfacedNeeds(known, t, NEEDS_GRACE_MS, { raw: strict }) as { rows: Rec[]; pending: string[]; failed: string[]; built: string[] };
+    // Attach identities to fresh source rows only. Grace copies retain the identity they were built with.
+    const boardSnapshot = ((known.workBoard?.results as Rec)?.wb as Rec)?.data as Rec;
+    const cards = waitingCards(boardSnapshot);
+    const docs = (((known['document-decisions']?.results as Rec)?.waiting as Rec)?.data as Rec)?.documents;
+    const documents = new Map<string, string>();
+    if (lookup && Array.isArray(docs) && docs.length >= 200) lookup.incomplete = true; // waitingOnOwner caps this source
+    if (lookup && (boardSnapshot?.behind || (Array.isArray(boardSnapshot?.lanes) && boardSnapshot.lanes.some(l => l?.lane === 'waiting-on-you' && l.more > 0))))
+      lookup.incomplete = true;
+    if (Array.isArray(docs)) for (const doc of docs) if (doc?.id && doc.linkRef) documents.set(doc.id, doc.linkRef);
+    const attach = (row: Rec, source: string) => {
+      if (source === 'workBoard') {
+        const card = cards.get(String((row.board as Rec)?.cardId));
+        if (card) row.linkRef = cardRef(card);
+      } else if (source === 'document-decisions' && Array.isArray(row.refs)) row.linkRef = documents.get(row.refs[0]);
+    };
+    let surfaced = N.surfacedNeeds(known, t, NEEDS_GRACE_MS, { raw: strict, identify: attach }) as { rows: Rec[]; pending: string[]; failed: string[]; built: string[] };
     if (strict) {
       const writes: Array<[string, { rows: Rec[] | null; rowsAt: number; seq: number }]> = [];
       for (const s of all) {
@@ -820,6 +899,7 @@ function createFullComposer(deps: ComposerDeps) {
     const heldAccount = (row: Rec) => {
       const id = (row.relogin as Rec)?.accountId;
       if (typeof id !== 'string' || !handsOff.has(id) || mode === 'legacy') return false;
+      if (lookup && rowRef(row, 'accounts') === lookup.ref) lookup.elsewhere = true;
       deps.onVerdict?.({ mode, source: 'accounts', id: toItem(row, 'accounts').id,
         row: { ...row, handsOffNotice: true }, floor: false, result: undefined });
       return true;
@@ -844,6 +924,7 @@ function createFullComposer(deps: ComposerDeps) {
         let result: OwnerNeedsSourceResult = { legacy: true };
         // A provider that cannot answer keeps the row as today and names its source as not checked.
         try { result = await classify('filtered', toItem(row, source), row, source, undefined, freshRows, builtResults); } catch { providerFailed.add(source); }
+        if (lookup && result === undefined && rowRef(row, source) === lookup.ref) lookup.ours = true;
         if (result === undefined) hidden.add(`${source}#${index}`);
       }
       // A failed source's grace copy is never classified, but the floor still applies: a row its own source flagged as
@@ -853,7 +934,12 @@ function createFullComposer(deps: ComposerDeps) {
         if (surfaced.built.includes(id) || !AGENT_WORK_FLAG_SOURCES.has(id) || !k || !Array.isArray(k.rows)) continue;
         (k.rows as Rec[]).forEach((r, index) => { if (flaggedAgentWork(id, r)) hidden.add(`${id}#${index}`); });
       }
-      if (hidden.size) surfaced = N.surfacedNeeds(known, t, NEEDS_GRACE_MS, { raw: false, exclude: hidden }) as typeof surfaced;
+      if (hidden.size) surfaced = N.surfacedNeeds(known, t, NEEDS_GRACE_MS, { raw: false, exclude: hidden, identify: attach }) as typeof surfaced;
+    }
+    const byKey = new Map<string, string>();
+    if (lookup && !strict) for (const { row, source } of freshRows) {
+      const ref = rowRef(row, source);
+      if (ref) byKey.set(String(row.key), ref);
     }
     const attention = await get(homeReads[0]);
     const commitments = await get(homeReads[1]);
@@ -861,13 +947,28 @@ function createFullComposer(deps: ComposerDeps) {
     const names = pool.ok ? H.machineNames(pool) : {};
     const pd = pool.ok ? (pool.data as Rec) : null;
     const peers = pd && Array.isArray(pd.machines) ? (pd.machines as Rec[]).filter((m) => m && !m.isSelf && m.machineId !== pd.selfMachineId).length : null;
-    const queue = H.buildNeeds(attention, t, names, (top: Rec, items: Rec[]) => ({
+    const present = (top: Rec, items: Rec[]) => ({
+      linkRef: attentionRef(top),
       ...N.repairNotice(top, items), ...(top.category === 'subscription-relogin' ? {
         repairOrigins: repairOrigins(items),
         namedRepairAccount: items.every(i => typeof i.conditionKey === 'string' && REPAIR_TARGET.test(i.conditionKey))
           ? REPAIR_TARGET.exec(String(top.conditionKey))?.[1] : undefined,
       } : {}),
-    }));
+    });
+    const queue = H.buildNeeds(attention, t, names, present);
+    // The list may fold several accounts into one title. Resolve the exact member before admission.
+    const entries = (attention.data as Rec)?.items;
+    let exactAttention = false;
+    if (lookup && Array.isArray(entries)) {
+      const matches = entries.filter(e => e?.status === 'OPEN' && attentionRef(e) === lookup.ref);
+      const entry = matches.find(H.needsOperator) ?? matches[0];
+      if (entry && !H.needsOperator(entry)) lookup.ours = true;
+      else if (entry && Array.isArray(queue.all)) {
+        exactAttention = true;
+        const single = H.buildNeeds({ ok: true, data: { items: [entry] } }, t, names, present);
+        queue.all = queue.all.map((r: Rec) => r.key === H.groupKey(entry) ? single.all[0] : r);
+      }
+    }
     const promised = H.buildPromised(commitments, t, peers);
     // Legacy clients with the filter off retain the console's original duplicate rule. With it on,
     // an unrelated visible account cannot stand in for a repair on a different machine.
@@ -887,18 +988,39 @@ function createFullComposer(deps: ComposerDeps) {
         const handsOffNotice = typeof account === 'string' && handsOff.has(account) &&
           ids.every(id => typeof id === 'string' && REPAIR_TARGET.exec(id)?.[1] === account);
         if (!handsOffNotice && !ids.every(id => result.ages.has(id))) return true;
+        if (lookup && row.linkRef === lookup.ref) lookup[handsOffNotice ? 'elsewhere' : 'ours'] = true;
         const minutes = handsOffNotice ? -1 : ids.reduce((age, id) => Math.max(age, result.ages.get(id)!), -1);
         deps.onVerdict?.({ mode, source: 'attention', id: toItem(row, 'attention').id,
           row: { ...row, handsOffNotice, repairMinutes: minutes }, floor: false, result: undefined });
         return false;
       });
     }
-    const combined = (strict ? {} : H.combineNeeds(queue, promised, surfaced, { repairsChecked: mode === 'filtered' })) as Rec;
+    if (lookup && !strict) {
+      for (const row of [...(queue.all ?? []), ...(promised.all ?? [])]) {
+        const ref = row.action?.kind === 'promise' ? rowRef(row, 'promises') : row.linkRef;
+        if (ref) byKey.set(row.key, ref);
+      }
+      for (const row of surfaced.rows) {
+        const card = (row.card as Rec)?.id;
+        if (card && byKey.get('need:work:' + card) === lookup.ref) lookup.representative = String(row.key);
+      }
+    }
+    const combined = (strict ? {} : H.combineNeeds(queue, promised, surfaced, {
+      repairsChecked: mode === 'filtered' || exactAttention,
+      onCovered: lookup ? (row: Rec, lead: Rec) => {
+        if (byKey.get(String(row.key)) === lookup.ref || row.key === lookup.representative) lookup.representative = String(lead.key);
+      } : null,
+    })) as Rec;
 
     // Which source each surfaced row came from: the rows each source produced on this read.
     const rowSource = new Map<string, string>();
     for (const s of all) { const k = known[s.id as string]; if (k && Array.isArray(k.rows)) for (const r of k.rows as Rec[]) rowSource.set(String(r.key), s.id as string); }
     const combinedRows = Array.isArray(combined.all) ? (combined.all as Rec[]) : [];
+    if (lookup) for (const row of combinedRows) {
+      if (Array.isArray(row.keys) && row.keys.some(k => byKey.get(k) === lookup.ref || k === lookup.representative))
+        lookup.representative = String(row.key);
+      if (row.key === lookup.representative) lookup.representative = clean(row.key, 240);
+    }
     const queueKeys = new Set(((queue && (queue.all as Rec[])) || []).map((r: Rec) => String(r.key)));
     const legacyRows = combinedRows.filter((r) => r.tone !== 'unknown').map((row) => ({
       row,
@@ -969,7 +1091,7 @@ function createFullComposer(deps: ComposerDeps) {
       ...((promised.all as Rec[] | undefined) ?? []).filter(row => row.tone === 'attn').map(row => ({ row, source: 'promises' })),
       ...approvalRows,
     ] : legacyRows;
-    return finish(rows, sources, [...new Set(notes)], mode, request, providerFailed, builtResults);
+    return finish(rows, sources, [...new Set(notes)], mode, request, providerFailed, builtResults, lookup);
   };
 
   const team = async (board: NeedsSelfRead | null) => {
@@ -984,7 +1106,8 @@ function createFullComposer(deps: ComposerDeps) {
       const raw = workBoardNeedRows(wb) as Rec[] | null;
       const off = !wb.ok && /switched off/.test(String(wb.reason));
       sources.push({ id: 'workBoard', label: NEED_SOURCE_LABELS.workBoard, state: raw === null ? 'failed' : off ? 'off' : 'ok' });
-      rows = (raw || []).map((r) => ({ row: { ...r, action: { kind: 'href', href: r.href } }, source: 'workBoard' }));
+      const cards = waitingCards(wb.data as Rec);
+      rows = (raw || []).map((r) => ({ row: { ...r, linkRef: cardRef(cards.get(String(r.cardId)) ?? {}), action: { kind: 'href', href: r.href } }, source: 'workBoard' }));
     }
     for (const id of Object.keys(NEED_SOURCE_LABELS)) if (id !== 'workBoard') sources.push({ id, label: NEED_SOURCE_LABELS[id], state: 'not-for-viewer' });
     return finish(rows, sources, []);
@@ -1305,6 +1428,48 @@ export function inboxPageSource(answer: Composed, store: NeedsDeps['inboxMarkers
     inbox: { active: active.length, later: deferred.length, showingLater, available } };
 }
 
+// Never infer settlement from absence. Only an owner miss may consult the source histories.
+async function missedRequest(deps: NeedsDeps, lookup: Lookup, answer: Composed, origin: NeedsReadOrigin) {
+  if (lookup.held) return 'could-not-check'; // still waits for the owner: neither handled nor settled, whatever an earlier one was
+  if (lookup.ours) return 'ours';
+  if (lookup.elsewhere) return 'not-found'; // its account is handled by somebody else: not by this agent, and not done
+  const ref = lookup.ref;
+  let incomplete = !answer.complete || !!lookup.incomplete || !!answer.couldNotCheckApprovalCount;
+  try {
+    if (answer.sources.some(s => s.id === 'workBoard' && s.state !== 'off')) {
+      const board = deps.workHistory?.();
+      if (deps.workHistory && !board) incomplete = true;
+      for (const id of board?.cardIds() ?? []) {
+        const card = board?.view(id)?.card;
+        if (!card?.created || card.redacted) continue;
+        const key = 'work:' + id;
+        const closed = card.done || card.archives.length > 0;
+        if (closed && needRef(key) === ref) return 'settled';
+        for (const q of card.questions) {
+          if ((closed || q.state === 'answered' || q.state === 'replaced') && needRef(key + ':question:' + q.id) === ref) return 'settled';
+        }
+        if ((closed || card.mirror?.cleared) && card.mirror?.waitRef &&
+            needRef(key + ':wait:' + waitEpisodeId(card.mirror.waitRef)) === ref) return 'settled';
+        if ((closed || card.approvalValid) && needRef(key + ':approve:' + card.materialHash) === ref) return 'settled';
+        if (card.taps.some(t => t.action === 'approve' && t.materialHash && needRef(key + ':approve:' + t.materialHash) === ref)) return 'settled';
+      }
+    }
+  } catch { incomplete = true; } // @silent-fallback-ok — a missing history is reported as could-not-check
+  try {
+    if (answer.sources.some(s => s.id === 'document-decisions' && s.state !== 'off') && deps.settledDocument?.(ref)) return 'settled';
+  } catch { incomplete = true; } // @silent-fallback-ok — a missing history is reported as could-not-check
+  try {
+    const history = consoleResult(await deps.read('/attention?scope=pool', origin));
+    const data = history.data as Rec;
+    if (Array.isArray(data?.items)) {
+      if (data.items.some(e => e && (e.status === 'DONE' || e.status === 'WONT_DO') && attentionRef(e) === ref)) return 'settled';
+      const failed = (data.pool as Rec)?.failed;
+      if (Array.isArray(failed) && failed.length) incomplete = true;
+    } else if (history.reason !== 'switched off on this agent') incomplete = true;
+  } catch { incomplete = true; } // @silent-fallback-ok — a missing history is reported as could-not-check
+  return incomplete ? 'could-not-check' : 'not-found';
+}
+
 export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: NeedsCanary }): void {
   const repairs = repairMemory();
   const composer = createFullComposer({ ...deps, repairs });
@@ -1340,7 +1505,7 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       // per request, as the in-place-v2 path does; otherwise one reader's verdict would be served to another.
       // E2E-PAIRING: EXEMPT — comment only at this seam; the cache behaviour is proven in tests/unit/needs-owner-source-adapters.test.ts.
       const order = repairs.started + 1;
-      const build: Promise<Snapshot> = composer.owner(undefined, 'v1', origin, handsOff).then(snapshot).then((full) => {
+      const build: Promise<Snapshot> = composer.owner(undefined, 'v1', origin, undefined, handsOff).then(snapshot).then((full) => {
         if (!last || order > last.order) last = { at: now(), order, marks, first: { ...full, answer: page(full.answer, 0) } };
         return full;
       }).finally(() => { if (inFlight?.build === build) inFlight = null; });
@@ -1357,7 +1522,29 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
     const contract: NeedsContract = req.get('X-Instar-Needs-Contract') === NEEDS_CONTRACT_V2 ? 'v2' : 'v1';
     const strict = role === 'owner' && !!deps.ownerCardCandidate && contract === 'v2';
     try {
+      const caller = principalOf(req);
+      const appBuild = role === 'owner' && caller.kind === 'device' ? deps.appBuildFor?.(caller.deviceId) : undefined;
+      const origin: NeedsReadOrigin = req.path.toLowerCase().startsWith('/mobile/') ? 'mobile-needs' : 'needs';
       const cursor = req.query.cursor;
+      const ref = req.query.ref;
+      if (ref !== undefined) {
+        if (cursor !== undefined || typeof ref !== 'string' || !/^[0-9a-f]{32}$/.test(ref)) {
+          res.status(400).json({ error: 'needs-ref-invalid' }); return;
+        }
+        const lookup: Lookup = { ref };
+        if (role === 'owner') restoreRepairs(repairs, req.app.locals.stateDir, now());
+        // Neither the cached page nor a shared list build carries this reader's fold decisions.
+        const answer = role === 'owner'
+          ? await composer.owner(strict ? req : undefined, contract, origin, lookup)
+          : await composer.team(teamMayReadBoard(req) ? deps.boardFor(req) : null);
+        const item = answer.items.find(i => i.linkRef === ref) ??
+          answer.items.find(i => i.id === lookup.representative);
+        const state = item ? 'open' : role === 'owner' ? await missedRequest(deps, lookup, answer, origin)
+          : answer.complete ? 'not-found' : 'could-not-check';
+        res.json({ schemaVersion: answer.schemaVersion, generatedAt: answer.generatedAt,
+          viewer: { role, ...(appBuild ? { appBuild } : {}) }, request: item ? { state, item } : { state } });
+        return;
+      }
       // Four bytes of page position plus a 32-byte signature, encoded without padding.
       const cursorBytes = typeof cursor === 'string' && /^[A-Za-z0-9_-]{48}$/.test(cursor) ? Buffer.from(cursor, 'base64url') : null;
       const start = cursorBytes?.readUInt32BE(0) ?? 0;
@@ -1367,7 +1554,6 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       const synthetic = cursor === undefined && role === 'owner' && deps.canary ? deps.canary.synthetic(req.query.canary) : null;
       // In schema 2 it is a plain link row, typed like every other row kept as today.
       const canaryRow: NeedItem | null = synthetic && strict ? { ...synthetic, legacy: true, parser: NEEDS_LEGACY_PARSER } : synthetic;
-      const origin: NeedsReadOrigin = req.path.toLowerCase().startsWith('/mobile/') ? 'mobile-needs' : 'needs';
       const inbox = role === 'owner' && !canaryRow && (req.query.inbox === 'active' || req.query.inbox === 'later');
       if (role === 'owner') restoreRepairs(repairs, req.app.locals.stateDir, now());
       let full = role === 'owner'
@@ -1402,8 +1588,6 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
           nextCursor: start + NEEDS_MAX_ITEMS < answer.count ? token(start + NEEDS_MAX_ITEMS).toString('base64url') : null,
         };
       }
-      const caller = principalOf(req);
-      const appBuild = role === 'owner' && caller.kind === 'device' ? deps.appBuildFor?.(caller.deviceId) : undefined;
       // Ladder evidence (needsYou.ownerAdmission, `negotiated-owner-read`): one row per in-place-v2 owner page that
       // the gate actually delivered as a schema 2 body: a GET answered 200 whose response finished. A HEAD (Express
       // routes it here and strips the body), a conditional GET answered 304, or a reader that went away before the

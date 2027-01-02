@@ -42,6 +42,7 @@ import { forgetSessionInputs, renderSessions } from './sessions.js';
 import { renderMaturation, maturationTile } from './maturation-board.js';
 import { renderProjectMetrics } from './project-metrics.js';
 import { renderIdeas, ideasTile } from './ideas.js';
+import { renderNeedRequest } from './need-request.js';
 import { renderWork } from './work.js';
 import { renderConversations, conversationsTile } from './conversations.js';
 import { paceCard } from './pace.js';
@@ -935,6 +936,19 @@ function route() {
   newArrival();
   document.documentElement.toggleAttribute('data-phone', phone);
   const pages = phone ? { ...NATIVE, ...PHONE_ONLY } : NATIVE;
+  // A notification has its own surface. Do not mount the list or consult the last door here.
+  if (path === 'needs') {
+    clearInterval(refreshTimer);
+    refreshTimer = null;
+    refreshCurrent = null;
+    const ctx = lifecycle.begin(path, query);
+    const main = el('main', { id: 'main', class: 'need-request' });
+    document.body.replaceChildren(el('div', { class: 'request-shell' }, previewBanner(), net.lineElement(),
+      el('header', {}, el('a', { href: '#/home' }, el('img', { src: '../logo.png', alt: '' }), 'Instar')), main));
+    applyTheme(document.documentElement.getAttribute('data-theme') || readTheme());
+    renderNeedRequest(main, { ...ctx, get, hrefFor: stripActionHref, signedIn: checkStoredSignIn });
+    return;
+  }
   const resolved = resolveRoute(path, { phone, ...doorProbes });
   // An old address (Home, an empty or unknown hash) lands on a door; the old link keeps working.
   if (resolved.kind === 'redirect' && !phone) { history.replaceState(null, '', resolved.to); route(); return; }

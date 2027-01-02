@@ -242,7 +242,8 @@ export const NEED_SOURCES = [
     } },
   { id: 'agents', page: 'people/agents', reads: { pairing: '/threadline/pairing', invites: '/threadline/pairing/invites' },
     rows: ({ pairing, invites }, now) => waitingCards(pairingModel(pairing, invites, undefined, now), now)
-      .map((c, i) => row(`agent:${c.kind}:${c.iid || c.id || i}`, c.title, '', '#/people/agents')) },
+      .map((c, i) => ({ ...row(`agent:${c.kind}:${c.iid || c.id || i}`, c.title, '', '#/people/agents'),
+        ...(!c.iid && !c.id ? { positional: true } : {}) })) },
   { id: 'trust-requests', page: 'settings/allowed', reads: { trust: '/trust/requests' },
     rows: ({ trust }, now) => trustRequestNeedRows(trust, now) },
   { id: 'approvals', page: 'people/mandates', reads: { approvals: '/authorization-requests?status=pending' },
@@ -312,6 +313,7 @@ export const NEED_EXEMPT = [
   { file: 'conversations.js', phrase: 'Waiting on you', why: 'The conversation row repeats an existing project status. The original question keeps its own action and link.' },
   { file: 'home-model.js', phrase: '', why: 'Home itself: the card the sources feed, which the Needs-you list draws.' },
   { file: 'console.js', phrase: 'What needs you', why: 'Home itself: the card title.' },
+  { file: 'need-request.js', phrase: 'Needs you', why: 'The single request heading repeats an existing list item selected by its reference. It creates no additional request.' },
   { file: 'needs-strip.js', phrase: '', why: 'The Needs-you strip itself: it draws GET /needs, which these sources feed.' },
   { file: 'nav-model.js', phrase: 'waiting', why: 'A navigation description of the page, not a state.' },
   { file: 'promises-model.js', phrase: '', why: 'Already in the Needs-you list; the operator decided 2026-11-02 that only promises due within 24 hours count.' },
@@ -398,7 +400,7 @@ export function linkCoveredRows(rows) {
  * operator, plus which sources are unread (say "checking", never "quiet") or failed (say
  * partial, never "quiet"). A failed read keeps its last good rows for graceMs. 503 means off.
  */
-export function surfacedNeeds(known, now = Date.now(), graceMs = 120000, { raw = false, exclude = null } = {}) {
+export function surfacedNeeds(known, now = Date.now(), graceMs = 120000, { raw = false, exclude = null, identify = null } = {}) {
   // `built`: the sources whose rows this call built from a good read (not a grace copy, not off).
   const out = { rows: [], pending: [], failed: [], built: [] };
   // `exclude`: rows the server's owner-admission gate proved are not owner asks (needs-you-owner-source-adapters §1),
@@ -421,6 +423,7 @@ export function surfacedNeeds(known, now = Date.now(), graceMs = 120000, { raw =
     }
     const rows = s.rows(k.results, now, { raw });
     if (rows === UNREADABLE) { out.failed.push(s.id); if (k.rows && now - (k.rowsAt || 0) <= graceMs) add(s.id, k.rows); continue; }
+    if (identify) for (const row of rows) identify(row, s.id);
     k.rows = rows;
     k.rowsAt = now;
     out.built.push(s.id);

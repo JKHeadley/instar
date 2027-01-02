@@ -64,6 +64,15 @@ describe('paging the Needs-you strip', () => {
     control!.click();
     await Promise.resolve();
   }
+  it.each([true, false])('opens a single referenced request and retains the fallback, Home = %s', async home => {
+    const linkRef = 'a'.repeat(32);
+    const row = { legacy: true, parser: 'legacy-v1', title: 'Cedar', action: { kind: 'href', href: '#/people/secrets?s=waiting' } };
+    const data = { schemaVersion: 2, count: 2, complete: true, items: [{ ...row, linkRef, action: { kind: 'href', href: '#/capacity/accounts?s=needs' } }, row] };
+    stop = mountNeedsStrip(host, { get: async () => ({ ok: true, data }), hrefFor: (a: {href: string}) => a.href, home, open: true });
+    await Promise.resolve();
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('#/needs?ref=' + linkRef);
+    if (!home) expect(host.querySelectorAll('a')[1]?.getAttribute('href')).toBe(row.action.href);
+  });
   it('offers only future distinct local times on Sunday and Monday', () => {
     const sunday = new Date(2026, 11, 27, 14);
     expect(reminderTimes(sunday).map(([, t]) => t)).toEqual([new Date(2026, 11, 27, 17).getTime(), new Date(2026, 11, 28, 9).getTime()]);
