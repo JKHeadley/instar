@@ -1,0 +1,93 @@
+{
+  "ts": "2027-01-02T00:39:23.956Z",
+  "slug": "group-true-dates-and-lighter-copies",
+  "headCommit": "ab73e1599ac63ac82cb8006b6cb0cd0957a0abef",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 22,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/pre-push-rule-tests.mjs",
+      "src/monitoring/MaturationBoard.ts"
+    ],
+    "addedLines": 19,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "47af6d56b1faebb19c7e2d286288252a3b7b0a5ae65d9ed34d737f51e86c4634",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The board is drawn when somebody opens it, and the check runs when a developer pushes."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections. One moves the first day of a window on a board for reading. One leaves three folders of old records out of the temporary copy a developer check makes. Nobody gets a message and no setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T00-39-01-425Z-group-true-dates-and-lighter-copies-f6fbc28b.json",
+      "hash": "14881e65615f592c033b6fcd31d64771c36336b3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-true-dates-and-lighter-copies.md",
+      "hash": "b3a5e56ec9ac8c883db98ef306d1205944a3e7d6",
+      "stagedHash": "b3a5e56ec9ac8c883db98ef306d1205944a3e7d6"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 104
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/pre-push-rule-tests.mjs",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "ce0d881f435fec0174dc1be919620f30bbd271bc",
+        "stagedBlob": "46a50cd1e4049f8f04b98a87451eb6cef596ce06"
+      },
+      {
+        "path": "src/monitoring/MaturationBoard.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "2d371484140eef37448f402e38fa093ff6a90c29",
+        "stagedBlob": "c08de9f9b016be20df1309360f2fdacc1c0fc803"
+      }
+    ]
+  }
+}

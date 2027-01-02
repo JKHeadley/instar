@@ -25,6 +25,8 @@ A short named list of rule tests that the quick check now always runs, whatever 
 
 **It checks what the full run will check (changed 7 Dec 2026, CMT-2925).** The first version read the list from the author's own branch and ran it on the author's own copy. From 3 to 5 December, 25 full runs still failed a listed rule: in 20 the branch was older than the rule's place on the list, so the rule never ran, and in 4 of the other 5 the branch was 1 to 88 changes behind main, so the rule passed alone and failed once combined. Now the list is main's list together with the branch's, the tests run on the change combined with the newest main, and a branch that no longer combines cleanly is stopped with "rebase first".
 
+**Its temporary copy leaves out three folders (changed 1 Jan 2027).** When the check needs a temporary copy of the combined change, it leaves out only the folders with side-effects reviews, development decisions and development traces. The upcoming release notes stay in the copy. A test refuses a listed rule test that names one of these folders. It reads only the text of the listed files, so it can miss a helper that reads a record or a test that walks the whole tree.
+
 **It does not wave a push through without an answer.** The first version let the push go when the list was unreadable or the runner stopped without a result, and the 25th of those runs was one of these. Now every way of not reaching an answer stops the push and says why, in plain words. The skip switch below is the deliberate way past it.
 
 **It cannot silently run nothing.** A bad entry in the list is reported by name, and a test checks that every listed file exists and is not on the quick check's own exclusion list.

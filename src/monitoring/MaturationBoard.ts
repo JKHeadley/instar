@@ -545,6 +545,7 @@ export function buildMaturationBoard(input: BoardInput): MaturationBoardResponse
     let schedule: BoardFeature['schedule'] = null;
     const stageDates: BoardFeature['stageDates'] = [];
     let stageStart = '';
+    let lastNamedStageDate = '';
     let planned = '';
     let step: string | null = null;
     for (const rev of series) {
@@ -558,10 +559,15 @@ export function buildMaturationBoard(input: BoardInput): MaturationBoardResponse
         && (r.verdict === 'regressed' || r.verdict === 'on-track' || r.verdict === 'stalled');
       if (reopened) schedule = null;
       if (!stageDates.length || reopened || (r.stage && step && r.stage !== step)) {
-        stageStart = rev.date;
+        // A new stage may have finished between reviews. A witnessed reopening starts today.
+        stageStart = reopened ? rev.date : lastNamedStageDate || rev.date;
+        // The bound of an earlier stage or visit ends here.
+        if (r.stage || step) lastNamedStageDate = stageStart;
         stageDates.push({ stage: r.stage, first: null, completed: null, confirmed: null });
       }
       const dates = stageDates[stageDates.length - 1];
+      // A carried row repeats what was known; it does not show that the stage still held that day.
+      if (r.stage && r.evidenceReadToday !== false) lastNamedStageDate = rev.date;
       step = r.stage ?? step;
       dates.stage = step;
       if (!dates.confirmed) dates.first ??= r.expectedBy?.slice(0, 10) ?? null;

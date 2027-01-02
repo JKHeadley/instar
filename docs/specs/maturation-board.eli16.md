@@ -61,3 +61,5 @@ plan but no task yet now says so, instead of "nobody on it".
 ### How did the timing compare with the plan?
 
 Open a feature to see its first recorded target for each stage. When the review identifies the actual day the stage finished, the board shows both dates and how early or late it was. When only a review date is available, the board tells you when the review confirmed the result. Switching on a feature and measuring its effect can happen on different days.
+
+The board accepts a verified finish date from the last review listing the previous stage without marking it as copied through the day someone first confirmed the new stage. Both days count. Copying an earlier review does not move that window. If a fresh check after a confirmed result shows work still in progress or a setback, the window starts on the day of that check, even if the stage changed.

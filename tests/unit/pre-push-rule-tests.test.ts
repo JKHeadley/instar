@@ -128,6 +128,18 @@ describe('the shipped rule-test list and its wiring', () => {
     }
   });
 
+  it('lists no test that opens the papers the throwaway checkout leaves out (it would see them missing)', () => {
+    const constant = read('scripts/pre-push-rule-tests.mjs').match(/const PAPERS = \[([^\]]+)\]/);
+    const papers = [...(constant?.[1] ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(papers).toHaveLength(3);
+    // A path is a string that STARTS with the folder, or its last segment alone (path.join). Prose that mentions it is fine.
+    const opens = (text: string) => papers.filter((dir) => ["'", '"', '`'].some((q) =>
+      text.includes(`${q}${dir}`) || text.includes(`${q}${path.posix.basename(dir)}${q}`)));
+    expect(opens("path.join(ROOT, 'upgrades', 'side-effects')")).toEqual(['upgrades/side-effects']);
+    expect(opens("read('.instar/instar-dev-traces/a.json')")).toEqual(['.instar/instar-dev-traces']);
+    for (const file of parseRuleTestList(read('tests/rule-tests.json')).files) expect(opens(read(file)), file).toEqual([]);
+  });
+
   it('the pre-push hook runs the rule tests beside the smoke tier, before the smoke tests', () => {
     const hook = read('.husky/pre-push');
     const call = hook.indexOf('node scripts/pre-push-rule-tests.mjs || exit 1');

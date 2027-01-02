@@ -25,12 +25,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { pickCanonicalRemote, unionRuleTestLists } from './lib/rule-tests.mjs';
-import { failedTestFilesFromVitestJson, resolvePrePushBase } from './lib/pre-push-scope.mjs';
+import { failedTestFilesFromVitestJson, resolvePrePushBase, withoutGitEnv } from './lib/pre-push-scope.mjs';
 
 const LIST = 'tests/rule-tests.json';
 // Ten minutes: the listed files take seconds; the bound exists so a hung runner cannot hang a push.
 const RUN_TIMEOUT_MS = 10 * 60 * 1000;
 const ZERO = /^0+$/;
+// Papers of old changes: about half of all files in the tree. No listed rule test reads them
+// (tests/unit/pre-push-rule-tests.test.ts refuses a listed test that does). Left out of the throwaway checkout.
+const PAPERS = ['upgrades/side-effects', '.instar/instar-dev-decisions', '.instar/instar-dev-traces'];
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
 if (process.env.INSTAR_PRE_PUSH_RULES_SKIP === '1') {
@@ -141,7 +144,14 @@ function checkCommit({ repo, commonDir, head, sha, base, baseCommit, nodeModules
       const commit = git(['commit-tree', tree, '-p', sha, '-p', baseCommit, '-m', 'pre-push rule tests: merged tree (temporary)'], {
         env: { ...process.env, GIT_AUTHOR_NAME: 'pre-push', GIT_AUTHOR_EMAIL: 'pre-push@localhost', GIT_COMMITTER_NAME: 'pre-push', GIT_COMMITTER_EMAIL: 'pre-push@localhost' },
       });
-      git(['worktree', 'add', '--detach', '--quiet', checkout, commit]);
+      git(['worktree', 'add', '--detach', '--no-checkout', '--quiet', checkout, commit]);
+      // A push from a linked worktree hands the hook GIT_DIR: with it, git would write into the author's own index.
+      const here = { cwd: checkout, env: withoutGitEnv() };
+      // The pattern file belongs to this worktree alone; `git sparse-checkout set` would change the shared config.
+      const patterns = path.resolve(checkout, git(['rev-parse', '--git-path', 'info/sparse-checkout'], here));
+      fs.mkdirSync(path.dirname(patterns), { recursive: true });
+      fs.writeFileSync(patterns, ['/*', ...PAPERS.map((dir) => `!/${dir}/`), ''].join('\n'));
+      git(['-c', 'core.sparseCheckout=true', '-c', 'core.sparseCheckoutCone=false', 'read-tree', '-mu', 'HEAD'], here);
       fs.symlinkSync(nodeModules, path.join(checkout, 'node_modules'), 'junction'); // junction: no privilege needed on Windows
       cwd = checkout;
     }
