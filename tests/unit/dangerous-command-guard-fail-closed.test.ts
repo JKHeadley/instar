@@ -22,7 +22,8 @@ import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { DEPLOYMENT_COHERENCE_GUARD } from '../../src/core/deploymentCoherenceGuard.js';
 import { renderInitGuard } from '../helpers/renderInitGuard.js';
 import { guardWithoutLookupBudget } from '../helpers/guardWithoutLookupBudget.js';
-import { waitDeadlineMs } from '../helpers/loadScale.js';
+import { hangLimitMs } from '../helpers/loadScale.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const BASH = fs.existsSync('/bin/bash') ? '/bin/bash' : 'bash';
@@ -52,7 +53,7 @@ const guards: Record<string, string> = {};
  * and the installed hook use `guards`, the shipped text. A process running an untimed copy is ended after UNTIMED_LIMIT_MS.
  */
 const untimed: Record<string, string> = {};
-const UNTIMED_LIMIT_MS = waitDeadlineMs(10_000);
+const UNTIMED_LIMIT_MS = hangLimitMs();
 
 beforeAll(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-dcg-fail-closed-'));
@@ -183,7 +184,7 @@ describe.each(ALL)('dangerous-command-guard (%s copy): unreadable input is refus
   });
   it('without a working python3 the event is read with node, still failing closed', () => {
     const nopy = fs.mkdtempSync(path.join(tmp, 'nopy-'));
-    fs.writeFileSync(path.join(nopy, 'python3'), '#!/bin/sh\nexit 127\n', { mode: 0o755 });
+    writeStandInScript(path.join(nopy, 'python3'), '#!/bin/sh\nexit 127\n'); // a new program file would first wait for macOS's check
     const env = { PATH: `${nopy}:${path.join(tmp, 'bin')}:${process.env.PATH}` };
     expect(run(g, { stdin: JSON.stringify({ tool_name: 'Bash', tool_input: { command: RF } }), env }).rc).toBe(2);
     expect(run(g, { stdin: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } }), env }).rc).toBe(0);
