@@ -37,7 +37,7 @@ export const ORDER_CLOSED_STATES: readonly OrderState[] = ['delivered', 'withdra
 
 export type OrderEventKind =
   | 'create' | 'confirm' | 'dismiss' | 'deliver' | 'withdraw'
-  | 'reschedule' | 'reassign' | 'adopt' | 'expire-unconfirmed';
+  | 'reschedule' | 'reassign' | 'adopt' | 'expire-unconfirmed' | 'handed-in';
 
 export interface OrderActor {
   session?: string;
@@ -70,7 +70,11 @@ export function orderRun(raw: unknown): OrderRun {
 export interface OrderEvent {
   run?: OrderRun;
   /** A worker confirmation does not confirm a proposal or alter its terms. */
-  worker?: 'start' | 'late';
+  worker?: 'start' | 'late' | 'estimate';
+  recordShown?: boolean;
+  recordShownAt?: string;
+  revision?: boolean;
+  informed?: boolean;
   assignment?: string;
   estimateMinutes?: number;
   /** Generated on the machine where the write originates; dedupes retries. */
@@ -238,7 +242,7 @@ export function normalizeRefs(raw: unknown): string[] {
 // the issuer's list, so no other character is accepted.
 export const ORDER_CONV_KEY_RE = /^(telegram:[1-9][0-9]{0,15}|slack:[A-Za-z0-9_.:-]{1,120}|app:[A-Za-z0-9_-]{1,120}|[A-Za-z0-9_-]{8,120})$/;
 export const ORDER_DONE_CHECK_RE = /^(PR [\w.-]+\/[\w.-]+#\d+ merged|page https?:\/\/\S+ contains ".{1,200}")$/;
-export const ORDER_EVENT_KINDS: readonly OrderEventKind[] = ['create', 'confirm', 'dismiss', 'deliver', 'withdraw', 'reschedule', 'reassign', 'adopt', 'expire-unconfirmed'];
+export const ORDER_EVENT_KINDS: readonly OrderEventKind[] = ['create', 'confirm', 'dismiss', 'deliver', 'withdraw', 'reschedule', 'reassign', 'adopt', 'expire-unconfirmed', 'handed-in'];
 /** The event kinds another machine may forward through the `events` op (the order actions); create,
  *  adopt and expire-unconfirmed are only ever written by the machine that holds the order. */
 export const ORDER_FORWARDED_EVENT_KINDS: readonly OrderEventKind[] = ['confirm', 'dismiss', 'deliver', 'withdraw', 'reschedule', 'reassign'];
@@ -277,7 +281,7 @@ export function validatePeerEvent(raw: unknown, nowMs: number): OrderEvent | nul
   const kind = e.kind as OrderEventKind;
   const at = isoNotAhead(e.at, nowMs);
   if (!eventId || !originMachineId || !ORDER_EVENT_KINDS.includes(kind) || !at) return null;
-  if (e.worker !== undefined && (kind !== 'confirm' || (e.worker !== 'start' && e.worker !== 'late') ||
+  if (e.worker !== undefined && (kind !== 'confirm' || (e.worker !== 'start' && e.worker !== 'late' && e.worker !== 'estimate') ||
       !optToken(e.assignment) || !eventId.startsWith('worker-confirm:' + e.worker + ':'))) return null;
   const a = (e.actor && typeof e.actor === 'object') ? e.actor as Record<string, unknown> : null;
   if (!a || typeof a.verified !== 'boolean') return null;
@@ -298,10 +302,14 @@ export function validatePeerEvent(raw: unknown, nowMs: number): OrderEvent | nul
   const evidence = e.evidence === undefined ? undefined : cleanOrderText(e.evidence);
   return {
     eventId, originMachineId, kind, at, actor,
-    ...((kind === 'confirm' || kind === 'deliver') && e.run ? { run: orderRun(e.run) } : {}),
-    ...(kind === 'confirm' && (e.worker === 'start' || e.worker === 'late') && optToken(e.assignment)
-      ? { worker: e.worker, assignment: e.assignment as string,
-        ...(validEstimate(e.estimateMinutes) ? { estimateMinutes: e.estimateMinutes } : {}) } : {}),
+    ...((kind === 'confirm' || kind === 'deliver' || kind === 'reschedule' || kind === 'handed-in') && e.run ? { run: orderRun(e.run) } : {}),
+    ...(kind === 'confirm' && (e.worker === 'start' || e.worker === 'late' || e.worker === 'estimate') ? { worker: e.worker } : {}),
+    ...((e.worker || kind === 'handed-in' || kind === 'deliver' || kind === 'reschedule' || kind === 'confirm') && optToken(e.assignment)
+      ? { assignment: e.assignment as string,
+        ...(kind === 'handed-in' && e.recordShown === true && isoNotAhead(e.recordShownAt, nowMs)
+          ? { recordShown: true, recordShownAt: e.recordShownAt as string } : {}),
+        ...(kind !== 'handed-in' && validEstimate(e.estimateMinutes)
+          ? { estimateMinutes: e.estimateMinutes, informed: e.informed === true, revision: e.revision === true } : {}) } : {}),
     ...(reason ? { reason } : {}), ...(evidence ? { evidence } : {}),
     ...(to ? { to } : {}), ...(from ? { from } : {}),
   };
@@ -428,10 +436,10 @@ const CLOSING: Partial<Record<OrderEventKind, OrderState>> = {
 
 // The reserved id also survives a trip through an older peer that drops optional fields.
 export function workerConfirmation(e: OrderEvent): boolean {
-  return e.kind === 'confirm' && (!!e.worker || /^worker-confirm:(start|late):/.test(e.eventId));
+  return e.kind === 'confirm' && (!!e.worker || /^worker-confirm:(start|late|estimate):/.test(e.eventId));
 }
 
-export function workerEventId(kind: 'start' | 'late', assignment: string, id: string): string {
+export function workerEventId(kind: 'start' | 'late' | 'estimate', assignment: string, id: string): string {
   const key = crypto.createHash('sha256').update(JSON.stringify([assignment, id])).digest('hex');
   return 'worker-confirm:' + kind + ':' + key;
 }
@@ -472,7 +480,23 @@ export function workerProgress(block: OrderBlock) {
     late = events.find(e => e.kind === 'confirm' && e.worker === 'late' && e.assignment === assignment &&
       e.actor.conversationKey === key && Date.parse(e.at) >= from && Date.parse(e.at) <= closedAt);
   }
-  return { assignment, start, late, startUnreadable: !start && stripped };
+  const own = events.filter(e => e.assignment === assignment && e.actor.conversationKey === key &&
+    Date.parse(e.at) >= assignedAt && Date.parse(e.at) <= closedAt);
+  const handedIn = own.find(e => e.kind === 'handed-in');
+  const estimates = own.filter(e => validEstimate(e.estimateMinutes) && e.kind !== 'deliver' &&
+    (e.kind === 'reschedule' || e.kind === 'confirm') && (e.worker !== 'late' || e === late));
+  // Several submissions can have the same millisecond. Keep a known revision behind the first.
+  estimates.sort((a, b) => Number(!!a.revision) - Number(!!b.revision) || compareEvents(a, b));
+  return { assignment, start, late, handedIn, estimates, startUnreadable: !start && stripped };
+}
+
+/** The same assignment has one receipt, even across retries and machines. */
+export function receipt(block: OrderBlock, view: OrderView, machine: string, now: number, recordShown: boolean, run?: OrderRun): OrderEvent {
+  const { assignment } = workerProgress(block);
+  return { kind: 'handed-in', eventId: 'handed-in:' + crypto.createHash('sha256').update(assignment).digest('hex'),
+    assignment, at: new Date(now).toISOString(), originMachineId: machine, recordShown, run,
+    ...(recordShown ? { recordShownAt: new Date(now).toISOString() } : {}),
+    actor: { server: 'order-pass', conversationKey: view.assigneeKey, verified: false } };
 }
 
 export function replayOrder(block: OrderBlock): OrderView {
@@ -514,7 +538,15 @@ export function mergeOrderCopies(copies: OrderBlock[]): OrderBlock {
   if (copies.length === 0) throw new Error('mergeOrderCopies: no copies');
   const [first] = copies;
   const seen = new Map<string, OrderEvent>();
-  for (const c of copies) for (const ev of c.history) if (!seen.has(ev.eventId)) seen.set(ev.eventId, ev);
+  for (const c of copies) for (const ev of c.history) {
+    const prior = seen.get(ev.eventId);
+    if (!prior) seen.set(ev.eventId, ev);
+    else if (ev.kind === 'handed-in' && prior.kind === 'handed-in') {
+      const first = compareEvents(ev, prior) < 0 ? ev : prior;
+      const shown = [ev.recordShownAt, prior.recordShownAt].filter((at): at is string => !!at).sort()[0];
+      seen.set(ev.eventId, shown ? { ...first, recordShown: true, recordShownAt: shown } : first);
+    }
+  }
   const rank = { pending: 0, 'gave-up': 1, sent: 2 } as const;
   let creationNotice = first.creationNotice;
   for (const c of copies) {
@@ -718,10 +750,12 @@ export function renderIssuerDigest(d: IssuerDigest, opts: { maxLines?: number; d
 }
 
 /** The ways to close an order, the reply that carries the result first. */
-export const closeOrderLine = (orderId: string): string => `When you begin, you may POST /orders/${orderId}/confirm with {"start":true}, optionally adding estimateMinutes, and the header X-Instar-Session-Id: $INSTAR_SESSION_ID. Close it with the letter that carries your result: add "closesOrder":"${orderId}" to that POST /messages/send to the session that gave the order. Or POST /orders/${orderId}/deliver {evidence} with the header "X-Instar-Session-Id: $INSTAR_SESSION_ID", which says who closed it, /reschedule {newTime, reason}, or ask its sender to withdraw it.`;
+export const closeOrderLine = (orderId: string, record?: string, ask = true): string =>
+  (ask ? `How many minutes of work is this for you? Say it before you begin. On your next progress letter add "orderId":"${orderId}","estimateMinutes":N. No extra call needed.\n${record ? record + '\n' : ''}To record a start, POST /orders/${orderId}/confirm {"start":true,"estimateMinutes":N} with X-Instar-Session-Id: $INSTAR_SESSION_ID. ` : '') +
+  `Close it with the letter that carries your result: add "closesOrder":"${orderId}" to that POST /messages/send to the session that gave the order. Or POST /orders/${orderId}/deliver {evidence} with the header "X-Instar-Session-Id: $INSTAR_SESSION_ID", which says who closed it, /reschedule {newTime, reason}, or ask its sender to withdraw it.`;
 
 /** The order message an assignee receives. Fixed template; never person-facing text. */
-export function renderAssigneeNotice(moment: 'created' | 'due-soon' | 'overdue' | 'pickup', block: OrderBlock, view: OrderView): string {
+export function renderAssigneeNotice(moment: 'created' | 'due-soon' | 'overdue' | 'pickup', block: OrderBlock, view: OrderView, record?: string): string {
   const head = {
     created: 'You have a new order.',
     'due-soon': 'An order you owe is due in 30 minutes.',
@@ -737,7 +771,7 @@ export function renderAssigneeNotice(moment: 'created' | 'due-soon' | 'overdue' 
   if (block.doneCheck) parts.push(`Done check: ${fenceUntrusted('order.doneCheck', block.doneCheck)}`);
   if (block.sourceMessageId) parts.push(`It belongs to a letter you were sent: GET /messages/${block.sourceMessageId}.`);
   if (block.body) parts.push(`Details: ${fenceUntrusted('order.body', block.body)}`);
-  parts.push(closeOrderLine(block.orderId));
+  parts.push(closeOrderLine(block.orderId, record, moment === 'created' && !workerProgress(block).handedIn?.recordShown && !workerProgress(block).estimates.length));
   return parts.join('\n');
 }
 
