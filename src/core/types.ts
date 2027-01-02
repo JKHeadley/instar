@@ -6529,6 +6529,12 @@ export interface ThreadlineListenerConfig {
 }
 
 export interface ThreadlineConfig {
+  canonicalHistory?: {
+    /** Join a known workstream by default. An explicit fork still starts a separate thread. */
+    conversationDiscipline?: { enabled?: boolean; dryRun?: boolean };
+    workstreamKeyMode?: 'subject-slug' | 'peer-only' | 'off';
+    [key: string]: unknown;
+  };
   /** Whether cloud relay is enabled (default: false, opt-in) */
   relayEnabled: boolean;
   /**

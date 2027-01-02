@@ -981,23 +981,9 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       holdingNoticeMinIntervalMs: 300000, // 5 min global floor per thread (FD-3)
       dryRunRetentionDays: 7,
     },
-    // Canonical, symmetric history + conversation discipline (Threadline
-    // Robustness Phase 2, CMT-1362). The canonical per-thread log + append funnel
-    // + read-source UNION + symmetry DETECTION are CORE/ungated (additive,
-    // gain-only, observability). The ONE behavior change — the D-E resolver JOIN
-    // that reroutes which threadId an outbound send uses (a one-way wire effect) —
-    // is DEV-GATED + dry-run-first: `conversationDiscipline.enabled` is deliberately
-    // OMITTED so the server resolves it via the developmentAgent gate
-    // (`enabled ?? !!config.developmentAgent`) — live on a dev agent, dark on the
-    // fleet — and `dryRun:true` only LOGS the would-join decision (performs no
-    // reroute) until an operator flips it off after telemetry proves the join/fork
-    // rate. applyDefaults deep-merges this under `threadline` on update (Migration
-    // Parity). Spec: docs/specs/THREADLINE-CANONICAL-HISTORY-SPEC.md.
+    // The update retires the old single-field preview default before filling missing fields.
     canonicalHistory: {
-      conversationDiscipline: {
-        // `enabled` OMITTED on purpose (dev-gate decides). NEVER hardcode it here.
-        dryRun: true,
-      },
+      conversationDiscipline: { enabled: true, dryRun: false },
       workstreamKeyMode: 'subject-slug', // 'subject-slug' | 'peer-only' | 'off'
       maxEntriesPerThread: 2000,         // live-segment cap before archive/ rotation
       seenSetMaxPerThread: 5000,         // in-memory dedup cache bound (live log is authority)
@@ -2539,6 +2525,9 @@ export function withNewAgentFeatures<T extends object>(config: T): T {
   const shipped = getInitDefaults('standalone') as { autonomousSessions: Record<string, unknown>; monitoring: Record<string, unknown> & { diskSteward: Record<string, unknown> } };
   applyDefaults(settings, {
     autonomousSessions: { codexTaskContinuation: shipped.autonomousSessions.codexTaskContinuation },
+    threadline: { canonicalHistory: {
+      conversationDiscipline: (SHARED_DEFAULTS.threadline as { canonicalHistory: Record<string, unknown> }).canonicalHistory.conversationDiscipline,
+    } },
     monitoring: {
       correctionLearning: shipped.monitoring.correctionLearning,
       // On at once; with both own switches written "off", the update never takes this agent for one that already cleared everything.
