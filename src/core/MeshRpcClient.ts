@@ -42,6 +42,12 @@ export interface MeshRpcClientDeps {
   timeoutMs?: number;
 }
 
+const unanswered = new WeakSet<object>();
+/** True only for an error of the call itself: no reply arrived. Local and reply errors stay false. */
+export function gotNoReply(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && unanswered.has(err);
+}
+
 export class MeshRpcClient {
   private readonly d: MeshRpcClientDeps;
   constructor(deps: MeshRpcClientDeps) {
@@ -83,14 +89,17 @@ export class MeshRpcClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetchFn(peer.url.replace(/\/$/, '') + '/mesh/rpc', {
+      const res = await Promise.resolve().then(() => fetchFn(peer.url.replace(/\/$/, '') + '/mesh/rpc', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         ...(command.type === 'install-exact' || command.type === 'disk-steward-prune' || command.type === 'machine-care-control' ? { redirect: 'error' as const } : {}),
         body: JSON.stringify(env),
         signal: controller.signal,
+      })).catch((err: unknown) => {
+        if (typeof err === 'object' && err !== null) unanswered.add(err);
+        throw err;
       });
-      const body = (await res.json().catch(() => ({}))) as { result?: unknown; reason?: string };
+      const body = ((await res.json().catch(() => ({}))) ?? {}) as { result?: unknown; reason?: string };
       return res.status === 200
         ? { status: 200, ok: true, result: body.result }
         : { status: res.status, ok: false, reason: body.reason };
