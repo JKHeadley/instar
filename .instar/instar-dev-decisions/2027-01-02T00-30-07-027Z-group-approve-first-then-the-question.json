@@ -1,0 +1,125 @@
+{
+  "ts": "2027-01-02T00:30:07.027Z",
+  "slug": "group-approve-first-then-the-question",
+  "headCommit": "ab73e1599ac63ac82cb8006b6cb0cd0957a0abef",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 33,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/work-model.js",
+      "dashboard/console/work.js"
+    ],
+    "addedLines": 20,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5111abd105e9cb82b62ea5f9f81e383e16d99868be0f0f856b9c0b367ac77bb6",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It changes which buttons a person sees on an approval, so another builder read the code and the owner of the page looked at the pictures.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T00-29-43-286Z-group-approve-first-then-the-question-d667392b.json",
+      "hash": "972f63d2b73899f063e34f2206f364f644951e36",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-approve-first-then-the-question.md",
+      "hash": "928817e63da5ee751e05bcfb09158ef36dbf2f02",
+      "stagedHash": "928817e63da5ee751e05bcfb09158ef36dbf2f02"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 217
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 92
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 118
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 170
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 61
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 128
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 84
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 243
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 3492
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2273
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "9ae9b5e56c88f9486d2d76895fd2696acc6655fc",
+        "stagedBlob": "566763815b1e905846d65fbc1a0eeeef9153f691"
+      },
+      {
+        "path": "dashboard/console/work-model.js",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "ab59b995b9674b5c20382a3815c359e84151642f",
+        "stagedBlob": "15c8cbee8cfc1be7a265bef2a29af755d7fc5fdc"
+      },
+      {
+        "path": "dashboard/console/work.js",
+        "added": 9,
+        "deleted": 10,
+        "baseBlob": "6904c5c4e1421e496bfe294e645768c5f21c09fa",
+        "stagedBlob": "a6ca3b8b2cd89e18a6dea16ae3e214e85e3b2f9e"
+      }
+    ]
+  }
+}

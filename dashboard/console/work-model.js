@@ -295,6 +295,14 @@ export function closedByYes(card) { return chiefOfStaffCard(card) && /:c:cos-yes
 /** Whose turn it is, for the card's colour: you (light red), agent or others (light blue), nobody. */
 export function turnOf(card) { return card && ['you', 'agent', 'others', 'nobody'].includes(card.turn) ? card.turn : null; }
 
+const awaitsApproval = (card) => card?.status === 'needs-approval' || card?.status === 'not-started';
+/** A card that still waits for its approval names its question as the next step; `shown`: the text already stands on it. */
+export function questionAfterApproval(card, shown = false) {
+  const text = awaitsApproval(card) && !card.closeout ? str(card.question?.text) : '';
+  if (!text) return '';
+  return shown ? 'You can answer this after you approve.' : `After you approve, this question follows: ${text}`;
+}
+
 /**
  * The buttons that apply to a card, in order. `inSheet` adds the ones kept for the opened card
  * (Put on hold, Remove for good) so a row stays short.
@@ -327,8 +335,9 @@ export function cardActions(card, { inSheet = false } = {}) {
   if (card.closeout && card.closeout.tapId) add('unarchive', 'primary');
   // Where "Withdraw approval" would reopen a finished or closed card, only the wish itself can be taken back.
   if (stopAskingLine(card) && !out.some((x) => x.action === 'withdraw-approval')) add('ask-again');
-  // An answer can be given while the card is in another state too (a question on a held card).
-  if (card.question && card.status !== 'waiting-on-person' && !closed) add('answer');
+  // An answer can be given while the card is in another state too (a question on a held card), but not before the
+  // card is approved: then Approve is the one step, and the question follows it (questionAfterApproval).
+  if (card.question && card.status !== 'waiting-on-person' && !awaitsApproval(card) && !closed) add('answer');
   if (!closed) {
     // A card still waiting for approval has nothing done yet: it can only be declined.
     if (canClose(card)) { if (card.status !== 'needs-approval') add('close-done'); add(card.status === 'needs-approval' || card.status === 'not-started' ? 'decline' : 'close-not-important'); } else add('archive');

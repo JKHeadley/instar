@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-approve-first-then-the-question",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-02T00:29:43.286Z",
+  "artifactPath": "upgrades/side-effects/group-approve-first-then-the-question.md",
+  "artifactSha256": "abd78a4c12f5beef35926184b67673cd70a4d62da4e80d01b69c2a396a9a78eb",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/work-model.js",
+    "dashboard/console/work.js",
+    "tests/unit/console-work-brief.test.ts",
+    "tests/unit/console-work-model.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It changes which buttons a person sees on an approval, so another builder read the code and the owner of the page looked at the pictures.",
+  "eli16Path": "upgrades/side-effects/approve-first-then-the-question.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-approve-first-then-the-question.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5111abd105e9cb82b62ea5f9f81e383e16d99868be0f0f856b9c0b367ac77bb6",
+    "excludedPaths": [],
+    "withheldPathCount": 11,
+    "checkedAt": "2027-01-02T00:29:43.846Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
