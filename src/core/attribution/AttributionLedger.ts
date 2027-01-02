@@ -144,7 +144,7 @@ export class AttributionLedger {
     return this.claimIds.get(normalizedKey(person, this.scrub(claim))) ?? null;
   }
 
-  /** A pinned or earlier ledger row holds this ref, so it may stand without a live record. */
+  /** An earlier check kept this reference. The runtime checks pins separately. */
   hasRef(ref: SourceRef): boolean {
     this.load();
     return this.refs.has(refKey(ref));
@@ -249,7 +249,8 @@ export class AttributionLedger {
 
   private index(row: LedgerRow): void {
     this.claimIds.set(normalizedKey(row.person, row.claim), row.claimId);
-    if (row.ref && !neverReachedItsTarget(row)) this.refs.add(refKey(row.ref));
+    // Delivery and source evidence are separate. A recorded refusal can reach its target.
+    if (row.ref && (row.verdict === 'pass' || row.verdict === 'unchecked')) this.refs.add(refKey(row.ref));
   }
 
   private rotate(): void {
