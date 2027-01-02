@@ -111,6 +111,14 @@ describe('restarting an app conversation on a new engine (startApp)', () => {
     expect(spawns).toHaveLength(1);
   });
 
+  it('only the silent app start forwards the stop check to the session manager', async () => {
+    const opts = { reason: 'pickup' as const, internalNotice: 'Inspect the kiln.', recheck: () => true, pickupStopped: () => false };
+    await createAppSessionStarter(deps(), startDeps())(KEY, { framework: null, model: null }, opts);
+    expect(spawns[0].opts.pickupStopped).toBe(opts.pickupStopped);
+    await createAppInboundDispatch(deps())({ ...input, alias: -6 });
+    expect(spawns[1].opts.pickupStopped).toBeUndefined();
+  });
+
   it('a stop during the app memory check cancels a queued pickup', async () => {
     let allowed = true;
     const start = createAppSessionStarter(deps(), startDeps({ memoryPlace: async () => { allowed = false; return true; } }));

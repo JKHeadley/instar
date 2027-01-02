@@ -131,7 +131,8 @@ export function pickupTime(c: Commitment, now: number, self?: string | null): nu
   // A conversation can warrant an internal reminder without authorizing a start.
   if (!pickupKey(c) && !c.boundTuple) {
     const source = conversationKeys(c.sourceConversationKey);
-    if (!source || source.kind === 'telegram') return null;
+    const reportOnly = /^(?:whatsapp|imessage):\S/.test(c.sourceConversationKey ?? '');
+    if (!reportOnly && (!source || source.kind === 'telegram')) return null;
   }
   const dates = projectCommitmentDeadlines(c);
   const due = dates.nextUpdateDueAt ? Date.parse(dates.nextUpdateDueAt)
