@@ -1,0 +1,149 @@
+{
+  "ts": "2027-01-02T09:39:54.193Z",
+  "slug": "group-notes-silence-visible",
+  "headCommit": "ab73e1599ac63ac82cb8006b6cb0cd0957a0abef",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 196,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/TopicIntentCapture.ts",
+      "src/core/TopicIntentExtractor.ts",
+      "src/monitoring/contextBudgetMetrics.ts",
+      "src/monitoring/contextLayers/contextLayersBoot.ts",
+      "src/monitoring/contextLayers/layerCaptureWiring.ts",
+      "src/monitoring/contextLayers/layerSpendLog.ts",
+      "src/monitoring/contextLayers/layerTicker.ts"
+    ],
+    "addedLines": 175,
+    "deletedLines": 21
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ebdcac89247b9874220195cc70f5122e0af5fff113d766e25d65fe12134f75f8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Counting, two read fields and one local record line in seven source files. No setting, message or permission changes. A revert undoes it, and the older code ignores the extra fields in the counter file.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T09-39-25-627Z-group-notes-silence-visible-1126ad1c.json",
+      "hash": "9401f408b2f3a55757e577d731e20df0252b8a18",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-notes-silence-visible.md",
+      "hash": "7d96f8e99f729c2263f0ccbd0a66566f3bacc6a9",
+      "stagedHash": "7d96f8e99f729c2263f0ccbd0a66566f3bacc6a9"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 19
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 164
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 143
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 72
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 256
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 134
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 150
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1472
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/TopicIntentCapture.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "a13632bd49fc3ff62b19fa35df263d7e5780750d",
+        "stagedBlob": "0862799ae949ff69a8e66188726f38ec43aa5497"
+      },
+      {
+        "path": "src/core/TopicIntentExtractor.ts",
+        "added": 32,
+        "deleted": 1,
+        "baseBlob": "b339fc229126c1fcffc468183b52d53cca862a7a",
+        "stagedBlob": "fb22c722fac69e45bb0f712cf833304e16010d05"
+      },
+      {
+        "path": "src/monitoring/contextBudgetMetrics.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "f957dd8c174bc9f5a2fb271d28769b02625fd864",
+        "stagedBlob": "a69711355709d2a107bb33dfe74d6d1da0e38694"
+      },
+      {
+        "path": "src/monitoring/contextLayers/contextLayersBoot.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "1b805b9cc0403a27779a84839f113d55c1c83f0b",
+        "stagedBlob": "d096323d964c50f68d887d011c797961325b1afb"
+      },
+      {
+        "path": "src/monitoring/contextLayers/layerCaptureWiring.ts",
+        "added": 13,
+        "deleted": 4,
+        "baseBlob": "effa07d53402ba814823b59182615c7f3ff34104",
+        "stagedBlob": "c1b31a3ecc6573bebf0fd52b2c557d777b82b81e"
+      },
+      {
+        "path": "src/monitoring/contextLayers/layerSpendLog.ts",
+        "added": 25,
+        "deleted": 7,
+        "baseBlob": "08f4f32078917c15389e3811015e2c5605d509a1",
+        "stagedBlob": "48b454fe75aaff98390c7d3f38c9f1e8b8d4500e"
+      },
+      {
+        "path": "src/monitoring/contextLayers/layerTicker.ts",
+        "added": 81,
+        "deleted": 4,
+        "baseBlob": "5d78f61d1d508eb2e7766bbf733bba7bd38d8703",
+        "stagedBlob": "0026a0124b8b16abd9cf554c7835489baa2d78fa"
+      }
+    ]
+  }
+}
