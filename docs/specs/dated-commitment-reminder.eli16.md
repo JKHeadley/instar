@@ -28,6 +28,8 @@ The message says what I promised and that the date has come. It deliberately
 does **not** say the work is done — a reminder that implies completion is worse
 than no reminder, because it closes the question instead of reopening it.
 
+I can save a separate time to remind myself about the work without scheduling a message to you.
+
 ## Two choices worth explaining
 
 **Why one watcher instead of one alarm per promise.** The obvious approach is to

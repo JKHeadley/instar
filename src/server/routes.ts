@@ -574,7 +574,7 @@ import { endedByAPerson } from '../monitoring/AutonomousProgressHeartbeat.js';
 import { CheckInReminderReconciler } from '../monitoring/CheckInReminderReconciler.js';
 import { buildDateMissingHint, pickupKey } from '../monitoring/lateNoticeCore.js';
 import { detectPromisedTime } from '../monitoring/promisedUpdateDetector.js';
-import { connectEndHandoffs, makeHandOffPromise, makeLateEpochStore } from '../monitoring/promiseHandoff.js';
+import { connectEndHandoffs, makeHandOffPromise, makeLateEpochStore, promisePassMode, promiseReceiver } from '../monitoring/promiseHandoff.js';
 import { CheckInReminderTicker, resolveCheckInTickIntervalMs } from '../monitoring/CheckInReminderTicker.js';
 import { recordSessionsReadDiscrepancy } from '../monitoring/SessionsReadDiscrepancyProbe.js';
 import { RemoteCloseAudit } from '../core/RemoteCloseAudit.js';
@@ -45848,6 +45848,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     return null;
   };
+  const chiefKey = () => promiseReceiver(
+    ctx.liveConfig?.get?.<string | undefined>('followThrough.chiefOfStaffConversation', undefined)
+      ?? (ctx.config as { followThrough?: { chiefOfStaffConversation?: string } }).followThrough?.chiefOfStaffConversation,
+    ctx.state?.get?.<number>('chief-of-staff-topic'), () => ctx.telegram?.getLifelineTopicId?.(), ctx.appConversations,
+  );
   const canPickUpWithoutTelegram = () => !!ctx.ordersBridge?.startConversation && !!ctx.ordersBridge.pickupTarget;
   const runCheckInReminderPass = async ({ quiet }: { quiet: boolean }) => {
     const cfg = checkInReminderConfig();
@@ -45857,7 +45862,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // holdable by a gate that fails closed; the text is a fixed template with
     // no agent prose, so there is nothing for a tone gate to judge.
     const telegram = ctx.telegram;
-    const dryRun = cfg?.dryRun !== false;
+    const mode = promisePassMode(cfg, ctx.config);
+    // Without Telegram a live pickup must stay on the app and Slack path.
+    const dryRun = !mode.pickupLive;
     // One fresh pool view per pass, fetched only for an eligible promise.
     let listing: Promise<unknown> | undefined;
     const sessions = () => listing ??= poolListing().catch(err => {
@@ -45865,12 +45872,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       console.warn('[check-in-reminder] Could not read the session pool', err);
       return null;
     });
-    const chiefKey = () => {
-      const chief = ctx.state.get<number>('chief-of-staff-topic');
-      return ctx.liveConfig?.get?.<string | undefined>('followThrough.chiefOfStaffConversation', undefined)
-        ?? (ctx.config as { followThrough?: { chiefOfStaffConversation?: string } }).followThrough?.chiefOfStaffConversation
-        ?? (chief && chief > 1 ? `telegram:${chief}` : null);
-    };
     let history: ReturnType<typeof ctx.state.listSessions> | undefined;
     const start = ctx.ordersBridge?.startConversation;
     const target = (key: string) => {
@@ -45951,12 +45952,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             if (paused(topic)) return { started: false };
             return start(`telegram:${topic}`, brief, { since });
           },
+          hasReceiver: () => !!chiefKey(),
           tellChief: async (lines, refresh) => {
             const key = chiefKey();
-            if (!key) return;
+            if (!key) throw new Error('no receiver');
             const to = locateFromPoolListing(await sessions(), key);
             const match = /^telegram:(\d+)$/.exec(key);
-            const session = to.state === 'live' ? to.session : match && telegram?.getSessionForTopic(Number(match[1]));
+            const local = match ? telegram?.getSessionForTopic(Number(match[1]))
+              : key.startsWith('app:') ? ctx.appConversations?.sessionFor(key.slice(4)) : null;
+            const session = to.state === 'live' ? to.session
+              : local && ctx.sessionManager.isSessionAlive(local) ? local : null;
             if (!ctx.messageRouter || !session || session === '*' || session === 'best') throw new Error('No Chief of Staff letter destination');
             const agent = ctx.config.projectName ?? 'self';
             const result = await ctx.messageRouter.send(
@@ -45974,6 +45979,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // Overdue-promise follow-through (docs/specs/overdue-promise-follow-through.md):
         // the backlog epoch, the agent's zone for the late text, and a handoff that
         // only ever injects into a RUNNING session as a system notice.
+        pickupEpoch: makeLateEpochStore(ctx.config.stateDir, 'pickup'),
         lateEpoch: makeLateEpochStore(ctx.config.stateDir),
         timeZone: ctx.liveConfig?.get?.<string | undefined>('commitments.promisedUpdateCapture.timeZone', undefined) ?? null,
         ...(telegram && ctx.sessionManager ? {
@@ -46064,10 +46070,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         },
       },
       {
-        enabled: true,
-        // dryRun defaults TRUE: the graduated state is an explicit operator
-        // decision, never something that arrives by omission.
-        dryRun,
+        enabled: mode.enabled, dryRun: mode.dryRun, pickupLive: mode.pickupLive, chatDisabled: !mode.chat,
         selfMachineId: ctx.meshSelfId ?? null,
         ...(typeof cfg?.maxPerPass === 'number' ? { maxPerPass: cfg.maxPerPass } : {}),
         ...(typeof cfg?.maxLateTopicsPerPass === 'number' ? { maxLateTopicsPerPass: cfg.maxLateTopicsPerPass } : {}),
@@ -46085,8 +46088,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     intervalMs: resolveCheckInTickIntervalMs(checkInReminderConfig()?.tickIntervalMs),
     skipReason: () => {
       const cfg = checkInReminderConfig();
-      if (!resolveDevAgentGate(cfg?.enabled, ctx.config)) return 'feature-dark';
       if (cfg?.tickEnabled === false) return 'tick-disabled';
+      if (!promisePassMode(cfg, ctx.config).enabled) return 'feature-dark';
       if (!ctx.commitmentTracker) return 'no-tracker';
       if (cfg?.dryRun === false && !ctx.telegram && !canPickUpWithoutTelegram()) return 'no-delivery-transport';
       return null;
@@ -46190,12 +46193,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           }
         },
         projectLive: async key => locateFromPoolListing(await recentListing(), key).state === 'live',
-        chief: () => {
-          const configured = ftCfg<string | null>('chiefOfStaffConversation', null);
-          if (configured) return configured;
-          const topic = ctx.state.get<number>('chief-of-staff-topic');
-          return topic && topic > 1 ? 'telegram:' + topic : null;
-        },
+        chief: chiefKey,
         visible: key => {
           const topic = /^telegram:(\d+)$/.exec(key);
           const place = topic ? { telegramTopicId: Number(topic[1]) }
@@ -46330,7 +46328,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         },
         startConversation: ordersBridge?.startConversation ? (k, brief, o) => ordersBridge.startConversation!(k, brief, o) : undefined,
         startBlocked,
-        chiefOfStaffKey: () => ftCfg<string | null>('chiefOfStaffConversation', null),
+        chiefOfStaffKey: chiefKey,
         enabled: () => ftCfg<boolean>('enabled', true) !== false,
         digestHour: () => { const h = ftCfg<number>('digestHour', 8); return Number.isInteger(h) && h >= 0 && h <= 23 ? h : 8; },
         timeZone: () => ftCfg<string | undefined>('timeZone', undefined),
@@ -46457,8 +46455,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
    */
   router.post('/commitments/check-in-reminder/pass', async (_req, res) => {
     const cfg = checkInReminderConfig();
-    const enabled = resolveDevAgentGate(cfg?.enabled, ctx.config);
-    if (!enabled || !ctx.commitmentTracker) {
+    const mode = promisePassMode(cfg, ctx.config);
+    if (!mode.enabled || !ctx.commitmentTracker) {
       res.status(503).json({ error: 'check-in-reminder-not-enabled' });
       return;
     }
@@ -46484,8 +46482,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   /** GET /commitments/check-in-reminder — read-only posture + the dated backlog. */
   router.get('/commitments/check-in-reminder', (_req, res) => {
     const cfg = checkInReminderConfig();
-    const enabled = resolveDevAgentGate(cfg?.enabled, ctx.config);
-    if (!enabled || !ctx.commitmentTracker) {
+    const mode = promisePassMode(cfg, ctx.config);
+    if (cfg?.enabled === false || !ctx.commitmentTracker) {
       res.status(503).json({ error: 'check-in-reminder-not-enabled' });
       return;
     }
@@ -46493,7 +46491,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const dated = all.filter((c) => !!c.checkInAt);
     res.json({
       enabled: true,
-      dryRun: cfg?.dryRun !== false,
+      dryRun: mode.dryRun,
+      pickupLive: mode.pickupLive,
+      chatEnabled: mode.chat,
       datedCount: dated.length,
       // Surfaced deliberately: an exhausted reminder is a promise the user did
       // NOT receive, and it must be visible rather than buried in a stamp.
@@ -46760,7 +46760,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       });
       return;
     }
-    if (hasDeadline && beaconEnabled !== true) {
+    // An explicit opt-out can carry internal pickup times. A soft deadline still alerts the person.
+    const internalDeadline = hasOptOutReason && !softDeadlineAt;
+    if (hasDeadline && beaconEnabled !== true && !internalDeadline) {
       res.status(400).json({ error: 'commitment deadlines require "beaconEnabled": true' });
       return;
     }
