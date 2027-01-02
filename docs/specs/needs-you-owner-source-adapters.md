@@ -11,7 +11,7 @@ review-convergence: "2026-11-30T14:22:47.455Z"
 review-iterations: 6
 review-completed-at: "2026-11-30T14:22:47.455Z"
 review-report: "docs/specs/reports/needs-you-owner-source-adapters-convergence.md"
-related-work-review-sha256: 2a4f171aeee1b275eb808cc9ba57d3fd68b64b2321d36c0fc97d870361716c1d
+related-work-review-sha256: bd44f43bfb3c1009165ce9edabcf6e0e612416a7f0ed4a8f0c3ede738fefff9b
 cross-model-review: "codex-cli:gpt-6.2-astra"
 single-run-completable: true
 frontloaded-decisions: 9
@@ -232,7 +232,7 @@ Two layers, by client (Chief of Staff, 2026-11-30 00:48, msg 693054b1: "hiding w
 | merging | hidden (agent work) | (none) |
 | shipping-approvals | adapter (a) on the lease holder; known negatives hidden; unknown facts legacy | (a), Wed 2 Dec |
 | feedback | the GitHub-approval todo hidden only when every PR in its `prs[]` has a shipping-approvals row (same PR and head) that survives in the same read; otherwise kept as today; every other operator todo legacy | Design Standards: device routes for feedback authority proposals, own spec, target Fri 11 Dec |
-| accounts | adapter (c) for `phone-confirmation`; hidden while repair is automatic; other operator-only classes legacy | Machine Stewardship: templates or routes for other classes, target Fri 11 Dec |
+| accounts | adapter (c) for `phone-confirmation`; hidden while repair is automatic; other operator-only classes legacy. The hands-off rule in section 7 also applies. | Machine Stewardship: templates or routes for other classes, target Fri 11 Dec |
 | agents | legacy | Design Standards: verified-sender pairing invite device route, own spec, target Thu 10 Dec |
 | trust-requests | existing adapter; one-off operations hidden (agent coordination) | (done) |
 | approvals | legacy | Design Standards: device-signed approve route for authorization requests, own spec (a new trust mechanism), target Tue 8 Dec |
@@ -277,6 +277,10 @@ The merge watcher's snapshot on the lease holder (#3824) gains, per entry, `revi
 - Negative cases: a `confirm` wait (including baseline rows 6-12, on cards that already exist); an `answer` wait with no question (kept as today); a bearer body carrying a forged `writer` (stamped bearer, not admitted, still present on schema 1); a question from a session bound to another conversation (not admitted, kept as today); a free-text question; a question with duplicate or blank options; an approval card edited after the row was built; an agent-internal card; two open questions on one card.
 
 ### 7. Adapter (c): sign-in on the owner's phone
+
+Both filtered owner lists omit sign-in requests, including missing local logins, for an account with a current, sourced hands-off mark. A combined notice qualifies only when every copy names that account and matches its computer. The mark covers the account on every computer. After a takeover the answering computer’s own record counts. Each computer that can answer needs the mark.
+
+An absent or unreadable record supplies no marks, even if an earlier copy is available. If only the end date is unreadable, the row stays hidden until the entry is repaired. The reader reports this in `badExpiry`. Removing the mark or reaching a valid end date restores the usual rules on the next read. The separate rules for automatic and completed repairs still apply.
 
 Admit a relogin episode in `waiting-operator-only` with failure class `phone-confirmation` for a named account and machine, with template `subscription-signin-phone` ("Approve the sign-in request on your phone, then wait here"); its `detail` carries the verified account display name and machine name so the owner can match the prompt. If more than one such episode is pending at once, all of them stay as today, since the owner could not tell the prompts apart (test: two concurrent episodes). Its verifier re-checks the pooled relogin record in this read's snapshot; the row retires when the episode leaves `waiting-operator-only`. Negative cases: an episode in automatic repair (hidden); a different failure class (legacy); an episode that resolved between reads.
 
@@ -355,7 +359,7 @@ Errors on submission, unchanged from the Work Board tap route: `409 stale-card` 
 - **dev-agent-live:** Echo only, flag on after Project Alignment's replay passes on every installed decoder; the ladder metrics `negotiated-owner-read` and `owner-ask-preservation` each record events in the soak window and `owner-ask-lost` stays at 0; the replay is rerun on real rows before graduation; a lost real ask sends it back.
 - **fleet:** #3869's default-on, after Echo's rung passes and a second replay, with the same `owner-ask-preservation` requirement as the development step (at least one sample in seven days). With the filter on, the replay records counts only when all three projections are complete, every omission has a reason and neither format hides a card waiting on the person. The sample cannot establish whether each reason was right. The daily review and Instar Benchmark still check that.
 - **graduation criterion:** zero `owner-ask-lost` across every replay in the soak, every installed decoder passing, and the Chief of Staff's flip decision recorded.
-- **dark-window:** over. The flag is on for every agent: a missing value counts as on, and only an explicit `false` turns it off. A replay on one agent's real list left no row out without a reason, and a case with a server on which nothing is set keeps every real question in both list formats. The `accounts` row above holds as written: a sign-in is hidden only while the repair on its machine is set to `unattended`; when it is off, only watches, asks first or was not reported, the sign-in stays in the list.
+- **dark-window:** over. The flag is on for every agent: a missing value counts as on, and only an explicit `false` turns it off. A replay on one agent's real list left no row out without a reason, and a case with a server on which nothing is set keeps every real question in both list formats. The `accounts` row above holds as written: a sign-in is hidden only while the repair on its machine is set to `unattended`; when it is off, only watches, asks first or was not reported, the sign-in stays in the list. Section 7 also covers accounts marked hands-off.
 
 ## Open questions
 
