@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-dates-say-what-must-happen-first",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T09:51:50.437Z",
+  "artifactPath": "upgrades/side-effects/group-dates-say-what-must-happen-first.md",
+  "artifactSha256": "34f4b897e82703f9d74303293eeeddcff3a6fa01a65353d7b0779f9128d884b4",
+  "coveredFiles": [
+    "src/scaffold/agentSpeedDeadlines.ts",
+    "tests/unit/agent-speed-deadlines.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One function that writes a section of guidance, and its text. No gate, no stored data, no network.",
+  "eli16Path": "upgrades/side-effects/dates-say-what-must-happen-first.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-dates-say-what-must-happen-first.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "695d84d982622dadb70f517c942335935360701854ee42e690a27541a5fc1989",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T09:51:50.675Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
