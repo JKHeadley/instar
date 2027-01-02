@@ -3176,6 +3176,27 @@ export class AgentServer {
           const teamId = this.config.mobilePairing?.push?.teamId;
           return typeof keyPem === 'string' && typeof keyId === 'string' && typeof teamId === 'string' && teamId ? { keyPem, keyId, teamId } : null;
         },
+        computerActive: d => {
+          const key = deviceKeyOf(d);
+          return !!key && (!isBrowserDevice(d) || mp.browserOn()) && !mp.keyLedger?.isRevoked(deviceKeyHashOf(key), d.id)
+            && !mp.keyLedger?.keyRevoked(deviceKeyHashOf(key))
+            && mp.personOfDevice(d).ok;
+        },
+        macTopic: () => {
+          const topic = pushKeys.get('apns_mac_topic');
+          return typeof topic === 'string' && /^[a-zA-Z0-9-]+(?:[.][a-zA-Z0-9-]+)+$/.test(topic) ? topic : null;
+        },
+        webIdentity: create => {
+          const contact = configuredStableOrigin(options.config.tunnel);
+          if (!contact?.startsWith('https://')) return null;
+          const name = 'web_push_vapid_p8';
+          if (create && pushKeys.get(name) === undefined) {
+            const pair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+            pushKeys.set(name, pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
+          }
+          const pem = pushKeys.get(name);
+          return typeof pem === 'string' ? { pem, contact } : null;
+        },
         // Android (docs/specs/mobile-android-app.md §2.3): the Firebase service-account key, read before each send.
         fcmKey: () => pushKeys.get('fcm_service_account_json'),
         // An approval notice reaches an Android phone only when it can approve: active owner phone with a presence key.

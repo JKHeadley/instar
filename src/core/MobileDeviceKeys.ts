@@ -203,6 +203,15 @@ export interface DashboardGrant {
   pinMark: string;
 }
 
+export type ReplyDestination =
+  | { kind: 'web'; endpoint: string; auth: string; p256dh: string }
+  | { kind: 'mac'; token: string; environment: 'sandbox' | 'production' };
+
+export function replyComputer(d: DeviceRecord): boolean {
+  return d.status === 'active' && !d.scope && !d.setUpUnder && !d.joinedVia &&
+    !d.pushToken && (isBrowserDevice(d) || d.deviceKind === 'computer');
+}
+
 export interface DeviceRecord {
   id: string;
   deviceName: string | null;
@@ -252,6 +261,8 @@ export interface DeviceRecord {
    * never set on it, so an older version (which reads only `publicKey`) cannot authenticate it.
    */
   client?: 'browser';
+  replyDestination?: ReplyDestination;
+  replyVersion?: number;
   /** A computer added by scanning its QR code with an owner phone (docs/specs/mac-qr-pairing.md §4); absent ⇒ a phone. Wording only. */
   deviceKind?: 'computer';
   /**
@@ -584,6 +595,11 @@ export class DeviceRegistry {
     const f = this.normalize(this.read());
     const d = f.devices.find((x) => x.id === id);
     if (!d || d.status === 'revoked') return null;
+    if ((isBrowserDevice(d) || d.deviceKind === 'computer') &&
+        ((d.userId ?? null) !== person.userId || (d.role ?? 'owner') !== person.role)) {
+      delete d.replyDestination;
+      d.replyVersion = (d.replyVersion ?? 0) + 1;
+    }
     if (person.userId) d.userId = person.userId; else delete d.userId;
     if (person.role === 'owner') delete d.role; else d.role = person.role;
     this.write(f);
@@ -972,7 +988,7 @@ export class DeviceRegistry {
     const d = f.devices.find((x) => x.id === id);
     if (!d) return false;
     // A revoked record can never be activated: its activation intent goes with it (second-pass review).
-    if (d.status !== 'revoked') { d.status = 'revoked'; d.revokedAt = at ?? new Date(this.now()).toISOString(); delete d.activating; delete d.dashboardGrant; clearPush(d); this.write(f); }
+    if (d.status !== 'revoked') { d.status = 'revoked'; d.revokedAt = at ?? new Date(this.now()).toISOString(); delete d.activating; delete d.dashboardGrant; delete d.replyDestination; clearPush(d); this.write(f); }
     try { this.onRevoked?.(); } catch { /* @silent-fallback-ok: the sessions check the approval themselves at every use */ }
     return true;
   }
@@ -986,6 +1002,9 @@ export class DeviceRegistry {
     const f = this.normalize(this.read());
     const d = f.devices.find((x) => x.id === id);
     if (!d || d.status !== 'active') return { ok: false, reason: 'not-active' };
+    if (r.token && (d.replyDestination || f.devices.some(x => x.replyDestination?.kind === 'mac' && x.replyDestination.token === r.token))) {
+      return { ok: false, reason: 'revision-conflict' };
+    }
     const prev = d.pushRevision ?? 0;
     if (r.revision < prev) return { ok: false, reason: 'stale-revision' };
     if (r.revision === prev) {
@@ -1009,6 +1028,22 @@ export class DeviceRegistry {
     }
     this.write(f);
     return { ok: true, revision: r.revision, version: d.pushVersion ?? 0 };
+  }
+
+  setReplyDestination(id: string, version: number, target: ReplyDestination | null): boolean {
+    const f = this.normalize(this.readStrict());
+    const d = f.devices.find(x => x.id === id);
+    if (!d || !replyComputer(d) || (d.replyVersion ?? 0) !== version) return false;
+    if (target) {
+      if (isBrowserDevice(d) !== (target.kind === 'web')) return false;
+      if (f.devices.some(other => other.id !== id && (target.kind === 'web'
+        ? other.replyDestination?.kind === 'web' && other.replyDestination.endpoint === target.endpoint
+        : other.pushToken === target.token || (other.replyDestination?.kind === 'mac' && other.replyDestination.token === target.token)))) return false;
+      d.replyDestination = target;
+    } else delete d.replyDestination;
+    d.replyVersion = version + 1;
+    this.write(f);
+    return true;
   }
 
   /** An APNs answer that retires a token clears it only if the record still holds that version. */

@@ -2256,6 +2256,7 @@ a.rq-row::after { content: '›'; font-size: 24px; color: var(--accent-strong); 
 .chat-question-link { display: flex; align-items: center; min-height: 44px; padding-left: var(--s-3); color: var(--accent); }
 .chat-view-toggle .chip[aria-pressed="true"] { font-weight: 700; }
 .chat-browser-settings { margin-top: var(--s-4); }
+.chat-browser-settings, .chat-browser-settings > div { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .chat-row.chat-pinned { border-radius: var(--r-md); background: var(--accent-wash); padding: var(--s-3); }
 .chat-project-row + .chat-question-link { margin: 0 0 4px 28px; padding: 0 12px; width: fit-content; background: var(--accent-wash); border-radius: var(--r-md); }
 .chat-subgroup { min-width: 0; border-inline-start: 1px solid var(--hairline-strong); padding-inline-start: 8px; }

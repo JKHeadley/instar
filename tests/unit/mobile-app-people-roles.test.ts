@@ -415,7 +415,8 @@ describe('route tiers (team-roles-and-access §3.7)', () => {
     expect(tierFor('POST', '/mobile/performance')).toBe('guest');
     expect(tierFor('GET', '/mobile/performance')).toBe('owner');
     // 48. POST /mobile/work-board/cards/<id>/owner lets members pass cards they own to another reader.
-    expect(open).toBe(48);
+    // 49: POST /mobile/device/reply-alerts sets the alerts of the person's own device, like /mobile/device/push.
+    expect(open).toBe(49);
   });
 
   it.each([
