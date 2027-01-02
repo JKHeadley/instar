@@ -336,8 +336,8 @@ describe('every read of another machine is signed or named', () => {
       'jobCostRoutes.ts dial', 'jobTriageRoutes.ts dial',
       'jobTriageRoutes.ts fetchPool', 'jobTriageRoutes.ts fetchPool', // cooldown and display
       'jobTriageRoutes.ts isPeerUrlAllowedForCredentials', // scheduler only
-      ...Array(10).fill('routes.ts isPeerUrlAllowedForCredentials'), // surface a new token preflight
-      ...Array(7).fill('routes.ts requestPeer'), // three writes, two protections, passkeys and corrections
+      ...Array(9).fill('routes.ts isPeerUrlAllowedForCredentials'), // surface a new token preflight
+      ...Array(6).fill('routes.ts requestPeer'), // two writes, two protections, passkeys and corrections
     ].sort());
   });
 });

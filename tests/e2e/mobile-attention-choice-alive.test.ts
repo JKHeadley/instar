@@ -5,7 +5,7 @@
  * over real loopback. Wiring integrity: on the production allowlist (not 403), mounted (not 404),
  * live (not 503), and the item really changes; the raw PATCH stays refused to the phone.
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,6 +53,7 @@ async function boot() {
   new LocalAttentionItems(stateDir).raise({ id: 'telegram-ingress:unauthenticated:2026-11-06', title: 'Something other than the lifeline called my Telegram intake', summary: 'A request without the lifeline secret reached the internal Telegram message route.', priority: 'HIGH', category: 'security', source: 'agent' });
   const config = {
     projectName: 'attention-choice-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: true, dashboardPin: PIN,
+    multiMachine: { seamlessness: { ws41DurableAck: false } },
     mobilePairing: { multiRoute: { enabled: false } },
     tunnel: { enabled: true, type: 'named', token: 'x', hostname: HOST },
     sessions: { claudePath: '/usr/bin/echo', maxSessions: 4, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
@@ -89,8 +90,8 @@ async function boot() {
 }
 
 describe('Needs-you choices — production wiring', () => {
-  it('is alive: the phone ignores a real item and it leaves the open list', async () => {
-    const { server, config } = await boot();
+  it('the phone can retry Done after a connection failure and Ignore removes an open item', async () => {
+    const { server, config, stateDir } = await boot();
     const app = server.getApp();
     const listener = app.listen(0);
     listeners.push(listener);
@@ -120,6 +121,33 @@ describe('Needs-you choices — production wiring', () => {
       return raw ? r.send(raw.toString()) : r;
     };
     expect((await signed('POST', '/mobile/device/confirm', { code })).body.status).toBe('active');
+
+    // Leave the signed phone endpoint up but make the owning PATCH unreachable.
+    const store = new LocalAttentionItems(stateDir);
+    const task = 'sample-review';
+    expect(store.raise({ id: task, title: 'Review a draft', summary: 'Check the sample draft.' })).toBe(true);
+    const done = () => signed('POST', '/mobile/attention/' + task + '/choice', { choice: 'done' });
+    const target = config as unknown as { port: number };
+    const port = target.port;
+    try {
+      target.port = 0;
+      const away = await done();
+      expect(away.status).toBe(502);
+      expect(away.body).toMatchObject({ ok: false, error: 'not-changed', message: expect.stringContaining('Try again') });
+      expect(store.get(task)?.status).toBe('OPEN');
+    } finally {
+      target.port = port;
+    }
+    const writes = vi.spyOn(LocalAttentionItems.prototype, 'setStatus');
+    try {
+      const retry = await done();
+      expect(retry.status).toBe(200);
+      expect(retry.body).toMatchObject({ ok: true });
+      expect(store.get(task)?.status).toBe('DONE');
+      expect(writes.mock.calls.filter(([id]) => id === task)).toHaveLength(1);
+    } finally {
+      writes.mockRestore();
+    }
 
     const id = 'telegram-ingress:unauthenticated:2026-11-06';
     const before = await signed('GET', '/attention?status=OPEN');

@@ -4,6 +4,8 @@ The app's home screen has a "Needs you" list. Some rows there are health problem
 
 This change gives the notices the same treatment. The app now shows which machine raised each one, read from what the agent already sends. Its sheet gets two buttons: Done, when it's settled, and Ignore, when you don't want it. Ignore asks once before it goes. Both use the same route the dashboard uses to close a notice, so the same rules apply, and the dashboard records that it was settled from the owner's phone.
 
+If Done cannot reach the computer that holds the notice, try again when it is back. No other computer saves the tap for later.
+
 Only the owner's paired phone can do this, signed with the phone's own key, the same way the existing hide buttons work. It doesn't need Face ID, because closing a notice changes no permission and starts or stops nothing. A closed notice is kept and can be reopened from the dashboard. If the agent hasn't updated yet, the app says so instead of failing silently.
 
 What you need to decide: nothing.
