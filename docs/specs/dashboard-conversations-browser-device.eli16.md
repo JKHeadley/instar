@@ -56,6 +56,10 @@ If the dashboard cannot verify a message, it says the signature “couldn’t be
 
 One change behind one switch that is on for Echo: the server pieces (browser setup and approval, the browser's allowed list, the 💻 wording), then the Conversations page. It is tested end to end on a throwaway agent connected to test Telegram and Slack channels — on a laptop-size and a phone-size screen, covering normal use, both chat services, a restart, switching off and on, two tabs, a lost response, an existing phone still working, and removing the browser — before anyone is asked to use it.
 
+## Reply alerts (2 January)
+
+In Chats, choose Check reply alerts and turn them on in each browser you want to use. An alert says that there is a reply and never shows its text. Signing out leaves alerts on. On a shared computer, turn them off or forget the browser first and wait until the change is confirmed.
+
 ## What you actually need to decide
 
 Is it right that a browser becomes its own device, approved through the same channel a new phone would be (on Echo: your private Telegram chat or your phone), announced to you when added, and limited to conversations and files? Yes or no.

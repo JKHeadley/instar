@@ -45,7 +45,7 @@ import { renderIdeas, ideasTile } from './ideas.js';
 import { renderWork } from './work.js';
 import { renderConversations, conversationsTile } from './conversations.js';
 import { paceCard } from './pace.js';
-import { WORDS as LINKED_WORDS, isLinkedToken, keepLinkedSession, openSession, phoneOffer, takeOverLinked } from './linked-dashboard.js';
+import { WORDS as LINKED_WORDS, isLinkedToken, signedOutByUser, setSignedOut, keepLinkedSession, openSession, phoneOffer, takeOverLinked } from './linked-dashboard.js';
 import { takeTicket, signInAtBoot, validToken } from './ticket-model.js';
 import { createLifecycle, splitHash } from './page-lifecycle.js';
 import { renderChats } from './chats.js';
@@ -66,6 +66,8 @@ const REFRESH_MS = 30000;
 let token = '';
 let authGeneration = 0;
 let authLogoutFence = null;
+const alertVisit = globalThis.location?.hash?.startsWith('#/work/chats?') &&
+  new URLSearchParams(location.hash.split('?')[1]).get('alert') === '1';
 let authLogoutFenceBound = false;
 let outboxStart = null;
 let outboxProblem = '';
@@ -205,7 +207,7 @@ async function ensureConsoleOutbox() {
   return outboxStart;
 }
 /** A sibling's logout ends this local session; it never signs in as the sibling's replacement. */
-function signedOutElsewhere(message = 'You were signed out in another tab. Unlock again to continue.') {
+function signedOutElsewhere(message = 'You were signed out in another tab. Unlock again to continue.', mayAlert = true) {
   if (!token) return;
   const controller = getConsoleOutbox();
   authGeneration++;
@@ -221,7 +223,8 @@ function signedOutElsewhere(message = 'You were signed out in another tab. Unloc
   try { sessionStorage.removeItem(UNFINISHED_KEY); } catch { /* the durable retirement fence still forbids later import */ }
   // Clear private content synchronously, even if the sign-in check stalls.
   document.body.replaceChildren();
-  void renderUnlock(message);
+  const warn = mayAlert && globalThis.Notification && Notification.permission === 'granted';
+  void renderUnlock(message + (warn ? ' If you enabled reply alerts, they continue here. Unlock Chats to turn off alerts or forget this browser.' : ''));
 }
 function checkStoredSignIn() {
   if (!token) return false;
@@ -247,21 +250,25 @@ window.addEventListener('pageshow', checkStoredSignIn);
 window.addEventListener('focus', checkStoredSignIn);
 
 /** The server no longer accepts this sign-in. Every tab locks; saved sends stay encrypted for this browser. */
-function signInEnded(removed = false) {
+function signInEnded(removed = false, explicit = false, mayAlert = true) {
   try {
     // Another tab may have unlocked again already, even with the same key: then only this tab locks.
     if ((localStorage.getItem(TOKEN_KEY) || '') === token
       && (!authLogoutFenceBound || localStorage.getItem(LOGOUT_FENCE_KEY) === authLogoutFence)) {
+      if (explicit) setSignedOut(true);
       // Unlike the bearer, this changes even when the next PIN unlock returns the same token.
       localStorage.setItem(LOGOUT_FENCE_KEY, globalThis.crypto?.randomUUID?.() || `${Date.now()}:${Math.random()}`);
       void retireHistory().catch(() => { /* Invalidation is retried at the next open. */ });
       localStorage.removeItem(TOKEN_KEY);
     }
-  } catch { /* storage may be unavailable; this tab still locks */ }
+  } catch {
+    // A blocked store cannot carry the marker across reloads. Keep this tab locked.
+    if (explicit) setSignedOut(true);
+  }
   if (removed) { signedOutElsewhere(LINKED_WORDS.removed); return; }
   const waiting = getConsoleOutbox()?.stored ? ' Messages you already sent from here are saved in this browser until they go out.' : '';
   const typed = hasDrafts() || [...document.querySelectorAll('textarea')].some((t) => t.value !== t.defaultValue) ? ' Text you had only typed is lost.' : '';
-  signedOutElsewhere(`Your sign-in has ended. Unlock to continue.${waiting}${typed}`);
+  signedOutElsewhere(`Your sign-in has ended. Unlock to continue.${waiting}${typed}`, mayAlert);
 }
 
 /** A sign-in that came from a link renews itself while this page is open. */
@@ -301,6 +308,7 @@ async function renderUnlock(message) {
       if ((r.status === 404 || r.status === 503) && await validToken(input.value)) {
         // No PIN configured here: the legacy dashboard accepts the raw token too.
         try { localStorage.removeItem('instar_chat_session_end'); localStorage.setItem(TOKEN_KEY, input.value); } catch { /* storage blocked */ }
+        setSignedOut(false);
         token = input.value; start(); return;
       }
       if (!r.ok || typeof data.token !== 'string') {
@@ -310,6 +318,7 @@ async function renderUnlock(message) {
       // The bearer follows the existing dashboard storage policy. Human proof
       // stays only in page memory for owner-only pages, until server expiry.
       try { localStorage.setItem('instar_chat_session_end', data.sessionExpiresAt || ''); localStorage.setItem(TOKEN_KEY, data.token); } catch { /* storage blocked */ }
+      setSignedOut(false);
       rememberOperatorSession(data);
       input.value = '';
       token = data.token;
@@ -320,6 +329,7 @@ async function renderUnlock(message) {
   input.focus();
   // A computer the owner has linked opens with the phone instead; the PIN stays the other way in.
   // With a message this page was open until now: it stays, and says what is saved and what is lost.
+  if (alertVisit || signedOutByUser()) return;
   const offer = await phoneOffer({ className: 'btn-primary', stay: !!message, pinParts: () => [form.querySelector(':scope > p'), input, btn], opened: (t) => { token = t; keepLinked(); start(); } });
   if (!offer || !form.isConnected) return;
   if (offer.querySelector('[data-removed]')) err.textContent = ''; // the offer says it, with the way back
@@ -945,7 +955,7 @@ function route() {
   if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
   refreshCurrent = null;
   const ctx = lifecycle.begin(path, query);
-  const pageCtx = (c) => ({ get, post, getCommitments, onDispose: c.onDispose, onQuery: c.onQuery, onReconnect: c.onReconnect, selfRefreshing: c.selfRefreshing, isCurrent: c.isCurrent });
+  const pageCtx = (c) => ({ signOut: mayAlert => signInEnded(false, true, mayAlert), get, post, getCommitments, onDispose: c.onDispose, onQuery: c.onQuery, onReconnect: c.onReconnect, selfRefreshing: c.selfRefreshing, isCurrent: c.isCurrent });
   if (pages[path]) {
     // Dedicated workspaces manage their own columns. Informational detail pages
     // share the available-width card layout, including future native detail pages.
@@ -1046,6 +1056,15 @@ const net = installNetState({ getToken: () => token, onBack: async () => {
   try { token = localStorage.getItem(TOKEN_KEY) || ''; } catch { token = ''; }
   // A sign-out in an older tab may have interrupted the physical erase.
   void recoverHistory().catch(() => { /* An unreadable store cannot display history. */ });
+  // After a deliberate sign-out nothing opens by itself. A new ticket is the person's own tap on the phone.
+  if (signedOutByUser()) token = '';
+  // A notification is only a link. Never redeem tickets, renew a linked session or
+  // accept an offline sign-in on this path. Preserve stored state for an ordinary visit.
+  if (alertVisit) {
+    if (!isLinkedToken(token) && await validToken(token, false)) start();
+    else { token = ''; void renderUnlock('Unlock to read your replies.'); }
+    return;
+  }
   // An owner's paired phone opens signed in without the PIN (mobile-console-device-signin §3.5).
   let ticket = '';
   try { ticket = takeTicket(sessionStorage); } catch { ticket = ''; }
@@ -1055,6 +1074,7 @@ const net = installNetState({ getToken: () => token, onBack: async () => {
   } });
   if (token && signIn.via !== 'stored') void retireHistory().catch(() => { /* Retry at next open. */ });
   if (signIn.via === 'ticket') {
+    setSignedOut(false);
     // Stored exactly as the PIN unlock stores it.
     try { localStorage.setItem(TOKEN_KEY, signIn.token); } catch { /* storage blocked */ }
   }

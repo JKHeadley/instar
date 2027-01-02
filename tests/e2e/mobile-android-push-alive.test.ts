@@ -77,7 +77,7 @@ async function boot(withKey: boolean) {
   const push = mp.push as unknown as { fcmTransport: FcmTransport; fcmOAuth: (a: string) => Promise<unknown> };
   push.fcmTransport = double;
   push.fcmOAuth = async () => ({ status: 200, accessToken: 'e2e-access' });
-  return { server, app, mp, send, fcmSent };
+  return { server, app, mp, send, fcmSent, stateDir };
 }
 
 const bearer = (app: ReturnType<AgentServer['getApp']>, method: 'get' | 'post', p: string) =>
@@ -85,6 +85,34 @@ const bearer = (app: ReturnType<AgentServer['getApp']>, method: 'get' | 'post', 
 const hash = crypto.createHash('sha256').update('read').digest('hex');
 
 describe('Android push — production wiring', () => {
+  it('loads the browser signing identity from the running server vault only after setup', async () => {
+    const { app, mp, stateDir } = await boot(false);
+    const store = new SecretStore({ stateDir, forceFileKey: true });
+    const name = 'web_push_vapid_p8';
+    expect(store.get(name)).toBeUndefined();
+    const dev = makeDevice();
+    const created = mp.devices.createPendingBrowser({ browserPublicKey: dev.publicKey, host: HOST,
+      deviceName: 'Desk', session: 'test', enrollmentId: 'test', maxBrowsers: 2, maxSetupsPerHour: 2 });
+    if (!created.ok) throw new Error('browser');
+    const id = created.device.id;
+    mp.devices.setActivating(id, { approvedVia: 'dashboard-pin', at: new Date().toISOString(), effects: [] }, { ownRequest: true });
+    mp.devices.activateBrowser(id);
+    const route = '/mobile/device/reply-alerts';
+    const raw = Buffer.from(JSON.stringify({ action: 'prepare', version: 0 }));
+    const time = String(Date.now());
+    const sig = dev.sign(canonicalString(id, HOST, 'POST', route, time, raw));
+    const r = await request(app).post(route).set('Content-Type', 'application/json').set('X-Instar-Device', id)
+      .set('X-Instar-Device-Time', time).set('X-Instar-Device-Sig', sig).send(raw.toString());
+    expect(r.status).toBe(200);
+    expect(Object.keys(r.body)).toEqual(['publicKey']);
+    expect(Buffer.from(r.body.publicKey, 'base64url')).toHaveLength(65);
+    const persisted = new SecretStore({ stateDir, forceFileKey: true }).get(name);
+    expect(typeof persisted).toBe('string');
+    const jwk = crypto.createPublicKey(persisted as string).export({ format: 'jwk' });
+    expect(Buffer.from(r.body.publicKey, 'base64url').subarray(1, 33).toString('base64url')).toBe(jwk.x);
+    expect(mp.push!.replySetup(true)).toBe(r.body.publicKey);
+  });
+
   it('with no Firebase key: the FCM registration is accepted with ready false, status fcmConfigured false, nothing sent', async () => {
     const { app, mp, send, fcmSent } = await boot(false);
     expect(mp.push).toBeInstanceOf(MobilePushService);
