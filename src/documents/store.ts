@@ -190,10 +190,10 @@ export class DocumentStore {
   /**
    * A document's decision rows held here because this machine can't verify them (SEC-088 interim:
    * only the machine holding the phone's own enrollment can). For the "waiting" state only; never read
-   * as an answer.
+   * as an answer. `why` narrows it to rows that are still being checked.
    */
-  heldDecisionsOf(docId: string): Array<Extract<DocRow, { eventKind: 'decision' }>> {
-    return (this.byDoc.get(docId) ?? []).filter((r): r is Extract<DocRow, { eventKind: 'decision' }> => r.eventKind === 'decision' && ['origin-held', 'restored'].includes(this.hidden.get(rowKeyOf(r)) ?? ''));
+  heldDecisionsOf(docId: string, why: HiddenWhy[] = ['origin-held', 'restored']): Array<Extract<DocRow, { eventKind: 'decision' }>> {
+    return (this.byDoc.get(docId) ?? []).filter((r): r is Extract<DocRow, { eventKind: 'decision' }> => r.eventKind === 'decision' && why.some((w) => w === this.hidden.get(rowKeyOf(r))));
   }
 
   /** Rows held but not readable here yet (origin not verifiable) or refused after the fact, with why. */
