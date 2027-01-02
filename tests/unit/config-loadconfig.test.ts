@@ -168,9 +168,15 @@ describe('Config module', () => {
     fs.writeFileSync(path.join(projectDir, '.instar', 'config.json'), JSON.stringify({
       projectName: 'demo-garden',
       multiMachine: { sessionPool: { ownershipCheckedSpawn: { enabled: true, dryRun: true } } },
-      sessions: { tmuxPath: '/usr/bin/tmux', claudePath: '/usr/bin/claude' },
+      sessions: {
+        tmuxPath: '/usr/bin/tmux', claudePath: '/usr/bin/claude', maxSessions: 3,
+        respawnBuildContext: { enabled: true, maxAgeMs: 60_000 },
+      },
     }));
-    expect(loadConfig(projectDir).projectName).toBe('demo-garden');
+    const config = loadConfig(projectDir);
+    expect(config.projectName).toBe('demo-garden');
+    expect(config.sessions.maxSessions).toBe(3);
+    expect(config.sessions).not.toHaveProperty('respawnBuildContext');
   });
 
   describe('loadConfig maxSessions nullish coalescing', () => {
