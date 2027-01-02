@@ -24,7 +24,7 @@ import { isLinkedToken } from './linked-dashboard.js';
 import { takePromiseQuestion } from './promises.js';
 import { beginConsoleOutbox, getConsoleOutbox, tryLiveStop, isOutboxStorageFailure, captureSignInFence, signInFenceMatches } from './outbox-runner.js';
 import {
-  sameDeviceIdentity, createBrowserDevice, consolePathAllowed, secureContextOk, newRequestId, sha256Hex, appMessageIdFor, DELETED_REASON, refusalWords, readRecord, readAllRecords, deleteRecord,
+  fromB64url, sameDeviceIdentity, createBrowserDevice, consolePathAllowed, secureContextOk, newRequestId, sha256Hex, appMessageIdFor, DELETED_REASON, refusalWords, readRecord, readAllRecords, deleteRecord,
 } from './browser-device.js';
 import {
   UNNAMED_TELEGRAM_CONVERSATION, parseConversationRef, refString, refFromQuery, damagedConversationLink, messageFromQuery, hashFor, listRows, listMeta, mergeListPages, validTitle,
@@ -362,6 +362,17 @@ class ChatsPage {
       return;
     }
     if (rec.status === 'pending') { this.paintPending({ fingerprint: rec.fingerprint, approval: rec.approval, expiresAt: rec.expiresAt }); return; }
+    if (new URLSearchParams(this.ctxQuery()).get('alert') === '1') {
+      // A dashboard token alone does not establish that the alert's device still has access.
+      const checked = await this.device.status(rec.keyHash);
+      if (!this.live) return;
+      const key = checked.ok && checked.data.key;
+      if (key?.state !== 'active' || key.deviceId !== rec.deviceId || checked.data.machineId !== rec.machineId) {
+        this.saved.end(key?.state === 'revoked');
+        this.paintNote('This browser could not confirm access to Chats. Open Chats again to check this browser.');
+        return;
+      }
+    }
     this.openApp();
   }
 
@@ -389,6 +400,7 @@ class ChatsPage {
   // This path may finish while the very first status request is still outstanding.
   // Do not mount a signer, composer, polling leader, or read observer in this view.
   async showSavedPage(query) {
+    if (new URLSearchParams(this.ctxQuery()).get('alert') === '1') return;
     const saved = this.saved;
     const ref = refFromQuery(query);
     const visit = this.savedVisit = {};
@@ -406,6 +418,7 @@ class ChatsPage {
   }
 
   async showSavedList(owner) {
+    if (new URLSearchParams(this.ctxQuery()).get('alert') === '1') return;
     const saved = this.saved;
     const titles = await saved.list().catch(() => []);
     if (!this.live || !saved.current() || this.listEl !== owner || this.listHasLoaded || !titles.length) return;
@@ -416,6 +429,7 @@ class ChatsPage {
   }
 
   async showSnapshot(v) {
+    if (new URLSearchParams(this.ctxQuery()).get('alert') === '1') return;
     const saved = this.saved;
     const value = await saved.read(this.device.record, refString(v.ref)).catch(() => null);
     if (!value || !this.live || !v.live || this.view !== v || !saved.current() || v.historyMissing || v.historyReady || v.list.length) return;
@@ -734,7 +748,7 @@ class ChatsPage {
         this.search.el,
         this.viewToggleEl, this.listFilters,
         el('div', { class: 'chat-list-actions' }, newBtn),
-        this.pendingEl, this.listPinNoteEl, this.listStatusEl, this.listRetryEl, this.failedEl, this.listEl, this.moreBtn, el('div', { class: 'chat-browser-settings' }, forget)),
+        this.pendingEl, this.listPinNoteEl, this.listStatusEl, this.listRetryEl, this.failedEl, this.listEl, this.moreBtn, el('div', { class: 'chat-browser-settings' }, replyAlerts(this.device, record, this.ctx.signOut), forget)),
       this.viewEl);
     setKids(this.main, this.pageEl);
     this.startPolling();
@@ -1591,16 +1605,18 @@ class ChatsPage {
     const err = el('p', { class: 'unlock-error', role: 'alert' });
     go.addEventListener('click', async () => {
       go.disabled = true;
-      const r = await this.device.revokeSelf();
+      let r;
+      try { r = await this.device.revokeSelf(); }
+      catch { r = { ok: false }; } // @silent-fallback-ok — show that removal is unconfirmed below
       if (!this.live) return;
-      if (!r.ok) { go.disabled = false; err.textContent = 'The agent could not remove this browser right now. Try again.'; return; }
+      if (!r.ok) { go.disabled = false; err.textContent = 'Removal was not confirmed. Alerts may continue. Try again or close this window and sign out.'; return; }
       closeSheet();
       this.clearUnfinished();
       this.teardownApp();
       this.paintSetup('This browser was removed.');
     });
     sheet({ title: 'Forget this browser' }, el('div', { class: 'pin-form' },
-      el('p', { class: 'confirm-text', text: 'This removes this browser\'s key. It can no longer read or send here until it is set up again.' }), go, err));
+      el('p', { class: 'confirm-text', text: 'This removes this browser\'s key. It stops new alerts and can no longer read or send here until it is set up again.' }), go, err));
   }
 
   // ── the open conversation ──
@@ -3986,4 +4002,57 @@ function loadOwn(deviceId) {
 function rememberOwn(set, deviceId, messageId) {
   set.add(messageId);
   try { localStorage.setItem(OWN_KEY + deviceId, JSON.stringify([...set].slice(-500))); } catch { /* blocked: the mark falls back to "signed from a browser" */ }
+}
+
+function replyAlerts(device, expectedRecord, signOut) {
+  if (!globalThis.isSecureContext || !navigator.serviceWorker || !globalThis.PushManager || !globalThis.Notification) return null;
+  const button = el('button', { class: 'btn-quiet', type: 'button', text: 'Check reply alerts' });
+  const status = el('span', { role: 'status' });
+  const call = async json => {
+    const result = await device.call('POST', '/mobile/device/reply-alerts', {
+      expectedRecord, json, isCurrent: () => button.isConnected,
+    });
+    if (!result.ok) throw new Error(result.data?.error || 'Unavailable');
+    return result.data;
+  };
+  let choice;
+  function show(state) {
+    choice = state;
+    button.textContent = state.enabled ? 'Turn off reply alerts here' : 'Turn on reply alerts here';
+    status.textContent = state.enabled
+      ? 'Alerts are on here. Your other devices keep their settings.'
+      : 'Alerts are off here. Your other devices keep their settings.';
+  }
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      if (!choice) { show(await call({ action: 'status' })); return; }
+      const { version, enabled } = choice;
+      if (enabled) {
+        show(await call({ action: 'off', version }));
+        return;
+      }
+      if (await Notification.requestPermission() !== 'granted') {
+        status.textContent = 'Allow notifications in your browser settings to receive alerts here.';
+        return;
+      }
+      const registration = await navigator.serviceWorker.getRegistration('/dashboard/console/');
+      if (!registration?.active || registration.scope !== location.origin + '/dashboard/console/') throw new Error('Worker unavailable');
+      const { publicKey } = await call({ action: 'prepare', version });
+      const sub = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64url(publicKey) });
+      const { endpoint, keys } = sub.toJSON();
+      show(await call({ action: 'on', version, publicKey, subscription: { endpoint, auth: keys.auth, p256dh: keys.p256dh } }));
+    } catch (err) {
+      choice = null;
+      button.textContent = 'Check reply alerts';
+      status.textContent = err.message === 'invalid-destination' || err.message === 'reply-alerts-unavailable'
+        ? 'Reply alerts are unavailable in this browser.'
+        : 'I could not confirm your alert settings. Alerts may continue. Check again or sign out.';
+    } finally { button.disabled = false; }
+  });
+  const leave = el('button', { class: 'btn-quiet chat-sign-out', type: 'button', text: 'Sign out of this dashboard' });
+  leave.addEventListener('click', () => signOut(button.disabled || choice?.enabled !== false));
+  const warning = el('p', { class: 'card-line',
+    text: 'If you turn on reply alerts, they continue here after sign-out. You can turn them off or forget this browser before signing out.' });
+  return el('div', {}, button, status, warning, signOut ? leave : null);
 }

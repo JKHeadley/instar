@@ -34,7 +34,9 @@ The conversations the Instar iPhone app shows (app-native conversations, Telegra
 - A browser key is approved through the same human channel a phone would be on that agent, never by something weaker; no agent- or third-party-authored content (views, posted files) can use it; and a browser-signed message is distinguishable from a phone-signed one on every machine running this version, from authenticated data (the signed ledger activation row), because a browser key is weaker than a phone's Secure Enclave key (§4.1); an older machine shows it as "couldn't check", never as phone-signed (§4.3).
 - Ships dark behind a dev-agent-gated switch (live on Echo, dark on the fleet).
 
-Not part of this feature: unread counts (built separately on `echo/unread-messages`; this spec leaves the hook in §4.10), push notifications to a browser, recording voice notes in the browser.
+Not part of this feature: unread counts (built separately on `echo/unread-messages`; this spec leaves the hook in §4.10), recording voice notes in the browser.
+
+Reply alerts are separate and start off. An approved browser can opt in to them (§4.4).
 
 ## 3. What exists (instar main 7818e81aa, v1.3.1719)
 
@@ -133,7 +135,9 @@ Wrong confirmation codes for a browser count in the same 24-hour wrong-code budg
 - `GET /mobile/chat/slack/:id/messages`, `POST /mobile/chat/slack/:id`.
 - `POST /mobile/media/uploads`, `PUT /mobile/media/uploads/:id/chunks/:i`, `GET /mobile/media/uploads/:id`, `GET /mobile/media/:sha256`.
 
-Everything else is refused, including every presence-key, console-ticket, permission, desktop, dashboard-PIN, team, people, pairing-approval, introducer, session-control, push, attention and owner-summary route. Route-internal owner-phone checks are decided in §4.1's table. With the switch off, every browser-device request is refused `403 browser-devices-off`.
+Everything else is refused, including every presence-key, console-ticket, permission, desktop, dashboard-PIN, team, people, pairing-approval, introducer, session-control, phone push, attention and owner-summary route. Route-internal owner-phone checks are decided in §4.1's table. With the switch off, every browser-device request is refused `403 browser-devices-off`.
+
+**Reply alerts.** An active browser may sign `POST /mobile/device/reply-alerts` to check or change its own choice. Each browser starts without alerts. The server checks the latest registration, the device and the access to the conversation before it sends, and the alert holds no message text. Signing out locks the dashboard and leaves alerts on; turning them off or forgetting the browser ends them. A tap opens Chats and grants no access.
 
 ### 4.5 The loopback rule
 
