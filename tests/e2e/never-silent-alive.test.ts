@@ -18,7 +18,9 @@ import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { buildNeverSilent, neverSilentConfig, type NeverSilentWiringInput } from '../../src/monitoring/neverSilent/neverSilentWiring.js';
-import { observeRejectedConversationReply, setNeverSilentInstance } from '../../src/server/neverSilentRoutes.js';
+import { neverSilentPersonMessages, observeRejectedConversationReply, setNeverSilentInstance } from '../../src/server/neverSilentRoutes.js';
+import { peopleFirst } from '../../src/core/StaleOwnerReleaseEngine.js';
+import { personMessageInTail } from '../../src/core/leaderTail.js';
 import type { IntelligenceProvider, InstarConfig } from '../../src/core/types.js';
 import type { TapAnswer } from '../../src/messaging/settledCard.js';
 
@@ -166,6 +168,20 @@ describe('never-silent conversations — production wiring', () => {
     expect(w.respawns).toHaveLength(0);
     const res = await request(server.getApp()).get('/never-silent/incidents?open=1');
     expect(res.body.counts.openObligations).toBe(0);
+  });
+
+  it('puts who still waits before a conversation answered here, even if an older copy lists that one as waiting', async () => {
+    const { stateDir } = await boot();
+    const w = wiring(stateDir);
+    setNeverSilentInstance({ store: w.ns.store, enabled: () => true });
+    w.ns.observeLogged('telegram', '41', { messageId: '101', text: 'Which ferry?', fromUser: true });
+    w.advance(60_000);
+    w.ns.observeLogged('telegram', '42', { messageId: '102', text: 'Which train?', fromUser: true });
+    w.ns.observeLogged('telegram', '41', { messageId: '103', text: 'The noon ferry.', fromUser: false, provenance: 'agent' });
+    const nowMs = 10_120_000;
+    const olderCopy = personMessageInTail('41', [{ messageId: 101, text: 'Which ferry?', fromUser: true, timestamp: new Date(10_000_000).toISOString() }] as never, nowMs);
+    expect(olderCopy).toMatchObject([{ sessionKey: '41', waiting: true }]);
+    expect(peopleFirst(['41', '42'], (k) => k, () => [...olderCopy, ...neverSilentPersonMessages()], nowMs)).toEqual(['42', '41']);
   });
 
   it('gives one ordinary reminder after thirty minutes from the unanswered message', async () => {

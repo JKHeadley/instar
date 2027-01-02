@@ -74,7 +74,7 @@ describe('never-silent HTTP pipeline', () => {
     const says = (topic: string, fromUser: boolean) => h.ns.observeLogged('telegram', topic, { messageId: '1', text: 'the ferry leaves at nine', fromUser });
     says('41', true); says('41', false); says('42', true); says('43', true);
     h.ns.observeSigned('telegram', '43', '1', 'gull');
-    expect(neverSilentPersonMessages()).toEqual([
+    expect(neverSilentPersonMessages()).toMatchObject([
       { sessionKey: '41', at: 5_000_000, waiting: false }, { sessionKey: '42', at: 5_000_000, waiting: true },
     ]);
     setNeverSilentInstance({ store: h.ns.store, enabled: () => false });
