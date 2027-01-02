@@ -8,7 +8,7 @@ import {
 // What the guard asks and says is held through its real wiring in singleMachineFailoverGapWiring.test.ts.
 describe('SingleMachineFailoverGapDetector at its edges', () => {
   const never = (): never => { throw new Error('must not be reached'); };
-  const deps = { dryRun: () => false, selfName: () => 'Alpha', itemState: never, raiseAttention: never, closeAttention: never };
+  const deps = { dryRun: () => false, selfName: () => 'Alpha', selfAnswers: () => true, lockedLoginsStopAllWork: () => false, itemState: never, raiseAttention: never, closeAttention: never };
 
   it('reads and sends nothing while it is off', () => {
     const detector = new SingleMachineFailoverGapDetector({ ...deps, enabled: () => false, leads: never, readOthers: never });
