@@ -18337,8 +18337,10 @@ ${PRIVATE_VIEWS_SENTENCE}
     // reconciler runs" went stale. Replace only that shipped line; a customized
     // section is left alone. Idempotent: the sniff phrase leaves with the line.
     const staleCheckInLine = content.match(/^ {2}- Ships dark \(`commitments\.checkInReminder`.*nothing yet guarantees the reconciler runs.*$/m);
-    if (staleCheckInLine) {
-      content = content.replace(staleCheckInLine[0], () => `  - Ships in dry-run (\`commitments.checkInReminder\`, dryRun defaulting TRUE). The server runs the pass itself every 5 minutes with no session and no LLM; the job \`commitment-checkin-reminder\` stays off and is not needed. The response carries \`tick\` (last run, last report, failures), and \`logs/check-in-reminder-tick.jsonl\` records what it would send. **Honest scope:** while dryRun is on a dated promise produces NO message, so "structurally impossible to have a dated promise without a reminder" is NOT true yet. The creation-time gate that closes it is step 2.`);
+    const previousCheckInLine = content.match(/^ {2}- Ships in dry-run \(`commitments\.checkInReminder`, dryRun defaulting TRUE\).*The creation-time gate that closes it is step 2\.$/m);
+    const shippedCheckInLine = staleCheckInLine ?? previousCheckInLine;
+    if (shippedCheckInLine) {
+      content = content.replace(shippedCheckInLine[0], () => `  - Every agent checks recorded dates every 5 minutes with no session and no LLM needed for the check. It can start a session silently or hand a promise to its running session. A final internal letter goes to the configured conversation, the Chief of Staff, the main chat or the only owner app conversation, in that order. Check \`tick\` for pending letters. Under \`commitments.checkInReminder\`, enabled: false stops both parts; tickEnabled: false stops only the server's own timer, and a pass asked for by hand still runs. Explicit dryRun true keeps both in practice. Chat reminders and late notices still require the development gate and dryRun false. It is NOT true yet that every dated promise produces a chat reminder. Record the date yourself. Only development agents capture dates from words by default.`);
       patched = true;
       result.upgraded.push('CLAUDE.md: check-in reminder now names the server tick');
     }

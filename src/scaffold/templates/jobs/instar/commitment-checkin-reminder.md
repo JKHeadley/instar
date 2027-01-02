@@ -48,7 +48,7 @@ curl -sS -m 60 -X POST \
 
 Interpreting the response:
 
-- `503 check-in-reminder-not-enabled` — the feature is dark on this agent. Expected on the fleet. Nothing to do, nothing to report.
+- `503 check-in-reminder-not-enabled` — somebody switched it off on this agent. Nothing to do, nothing to report.
 - `{"ran":true,"dryRun":true,"wouldSend":N}` — soak mode. The pass decided what it WOULD send and sent nothing. Normal during the dark window.
 - `{"ran":true,"sent":N}` — N reminders delivered.
 - `"gaveUp":N` greater than zero — N reminders are genuinely UNDELIVERED after exhausting retries. This is the one outcome worth surfacing: read `GET /commitments/check-in-reminder` for the `undelivered` list. Those are promises the user did not receive.
