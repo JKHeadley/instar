@@ -39,7 +39,7 @@ const STATES: readonly unknown[] = ['open', 'overdue', 'closed', 'unconfirmed'];
 const WAITING_SHOWN = 5;
 const oneLine = (text: string, max: number) => { const t = text.replace(/[\s<>]+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
 
-const ACTIONS = ['deliver', 'withdraw', 'reschedule', 'reassign', 'confirm', 'dismiss'] as const;
+const ACTIONS = ['take', 'deliver', 'withdraw', 'reschedule', 'reassign', 'confirm', 'dismiss'] as const;
 type Action = typeof ACTIONS[number];
 
 function fail(res: Response, err: unknown): void {
@@ -49,7 +49,8 @@ function fail(res: Response, err: unknown): void {
 
 function publicView(block: OrderBlock) {
   const view = replayOrder(block);
-  return { orderId: block.orderId, state: view.unconfirmed ? 'unconfirmed' : view.state, unconfirmed: view.unconfirmed, issuer: block.issuer, ...(block.author ? { author: block.author } : {}), assignee: view.assigneeKey, originalDueAt: block.dueAt, dueAt: view.dueAt, moves: view.moves, kind: block.kind, project: block.project ?? null, expectedResult: block.expectedResult, doneCheck: block.doneCheck ?? null, subject: block.subject ?? null, createdAt: block.createdAt, closedAt: view.closedAt ?? null, history: block.history };
+  return { orderId: block.orderId, state: view.unconfirmed ? 'unconfirmed' : view.state, unconfirmed: view.unconfirmed, issuer: block.issuer, ...(block.author ? { author: block.author } : {}), assignee: view.assigneeKey, originalDueAt: block.dueAt, dueAt: view.dueAt, moves: view.moves, kind: block.kind, project: block.project ?? null, expectedResult: block.expectedResult, doneCheck: block.doneCheck ?? null, subject: block.subject ?? null, createdAt: block.createdAt, closedAt: view.closedAt ?? null, history: block.history,
+    ...(block.kind === 'handover' ? { workCard: view.taken?.evidence ?? null, readyForReview: !!view.ready && view.state === 'open' } : {}) };
 }
 
 export function registerOrderRoutes(router: Router, deps: OrderRouteDeps): void {

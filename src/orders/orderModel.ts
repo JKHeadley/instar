@@ -29,14 +29,14 @@ export const ORDER_MOVES_LISTED = 3;
 export const ORDER_LOUDER_AFTER_DAYS = 7;
 export const ORDER_DIGEST_LINES = 12;
 
-export type OrderKind = 'lever' | 'emergency' | 'routine';
-export const ORDER_KINDS: readonly OrderKind[] = ['lever', 'emergency', 'routine'];
+export type OrderKind = 'lever' | 'emergency' | 'routine' | 'handover';
+export const ORDER_KINDS: readonly OrderKind[] = ['lever', 'emergency', 'routine', 'handover'];
 
 export type OrderState = 'open' | 'delivered' | 'withdrawn' | 'dismissed' | 'expired-unconfirmed';
 export const ORDER_CLOSED_STATES: readonly OrderState[] = ['delivered', 'withdrawn', 'dismissed', 'expired-unconfirmed'];
 
 export type OrderEventKind =
-  | 'create' | 'confirm' | 'dismiss' | 'deliver' | 'withdraw'
+  | 'returned' | 'take' | 'ready' | 'create' | 'confirm' | 'dismiss' | 'deliver' | 'withdraw'
   | 'reschedule' | 'reassign' | 'adopt' | 'expire-unconfirmed';
 
 export interface OrderActor {
@@ -86,6 +86,17 @@ export interface OrderEvent {
   from?: string;
 }
 
+export const WORK_CARD_LINK = /^([A-Za-z0-9_-]{1,120}):(wc_[0-9a-f]{16})$/;
+
+export interface HandoverCheck {
+  due: string | null;
+  owned: boolean;
+  card: 'open' | 'withdrawn' | 'done' | 'unlinked';
+  project: 'active' | 'paused' | 'closed';
+}
+
+export type ReadHandover = (link: string | null, receiver: string) => Promise<HandoverCheck | null>;
+
 export interface OrderIssuer {
   conversationKey: string;
   session?: string;
@@ -126,6 +137,8 @@ export interface OrderView {
   dueAt: string;
   moves: number;
   closedAt?: string;
+  taken?: OrderEvent;
+  ready?: OrderEvent;
   closingEvent?: OrderEvent;
   unconfirmed: boolean;
 }
@@ -238,10 +251,10 @@ export function normalizeRefs(raw: unknown): string[] {
 // the issuer's list, so no other character is accepted.
 export const ORDER_CONV_KEY_RE = /^(telegram:[1-9][0-9]{0,15}|slack:[A-Za-z0-9_.:-]{1,120}|app:[A-Za-z0-9_-]{1,120}|[A-Za-z0-9_-]{8,120})$/;
 export const ORDER_DONE_CHECK_RE = /^(PR [\w.-]+\/[\w.-]+#\d+ merged|page https?:\/\/\S+ contains ".{1,200}")$/;
-export const ORDER_EVENT_KINDS: readonly OrderEventKind[] = ['create', 'confirm', 'dismiss', 'deliver', 'withdraw', 'reschedule', 'reassign', 'adopt', 'expire-unconfirmed'];
+export const ORDER_EVENT_KINDS: readonly OrderEventKind[] = ['create', 'returned', 'take', 'ready', 'confirm', 'dismiss', 'deliver', 'withdraw', 'reschedule', 'reassign', 'adopt', 'expire-unconfirmed'];
 /** The event kinds another machine may forward through the `events` op (the order actions); create,
  *  adopt and expire-unconfirmed are only ever written by the machine that holds the order. */
-export const ORDER_FORWARDED_EVENT_KINDS: readonly OrderEventKind[] = ['confirm', 'dismiss', 'deliver', 'withdraw', 'reschedule', 'reassign'];
+export const ORDER_FORWARDED_EVENT_KINDS: readonly OrderEventKind[] = ['take', 'ready', 'confirm', 'dismiss', 'deliver', 'withdraw', 'reschedule', 'reassign'];
 /** How far another machine's clock may run ahead of ours before its times are refused. */
 export const ORDER_PEER_CLOCK_SKEW_MS = 5 * 60_000;
 export const ORDER_ID_RE = /^ord_[0-9a-f]{20}$/;
@@ -294,10 +307,12 @@ export function validatePeerEvent(raw: unknown, nowMs: number): OrderEvent | nul
   };
   const to = point(e.to); const from = point(e.from);
   if (to === null || from === null) return null;
+  if (kind === 'take' && (typeof e.evidence !== 'string' || !WORK_CARD_LINK.test(e.evidence))) return null;
   const reason = e.reason === undefined ? undefined : cleanOrderText(e.reason);
   const evidence = e.evidence === undefined ? undefined : cleanOrderText(e.evidence);
   return {
     eventId, originMachineId, kind, at, actor,
+    ...((kind === 'deliver' || kind === 'ready') && typeof e.assignment === 'string' && optToken(e.assignment) ? { assignment: e.assignment } : {}),
     ...((kind === 'confirm' || kind === 'deliver') && e.run ? { run: orderRun(e.run) } : {}),
     ...(kind === 'confirm' && (e.worker === 'start' || e.worker === 'late') && optToken(e.assignment)
       ? { worker: e.worker, assignment: e.assignment as string,
@@ -328,7 +343,7 @@ export function validatePeerBlock(raw: unknown, nowMs: number): PeerCheck<OrderB
   if (b.author !== undefined && b.author !== 'frame-review') return { ok: false, reason: 'bad author' };
   if (typeof b.expectedResult !== 'string') return { ok: false, reason: 'bad expectedResult' };
   const kind = b.kind as OrderKind;
-  if (!ORDER_KINDS.includes(kind)) return { ok: false, reason: 'bad kind' };
+  if (!ORDER_KINDS.includes(kind) || (kind === 'handover' && b.unconfirmed)) return { ok: false, reason: 'bad kind' };
   if (b.project !== undefined && (typeof b.project !== 'string' || !PROJECT_RE.test(b.project))) return { ok: false, reason: 'bad project' };
   if (b.doneCheck !== undefined && (typeof b.doneCheck !== 'string' || !ORDER_DONE_CHECK_RE.test(b.doneCheck))) return { ok: false, reason: 'bad doneCheck' };
   const dueMs = typeof b.dueAt === 'string' ? Date.parse(b.dueAt) : NaN;
@@ -482,6 +497,8 @@ export function replayOrder(block: OrderBlock): OrderView {
   let dueAt = block.dueAt;
   let moves = 0;
   let unconfirmed = block.unconfirmed === true;
+  let taken: OrderEvent | undefined;
+  let ready: OrderEvent | undefined;
   let closingEvent: OrderEvent | undefined;
   for (const ev of events) {
     const closes = CLOSING[ev.kind];
@@ -493,7 +510,17 @@ export function replayOrder(block: OrderBlock): OrderView {
     if (closingEvent) continue;
     if (ev.kind === 'confirm' && !workerConfirmation(ev)) unconfirmed = false;
     else if (ev.kind === 'reschedule' && ev.to) { dueAt = ev.to; moves++; }
-    else if (ev.kind === 'reassign' && ev.to) assigneeKey = ev.to;
+    else if (ev.kind === 'reassign' && ev.to && ev.to !== assigneeKey) {
+      assigneeKey = ev.to;
+      taken = ready = undefined;
+    } else if (block.kind === 'handover' && ev.actor.conversationKey === assigneeKey) {
+      // Another card is another repair: a report made for the card before it does not count for the new one.
+      if (ev.kind === 'take' && ev.evidence !== taken?.evidence) {
+        if (taken) ready = undefined;
+        taken = ev;
+      }
+      if (ev.kind === 'ready' && ev.assignment === taken?.eventId) ready = ev;
+    }
   }
   return {
     orderId: block.orderId,
@@ -502,6 +529,8 @@ export function replayOrder(block: OrderBlock): OrderView {
     dueAt,
     moves,
     unconfirmed: state === 'open' ? unconfirmed : false,
+    ...(taken ? { taken } : {}),
+    ...(ready ? { ready } : {}),
     ...(closingEvent ? { closedAt: closingEvent.at, closingEvent } : {}),
   };
 }
@@ -720,6 +749,19 @@ export function renderIssuerDigest(d: IssuerDigest, opts: { maxLines?: number; d
 /** The ways to close an order, the reply that carries the result first. */
 export const closeOrderLine = (orderId: string): string => `When you begin, you may POST /orders/${orderId}/confirm with {"start":true}, optionally adding estimateMinutes, and the header X-Instar-Session-Id: $INSTAR_SESSION_ID. Close it with the letter that carries your result: add "closesOrder":"${orderId}" to that POST /messages/send to the session that gave the order. Or POST /orders/${orderId}/deliver {evidence} with the header "X-Instar-Session-Id: $INSTAR_SESSION_ID", which says who closed it, /reschedule {newTime, reason}, or ask its sender to withdraw it.`;
 
+/** A handover comes back to its giver, or to the Chief of Staff when the giver's session has ended. */
+export function renderHandoverNotice(block: OrderBlock, reason: string, forChief: boolean): string {
+  const path = `/orders/${block.orderId}`;
+  return [
+    `For this session only. Do not relay to the person. Internal order ${block.orderId} needs your attention because ${reason}. Read GET ${path}.`,
+    forChief
+      ? `The conversation that gave it, ${block.issuer.conversationKey}, has no running session, and only that conversation can act on the order. Start it again with this letter.`
+      : 'Act with your session header.',
+    `Seen working: POST ${path}/deliver with {"seenAt":"where you saw it working"}. That needs no work card.`,
+    ...(reason.endsWith('your check') ? [] : [`Otherwise give it to another project (POST ${path}/reassign with {"assignee":"…","reason":"…"}) or set a new day (POST ${path}/reschedule with {"newTime":"…","reason":"…"}).`]),
+  ].join(' ');
+}
+
 /** The order message an assignee receives. Fixed template; never person-facing text. */
 export function renderAssigneeNotice(moment: 'created' | 'due-soon' | 'overdue' | 'pickup', block: OrderBlock, view: OrderView): string {
   const head = {
@@ -737,7 +779,9 @@ export function renderAssigneeNotice(moment: 'created' | 'due-soon' | 'overdue' 
   if (block.doneCheck) parts.push(`Done check: ${fenceUntrusted('order.doneCheck', block.doneCheck)}`);
   if (block.sourceMessageId) parts.push(`It belongs to a letter you were sent: GET /messages/${block.sourceMessageId}.`);
   if (block.body) parts.push(`Details: ${fenceUntrusted('order.body', block.body)}`);
-  parts.push(closeOrderLine(block.orderId));
+  parts.push(block.kind === 'handover'
+    ? `Use your session header and POST /orders/${block.orderId}/take with {"workCard":"MACHINE:wc_…"} for your open, dated card. Delivery requests review. Only the giver can close after checking the repair.`
+    : closeOrderLine(block.orderId));
   return parts.join('\n');
 }
 

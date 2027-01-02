@@ -13,6 +13,7 @@
  * worker timing must match the currently assigned conversation.
  */
 import {
+  WORK_CARD_LINK, type ReadHandover,
   orderRun, validEstimate, workerConfirmation, workerEventId, workerProgress, type OrderRun,
   deriveOrderId, newEventId, normalizeConversationKey, cleanOrderText, normalizeRefs, replayOrder, isClosed,
   mergeOrderCopies, buildIssuerDigest, isEmptyDigest, renderIssuerDigest,
@@ -52,6 +53,7 @@ export type ForwardOutcome =
   | { kind: 'unreachable'; reason: string };
 
 export interface OrderServiceDeps {
+  readHandover?: ReadHandover;
   observe?: (caller: OrderCaller) => OrderRun | undefined;
   store: OrderStore;
   selfMachineId: () => string;
@@ -125,7 +127,8 @@ export class OrderService {
     const expectedResult = this.text(input.expectedResult);
     if (!opts.unconfirmed && !expectedResult) throw new OrderError('order-missing-result', 'expectedResult is required', 400);
     const kind = input.kind as OrderKind;
-    if (!opts.unconfirmed && !ORDER_KINDS.includes(kind)) throw new OrderError('order-missing-kind', 'kind must be lever, emergency or routine', 400);
+    if (kind === 'handover' && opts.unconfirmed) throw new OrderError('handover-explicit', 'Create a handover directly.');
+    if (!opts.unconfirmed && !ORDER_KINDS.includes(kind)) throw new OrderError('order-missing-kind', 'kind must be lever, emergency, routine or handover', 400);
     const project = typeof input.project === 'string' && /^[a-z0-9][a-z0-9-]{0,80}$/.test(input.project) ? input.project : undefined;
     if (kind === 'lever' && !project) throw new OrderError('order-missing-project', 'a lever order needs a project key', 400);
     let doneCheck: string | undefined;
@@ -203,14 +206,31 @@ export class OrderService {
    * A letter that names the order it answers closes it, with the letter as the evidence. It is the ordinary `deliver`;
    * only here the sender must owe the order and the receiver must have given it, because nobody looks at it again.
    */
-  async closeByLetter(orderId: string, letter: { messageId: string; phase: string; receiverKey: string | null }, caller: OrderCaller): Promise<void> {
+  async closeByLetter(orderId: string, letter: { messageId: string; phase: string; receiverKey: string | null }, caller: OrderCaller): Promise<void | 'ready'> {
     const current = await this.read(orderId);
     if (!current) throw new OrderError('order-not-found', `no order ${orderId}`, 404);
     const { block, view } = current;
     if (!caller.conversationKey || caller.conversationKey !== view.assigneeKey) throw new OrderError('order-not-yours', `order ${orderId} is owed by another conversation than the one that sent the letter`, 409);
     if (letter.receiverKey !== block.issuer.conversationKey) throw new OrderError('order-other-issuer', `the letter did not go to the conversation that gave order ${orderId}`, 409);
     if (letter.phase !== 'delivered' && letter.phase !== 'read') throw new OrderError('order-letter-waiting', `the letter still waits for its reader. Close the order with POST /orders/${orderId}/deliver {"evidence":"letter ${letter.messageId}"}`, 409);
-    await this.act(orderId, 'deliver', { evidence: `the result came with letter ${letter.messageId}`, eventId: `letter:${letter.messageId}` }, caller);
+    const result = await this.act(orderId, 'deliver', { evidence: `the result came with letter ${letter.messageId}`, eventId: `letter:${letter.messageId}` }, caller);
+    if (result.block.kind === 'handover') return 'ready';
+  }
+
+  private async checkCard(link: string | undefined, receiver: string, taking: boolean) {
+    if (!link || !WORK_CARD_LINK.test(link)) {
+      throw new OrderError('handover-card-required', 'Name an open work card as MACHINE:wc_… with a due day. An order or promise cannot take its place.');
+    }
+    const check = await this.d.readHandover?.(link, receiver);
+    if (!check || check.card === 'unlinked') throw new OrderError('handover-unknown', 'The card or project could not be read. The order is unchanged.', 503);
+    if (!check.owned) throw new OrderError('handover-other-card', 'The card must belong to the receiving conversation or its project.', 409);
+    if (!check.due || !/^\d{4}-\d{2}-\d{2}$/.test(check.due) || !Number.isFinite(Date.parse(check.due)) ||
+        new Date(check.due).toISOString().slice(0, 10) !== check.due) {
+      throw new OrderError('handover-day-required', 'Give the work card a valid due day first.', 409);
+    }
+    if (check.card === 'withdrawn' || (taking && (check.card !== 'open' || check.project !== 'active'))) {
+      throw new OrderError('handover-not-open', 'Choose an open card in an active project.', 409);
+    }
   }
 
   /** Apply an order-write arriving from another machine. Never forwards again. */
@@ -255,7 +275,16 @@ export class OrderService {
         const patch = validatePeerPatch(p.patch);
         if (!patch.ok) return { kind: 'refused', code: 'order-write-bad-patch', message: `patch refused: ${patch.reason}`, status: 400 };
         const events = checkedEvents.map((e) => (e.actor.verified && !proven ? { ...e, actor: { ...e.actor, verified: false } } : e));
+        const held = this.d.store.findLocal(p.orderId);
+        if (held?.block.kind === 'handover') {
+          for (const event of events) {
+            if (event.kind === 'take' || (event.kind === 'ready' && held.view.taken)) {
+              await this.checkCard(event.kind === 'take' ? event.evidence : held.view.taken?.evidence, held.view.assigneeKey, event.kind === 'take');
+            }
+          }
+        }
         const r = await this.d.store.appendEvents(p.orderId, events, patch.value, { patchOnlyWithNewEvents: true });
+        if (held?.block.kind === 'handover') this.d.triggerPass?.();
         return { kind: 'applied', block: r.block };
       }
       if (p.op === 'adopt-mark') {
@@ -283,7 +312,7 @@ export class OrderService {
    * dismiss). Applied where the order lives: here if held here, else the lease
    * holder, else every reachable copy.
    */
-  async act(orderId: string, kind: Exclude<OrderEventKind, 'create' | 'adopt' | 'expire-unconfirmed'>, body: Record<string, unknown>, caller: OrderCaller): Promise<{ block: OrderBlock; view: OrderView }> {
+  async act(orderId: string, kind: Exclude<OrderEventKind, 'create' | 'adopt' | 'expire-unconfirmed' | 'returned' | 'ready'>, body: Record<string, unknown>, caller: OrderCaller): Promise<{ block: OrderBlock; view: OrderView }> {
     const callerEventId = typeof body.eventId === 'string' && /^[\w:-]{4,120}$/.test(body.eventId) ? body.eventId : null;
     // `adopt:` ids are written by the server; a caller holding one could make a later adoption a no-op.
     if (callerEventId && callerEventId.startsWith('adopt:')) throw new OrderError('order-event-id-reserved', 'eventId may not start with "adopt:"', 400);
@@ -301,8 +330,10 @@ export class OrderService {
       actor: this.actorOf(caller),
     };
     const reason = this.text(body.reason);
-    if (kind === 'deliver') {
-      const evidence = this.text(body.evidence);
+    if (kind === 'take') {
+      ev.evidence = typeof body.workCard === 'string' ? body.workCard.trim() : '';
+    } else if (kind === 'deliver') {
+      const evidence = this.text(body.evidence) || this.text(body.seenAt);
       if (!evidence) throw new OrderError('order-missing-evidence', 'deliver requires evidence', 400);
       ev.evidence = evidence;
     } else if (kind !== 'confirm') {
@@ -330,6 +361,22 @@ export class OrderService {
 
     const current = await this.read(orderId);
     if (!current) throw new OrderError('order-not-found', `no order ${orderId}`, 404);
+    if (current.block.kind === 'handover') {
+      // Keep a later action after the card it reviewed even on a tied clock.
+      const last = Math.max(...current.block.history.map(e => Date.parse(e.at)));
+      if (Date.parse(ev.at) <= last) ev.at = new Date(last + 1).toISOString();
+    }
+    if (kind === 'take' && current.block.kind !== 'handover') throw new OrderError('order-not-handover', 'Only a handover needs a card.');
+    if (current.block.kind === 'handover' && kind === 'deliver') {
+      ev.assignment = current.view.taken?.eventId;
+      if (caller.conversationKey === current.view.assigneeKey && !this.text(body.seenAt)) ev.kind = 'ready';
+      else {
+        ev.evidence = this.text(body.seenAt);
+        if (!ev.evidence) throw new OrderError('handover-place-required', 'Name where you saw the repair working in seenAt.');
+      }
+    } else if (kind === 'deliver' && !this.text(body.evidence)) {
+      throw new OrderError('order-missing-evidence', 'deliver requires evidence');
+    }
     if (worker) {
       if (current.view.unconfirmed || isClosed(current.view)) throw new OrderError('order-not-open', 'Only an open confirmed order can be started', 409);
       if (!caller.session || caller.conversationKey !== current.view.assigneeKey) {
@@ -349,7 +396,7 @@ export class OrderService {
       // holding that id is refused, so this action is never silently lost.
       const existing = current.block.history.find((e) => e.eventId === callerEventId);
       if (existing) {
-        const sameCaller = existing.kind === kind
+        const sameCaller = existing.kind === ev.kind
           && !existing.actor.server
           && existing.actor.conversationKey === ev.actor.conversationKey
           && existing.actor.session === ev.actor.session
@@ -365,6 +412,9 @@ export class OrderService {
       throw new OrderError('order-not-unconfirmed', 'only an order recorded from a message can be confirmed or dismissed', 409);
     }
 
+    if (current.block.kind === 'handover' && (ev.kind === 'take' || (ev.kind === 'ready' && current.view.taken))) {
+      await this.checkCard(ev.kind === 'take' ? ev.evidence : current.view.taken?.evidence, current.view.assigneeKey, ev.kind === 'take');
+    }
     const local = this.d.store.findLocal(orderId);
     const extra = kind === 'confirm' && !worker ? { ...patch, creationNotice: 'pending' as const } : undefined;
     if (local && !local.block.adoptedBy) {
@@ -408,12 +458,20 @@ export class OrderService {
     const copies: PoolOrderCopy[] = [];
     const local = this.d.store.findLocal(orderId);
     if (local) copies.push({ block: local.block, machineId: this.d.selfMachineId(), local: true });
+    let incomplete = false;
     if (!local || local.block.adoptedBy) {
       const peers = await this.d.readPeers?.({}) ?? { copies: [], unreadable: [] };
+      incomplete = peers.unreadable.length > 0;
       copies.push(...peers.copies.filter((c) => c.block.orderId === orderId));
     }
     const live = copies.filter((c) => !c.block.adoptedBy);
-    if (!live.length) return null;
+    if (!live.length) {
+      // A matching adoption marker is evidence of an order even if every peer answered.
+      if (incomplete || copies.length) {
+        throw new OrderError('order-not-readable', "The machine that keeps this order can't be read yet. Ask again in a minute.", 503);
+      }
+      return null;
+    }
     const block = live.length > 1 ? mergeOrderCopies(live.map((c) => c.block)) : live[0].block;
     return { block, view: replayOrder(block), holders: live.map((c) => c.machineId) };
   }

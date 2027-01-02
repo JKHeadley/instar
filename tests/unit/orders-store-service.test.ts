@@ -387,6 +387,37 @@ describe('one writer', () => {
     expect(row.autoExpiryHold).toBeUndefined();
   });
 
+  it('keeps a marked order pending until its holder can accept the same closing letter', async () => {
+    const holder = service().svc;
+    const { block } = await holder.create(input, issuer);
+    const dir = path.join(tmpDir, 'reader');
+    const store = new OrderStore(new CommitmentTracker({ stateDir: dir, liveConfig: new LiveConfig(dir), originMachineId: 'reader' }));
+    let available = false;
+    const reader = service({
+      store, selfMachineId: () => 'reader',
+      readPeers: async () => ({
+        copies: available ? [{ block, machineId: 'm_self', local: false }] : [],
+        unreadable: available ? ['other'] : ['m_self'],
+      }),
+      forward: (_, payload) => holder.applyForwarded({ ...payload, verifiedSender: 'reader' }),
+    }).svc;
+    store.create({ ...block, adoptedBy: 'm_self' }, { userRequest: 'Check the orchard' });
+    const close = () => reader.closeByLetter(block.orderId,
+      { messageId: 'orchard', phase: 'delivered', receiverKey: issuer.conversationKey },
+      { conversationKey: input.assignee, verified: true });
+    await expect(close()).rejects.toMatchObject({ code: 'order-not-readable', status: 503 });
+    expect((await holder.read(block.orderId))?.view.state).toBe('open');
+    available = true;
+    await close();
+    expect((await holder.read(block.orderId))?.view.state).toBe('delivered');
+  });
+
+  it('refuses to declare an order absent without a marker when a peer is unreadable', async () => {
+    const { svc } = service({ readPeers: async () => ({ copies: [], unreadable: ['orchard'] }) });
+    await expect(svc.read('ord_0123456789abcdef0123')).rejects.toMatchObject({ code: 'order-not-readable', status: 503 });
+    expect((await svc.digestFor(issuer.conversationKey)).coverage).toEqual({ complete: false, unreadable: ['orchard'] });
+  });
+
   it('lists across machines, merging copies by id and naming unreadable peers', async () => {
     const { svc, store } = service();
     const { block } = await svc.create(input, issuer);
@@ -696,5 +727,53 @@ describe('elapsed time since the worker started', () => {
     expect(legacy?.worker).toBeUndefined();
     await done(svc, block.orderId);
     expect((await svc.calibration()).groups[0]).toMatchObject({ unknownRun: 1, measured: 1, estimateAtStart: { count: 0 } });
+  });
+});
+
+describe('handover review', () => {
+  const receiver = { session: 'builder', conversationKey: input.assignee, verified: true };
+  const workCard = 'm_self:wc_0123456789abcdef';
+  const seenAt = 'The preview panel displayed the repaired sample.';
+  const check = { owned: true, card: 'open', due: due.slice(0, 10), project: 'active' } as const;
+
+  it('keeps the three ordinary delivery paths independent of work cards', async () => {
+    const { svc } = service();
+    for (const kind of ['lever', 'emergency', 'routine']) {
+      const { block } = await svc.create({ ...input, kind, retryId: kind, project: 'preview' }, issuer);
+      expect((await svc.act(block.orderId, 'deliver', { evidence: 'Report filed.' }, receiver)).view.state).toBe('delivered');
+    }
+  });
+
+  it('refuses orders and promises as a card and lets the giver close with the place alone', async () => {
+    let readable = true;
+    const { svc } = service({ readHandover: async (link: string | null) => readable && link === workCard ? check : null });
+    const other = await svc.create({ ...input, retryId: 'other' }, issuer);
+    const { block: { orderId: id } } = await svc.create({ ...input, kind: 'handover' }, issuer);
+    for (const proof of [other.block.orderId, 'm_self:' + other.block.orderId, 'm_self:CMT-42']) {
+      await expect(svc.act(id, 'take', { workCard: proof }, receiver)).rejects.toMatchObject({ code: 'handover-card-required' });
+    }
+    await expect(svc.act(id, 'take', { workCard }, issuer)).rejects.toMatchObject({ code: 'handover-receiver' });
+    await svc.act(id, 'take', { workCard }, receiver);
+    const ready = await svc.act(id, 'deliver', { evidence: 'Preview fixed.' }, receiver);
+    expect(ready.view.ready?.actor.session).toBe(receiver.session);
+    expect(ready.view.state).toBe('open');
+    await expect(svc.act(id, 'deliver', { seenAt }, receiver)).rejects.toMatchObject({ code: 'handover-giver' });
+    await expect(svc.act(id, 'deliver', { evidence: 'Done.' }, issuer)).rejects.toMatchObject({ code: 'handover-place-required' });
+    readable = false;
+    await expect(svc.act(id, 'deliver', { evidence: 'Again.' }, receiver)).rejects.toMatchObject({ status: 503 });
+    expect((await svc.read(id))?.block).toEqual(ready.block);
+    expect((await svc.act(id, 'deliver', { seenAt }, issuer)).view.closingEvent?.evidence).toBe(seenAt);
+    const quick = await svc.create({ ...input, kind: 'handover', retryId: 'quick' }, issuer);
+    await expect(svc.act(quick.block.orderId, 'deliver', { seenAt }, receiver)).rejects.toMatchObject({ code: 'handover-giver' });
+    expect((await svc.act(quick.block.orderId, 'deliver', { seenAt }, issuer)).view.state).toBe('delivered');
+  });
+
+  it('requires a second session when one conversation both gives and builds', async () => {
+    const { svc } = service({ readHandover: async () => check });
+    const { block: { orderId: id } } = await svc.create({ ...input, kind: 'handover' }, receiver);
+    await svc.act(id, 'take', { workCard }, receiver);
+    await expect(svc.act(id, 'deliver', { seenAt }, receiver)).rejects.toMatchObject({ code: 'handover-giver' });
+    const reviewer = { ...receiver, session: 'inspector' };
+    expect((await svc.act(id, 'deliver', { seenAt }, reviewer)).view.state).toBe('delivered');
   });
 });

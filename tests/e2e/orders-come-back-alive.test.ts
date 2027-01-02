@@ -124,6 +124,22 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
     } finally { await server.stop(); }
   });
 
+  it('keeps a handover open on the running server when its card computer cannot be reached', async () => {
+    const server = await bootServer();
+    try {
+      const app = server.getApp();
+      const post = (path: string) => request(app).post(path).set(auth()).set('X-Instar-Session-Id', sessions[0].id);
+      const given = await post('/orders').send({ assignee: 'telegram:11', kind: 'handover',
+        softDeadlineAt: new Date(Date.now() + 3600000).toISOString(), expectedResult: 'Restore preview' }).expect(201);
+      const path = '/orders/' + given.body.orderId;
+      const refused = await post(path + '/take').send({ workCard: 'absent:wc_0123456789abcdef' }).expect(503);
+      expect(refused.body.error).toBe('handover-unknown');
+      expect((await request(app).get(path).set(auth())).body).toMatchObject({ state: 'open', workCard: null });
+    } finally {
+      await server.stop();
+    }
+  });
+
   it('is alive on the real boot: routes answer 200 and the server armed the pass timer', async () => {
     const server = await bootServer();
     try {
@@ -138,6 +154,9 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
       const caps = await request(app).post('/orders').set(auth()).send({ assignee: 'telegram:22', softDeadlineAt: new Date().toISOString(), expectedResult: 'x', kind: 'routine' });
       expect(caps.status).toBe(400); // a real refusal from the service, not a 503 stub
       expect(caps.body.error).toBe('order-unknown-issuer');
+      const missing = await request(app).get('/orders/ord_0123456789abcdef0123').set(auth());
+      expect(missing.status).toBe(404);
+      expect(missing.body.error).toBe('order-not-found');
     } finally {
       await server.stop();
     }
