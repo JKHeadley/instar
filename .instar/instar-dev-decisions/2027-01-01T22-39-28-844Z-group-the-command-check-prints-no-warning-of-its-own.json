@@ -1,0 +1,109 @@
+{
+  "ts": "2027-01-01T22:39:28.844Z",
+  "slug": "group-the-command-check-prints-no-warning-of-its-own",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/dangerousCommandAnchor.ts",
+      "src/templates/hooks/dangerous-command-guard.sh"
+    ],
+    "addedLines": 2,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "389027bdc943e06123fb8403ca4f8d650ce3c67e9abdc76b3908ec59f3b7bf79",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One letter in two places. No rule, answer, route, setting or right changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-01T22-39-05-720Z-group-the-command-check-prints-no-warning-of-its-own-659aa0ff.json",
+      "hash": "1865e10f115266013fc8984b0129554c4cfe5f0b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-the-command-check-prints-no-warning-of-its-own.md",
+      "hash": "1242ed6797c54623ea8cc45177343a8da411b172",
+      "stagedHash": "1242ed6797c54623ea8cc45177343a8da411b172"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 34
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 38
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 122
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 125
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 48
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 124
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 834
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/dangerousCommandAnchor.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8499930665be2230528925b43f414369177db05c",
+        "stagedBlob": "cf0170e53051121fce85f56169fdf27a4b7e2d56"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5eddd4b58324d4a454e38ceeb2c495111a9d63de",
+        "stagedBlob": "391cd2246f83e562247e3cee72e8214374c072f9"
+      }
+    ]
+  }
+}
