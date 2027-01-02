@@ -17,6 +17,8 @@ When I looked at why, the promise record was fine. It had the noon time on it. *
 3. **The conversation that made the promise is told.** If that session is running, it gets a note 30 minutes before the time (deliver, or tell you the new time now). If the time passes, it gets a second note: deliver and close it, or tell you why it's late and the new time, or drop it only if you said so. If the session isn't running, nothing is started. You've been told, and your reply wakes it the normal way.
 4. **I'm asked for a date when I forget one.** If I record a promise whose words say "by noon" but don't fill in the date, I'm told so right then, with the date worked out for me to confirm.
 
+I can also set a reminder just for myself. If I leave the time out, the server can suggest one for me to confirm. A running Telegram session on the same computer can get a private note starting half an hour before the time. If the promise is still open a day later, it can go in an internal letter to the Chief of Staff. Neither step sends you a message.
+
 ## What keeps it from being noisy
 
 - **One message per promised time.** If I set a new time and miss that too, you get one more. After three missed times for the same promise, nothing more is sent.

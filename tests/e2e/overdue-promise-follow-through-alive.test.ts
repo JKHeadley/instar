@@ -209,7 +209,16 @@ describe('overdue promise follow-through (feature is alive)', () => {
     });
     expect(created.status).toBe(201);
     expect(created.body.dateMissing?.found).toMatch(/^before \d{1,2}:\d{2} (AM|PM)$/i);
-    const iso = created.body.dateMissing.suggestedSoftDeadlineAt as string;
+    const iso = created.body.dateMissing.suggestedNextUpdateDueAt as string;
+    expect(iso).toMatch(/Z$/);
+    for (const field of ['nextUpdateDueAt', 'hardDeadlineAt']) {
+      const internal = await request(app).patch(`/commitments/${created.body.id}`).set(auth).send({ [field]: iso });
+      expect(internal.status).toBe(200);
+      expect(internal.body[field]).toBe(iso);
+      expect(internal.body.followThroughOptOutReason).toBe('test fixture');
+      expect(internal.body.beaconEnabled).toBe(false);
+    }
+    // Explicitly choosing a soft deadline still replaces the opt-out.
     const patched = await request(app).patch(`/commitments/${created.body.id}`).set(auth).send({ softDeadlineAt: iso });
     expect(patched.status).toBe(200);
     expect(patched.body.softDeadlineAt).toBe(iso);

@@ -367,12 +367,47 @@ describe('overdue promise follow-through — routes', () => {
     expect(injected).toHaveLength(0);
   });
 
+  it.each(['nextUpdateDueAt', 'hardDeadlineAt'])('POST keeps an opted-out %s internal across live passes', async field => {
+    context.ordersBridge = { startConversation: vi.fn() };
+    context.state = { get: () => undefined, listSessions: () => [] };
+    const due = new Date(Date.now() - 60_000).toISOString();
+    const choice = { beaconEnabled: false, followThroughOptOutReason: 'Internal review only' };
+    const created = await api('/commitments', { method: 'POST', body: JSON.stringify({
+      type: 'one-time-action', userRequest: 'Review the glaze.', topicId: 7,
+      agentResponse: `I will check the kiln before ${inThreeHours()}.`, ...choice, [field]: due,
+    }) });
+    expect(created.status).toBe(201);
+    expect(tracker.get(created.body.id)).toMatchObject({ ...choice, [field]: due });
+    expect(created.body.dateMissing).toBeUndefined();
+    for (let i = 0; i < 2; i++) {
+      const result = await api('/commitments/check-in-reminder/pass', { method: 'POST', body: '{}' });
+      expect(result.body.errors).toEqual([]);
+    }
+    expect(injected).toHaveLength(1);
+    expect(injected[0].text).toContain(due);
+    expect(injected[0].text).toContain('Keep this handoff internal');
+    expect(sends).toHaveLength(0);
+    expect(onTopicMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps soft dates out of the opt-out exception and requires a follow-through choice', async () => {
+    const iso = new Date(Date.now() + 3600_000).toISOString();
+    const sample = { type: 'one-time-action', userRequest: 'Inspect the glaze.', topicId: 7,
+      agentResponse: 'I will inspect the glaze.', beaconEnabled: false, nextUpdateDueAt: iso };
+    for (const extra of [{}, { followThroughOptOutReason: 'Internal only', softDeadlineAt: iso }]) {
+      expect((await api('/commitments', { method: 'POST', body: JSON.stringify({ ...sample, ...extra }) })).status).toBe(400);
+    }
+  });
+
   it('POST /commitments carries dateMissing for "by <time>" with no promised time; none when one is set', async () => {
     const noDate = await api('/commitments', { method: 'POST', body: JSON.stringify({
       type: 'one-time-action', userRequest: 'x', agentResponse: `I'll have it done before ${inThreeHours()}.`, topicId: 7, followThroughOptOutReason: 'fixture',
     }) });
     expect(noDate.status).toBe(201);
-    expect(noDate.body.dateMissing?.suggestedSoftDeadlineAt).toMatch(/Z$/);
+    expect(noDate.body.dateMissing?.suggestedNextUpdateDueAt).toMatch(/Z$/);
+    expect(noDate.body.dateMissing.ask).toContain('"nextUpdateDueAt"');
+    expect(noDate.body.dateMissing.ask).not.toContain('softDeadlineAt');
+    expect(noDate.body.dateMissing.suggestedSoftDeadlineAt).toBeUndefined();
     const withDate = await api('/commitments', { method: 'POST', body: JSON.stringify({
       type: 'one-time-action', userRequest: 'x', agentResponse: `I'll have it done before ${inThreeHours()}.`, topicId: 7,
       beaconEnabled: true, softDeadlineAt: new Date(Date.now() + 3600_000).toISOString(),
