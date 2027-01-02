@@ -230,6 +230,8 @@ export function buildOrderRuntime(d: OrderRuntimeDeps): OrderRuntime {
     store,
     ledger,
     stateDir: d.stateDir,
+    cacheHistory: rows => service.cacheHistory(() => rows),
+    historyLine: (key, kind, session) => service.historyLine(key, kind, session),
     readOrders: async () => {
       const local: PoolOrderCopy[] = store.listLocal().map((l) => ({ block: l.block, machineId: d.selfMachineId(), local: true }));
       const peers = d.readPeers ? await d.readPeers({}) : { copies: [], unreadable: [] };

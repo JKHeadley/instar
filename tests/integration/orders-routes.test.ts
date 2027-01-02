@@ -54,8 +54,9 @@ afterEach(async () => {
   SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/integration/orders-routes.test.ts' });
 });
 
-async function boot(opts: { enabled?: boolean; timeZone?: string; context?: Record<string, unknown> } = {}) {
-  const tracker = new CommitmentTracker({ stateDir: tmpDir, liveConfig: new LiveConfig(tmpDir), originMachineId: 'm_self' });
+async function boot(opts: { enabled?: boolean; timeZone?: string; context?: Record<string, unknown>;
+  readPrState?: (ref: string) => Promise<{ state: string; mergedAt: string | null } | null> } = {}) {
+  const tracker = new CommitmentTracker({ stateDir: tmpDir, liveConfig: new LiveConfig(tmpDir), originMachineId: 'm_self', readPrState: opts.readPrState });
   const messageRouter = {
     forceLocalSender: (from: unknown) => from,
     send: async (_from: unknown, to: { session: string; machine: string }, type: string, _p: string, subject: string, body: string) => {
@@ -98,6 +99,259 @@ async function boot(opts: { enabled?: boolean; timeZone?: string; context?: Reco
 const later = (h: number) => new Date(Date.now() + h * 60 * 60_000).toISOString();
 
 describe('order routes', () => {
+  it('reads the linked pull request once and ignores a supplied verdict', async () => {
+    const seen: string[] = [];
+    let mergedAt = later(-1);
+    const { app } = await boot({ readPrState: async ref => {
+      seen.push(ref);
+      return { state: 'MERGED', mergedAt };
+    } });
+    const row = await letter(app, 'Check the seedlings.', { orderDueAt: later(3),
+      waitsFor: { kind: 'landing', what: 'seedlings', ref: 'PR example/garden#7' } });
+    mergedAt = new Date().toISOString();
+    const url = '/orders/' + row.body.orderRecorded + '/deliver';
+    const close = () => request(app).post(url).set(auth).send({
+      eventId: 'garden-check', evidence: 'inspected', findings: [{ result: 'notReal' }],
+    }).expect(200);
+    await close();
+    const retry = await close();
+    expect(seen).toEqual(['example/garden#7']);
+    expect(retry.body.history.find((e: any) => e.kind === 'deliver').findings).toMatchObject([
+      { result: 'endedDuring', observed: { source: 'PR example/garden#7', end: mergedAt } },
+    ]);
+  });
+
+  it('asks for a short estimate once and separates a chosen day from a missing wait', async () => {
+    const { app } = await boot();
+    const give = (extra: object) => request(app).post('/orders').set(auth).set('X-Instar-Session', 'echo-issuer')
+      .send({ assignee: 'telegram:202', expectedResult: 'Measure the garden', softDeadlineAt: later(6), kind: 'routine', ...extra });
+    const near = await give({ estimateMinutes: 10 });
+    expect(near.body.farDay).toContain('What does it wait for?');
+    const chosen = await give({ waitsFor: { kind: 'none' }, softDeadlineAt: later(30) });
+    expect(chosen.body).not.toHaveProperty('farDay');
+    for (const row of [near, chosen]) {
+      await request(app).post('/orders/' + row.body.orderId + '/deliver').set(auth).send({ evidence: 'garden measured' }).expect(200);
+    }
+    const read = await request(app).get('/projections/calibration').set(auth);
+    expect(read.body.waits).toMatchObject({ missing: 1, chosen: 1 });
+  });
+
+  it('checks each move against its own interval and freezes only the referenced evidence', async () => {
+    const { app, ctx } = await boot();
+    const given = await letter(app, 'Count the bulbs.', { orderDueAt: later(27), waitsFor: { kind: 'run', what: 'count' } });
+    expect(given.body).not.toHaveProperty('farDay');
+    const url = '/orders/' + given.body.orderRecorded;
+    const move = (h: number, ref: string) => request(app).post(url + '/reschedule').set(auth)
+      .send({ newTime: later(h), reason: 'supply', waitsFor: { kind: 'outside', what: 'supply check', ref } }).expect(200);
+    await move(28, 'wc_open');
+    const moved = await move(29, 'wc_missing');
+    expect(moved.body.history.filter((e: any) => e.kind === 'reschedule').map((e: any) => e.day?.waitsFor.ref))
+      .toEqual(['wc_open', 'wc_missing']);
+    const card = { cardId: 'wc_open', created: true, createdAt: later(-1), unknown: [], reopens: [], archives: [], done: false };
+    Object.assign(ctx, { workBoard: () => ({ svc: { view: (ref: string) => ref === card.cardId ? { card } : null } }) });
+    const closed = await request(app).post(url + '/deliver').set(auth).send({ evidence: 'counted' }).expect(200);
+    expect(closed.body.history.find((e: any) => e.kind === 'deliver').findings).toMatchObject([
+      { result: 'noLink' }, { result: 'notReal', observed: { source: 'wc_open', end: null } }, { result: 'notReadable' },
+    ]);
+    card.done = true;
+    const read = await request(app).get('/projections/calibration').set(auth);
+    expect(read.body.waits).toMatchObject({ moves: 2, byKind: {
+      run: { named: 1, noLink: 1, unknown: 1 }, outside: { moves: 2, endedDuring: 0, notReal: 1, notReadable: 1 },
+    } });
+  });
+
+  it('distinguishes a linked order finished after a move from an unrelated delivery', async () => {
+    const { app } = await boot();
+    const give = async (retryId: string, extra: object = {}) => {
+      const row = await request(app).post('/orders').set(auth).set('X-Instar-Session', 'echo-issuer')
+        .send({ retryId, expectedResult: 'Inspect the pond', softDeadlineAt: later(2), assignee: 'telegram:202', kind: 'routine', ...extra }).expect(201);
+      return row.body.orderId;
+    };
+    const finish = (id: string) => request(app).post('/orders/' + id + '/deliver').set(auth).send({ evidence: 'pond inspected' }).expect(200);
+    const linked = await give('bank');
+    const other = await give('path');
+    const order = await give('pond', { waitsFor: { kind: 'run', what: 'bank inspection', ref: linked } });
+    await finish(other);
+    const url = '/orders/' + order;
+    await request(app).post(url + '/reschedule').set(auth).send({ newTime: later(3), reason: 'later', waitsFor: { kind: 'run', what: 'bank inspection', ref: linked } }).expect(200);
+    // Separate adjacent server timestamps even on a coarse clock.
+    await new Promise(resolve => setTimeout(resolve, 25));
+    await finish(linked);
+    const result = await finish(order);
+    expect(result.body.history.find((e: any) => e.kind === 'deliver').findings).toMatchObject([
+      { result: 'endedAfterMove', observed: { source: expect.stringContaining(linked) } },
+      { result: 'endedDuring', observed: { source: expect.stringContaining(linked) } },
+    ]);
+  });
+
+  it('fills an order answer on the same date or worker confirmation without moving the deadline', async () => {
+    const { app, tracker } = await boot();
+    const due = later(30);
+    const first = await letter(app, 'Inspect the shed.', { orderDueAt: due });
+    const second = await letter(app, 'Inspect the fence.', { orderDueAt: due });
+    const url = '/orders/' + first.body.orderRecorded;
+    const other = '/orders/' + second.body.orderRecorded;
+    const end = new Date().toISOString();
+    tracker.waitCard = ref => ({ source: ref, end });
+    await new Promise(resolve => setTimeout(resolve, 25));
+    const answer = await request(app).post(url + '/reschedule').set(auth).send({
+      newTime: due, reason: 'same deadline', waitsFor: { kind: 'person', what: 'garden visit', ref: 'wc_visit' },
+    }).expect(200);
+    expect(answer.body.moves).toBe(0);
+    expect(answer.body).not.toHaveProperty('farDay');
+    const worker = await request(app).post(other + '/confirm').set(auth).set('X-Instar-Session-Id', 'sid-b')
+      .send({ start: true, estimateMinutes: 5, waitsFor: { kind: 'none' } }).expect(200);
+    expect(worker.body).not.toHaveProperty('farDay');
+    for (const path of [url, other]) {
+      await request(app).post(path + '/deliver').set(auth).send({ evidence: 'inspected' }).expect(200);
+    }
+    const read = await request(app).get('/projections/calibration').set(auth).expect(200);
+    expect(read.body.waits).toMatchObject({ missing: 0, chosen: 1, moves: 0, byKind: { person: { notReal: 1 } } });
+  });
+
+  const promise = (app: express.Express, extra: object) => request(app).post('/commitments').set(auth).send({
+    type: 'one-time-action', userRequest: 'Inspect the fruit', agentResponse: 'I will inspect it',
+    topicId: 42, beaconEnabled: true, estimateMinutes: 10, ...extra,
+  }).expect(201);
+
+  it('asks about a distant deadline after a near update and accepts a same-date promise answer', async () => {
+    const { app } = await boot();
+    const hardDeadlineAt = later(6);
+    const row = await promise(app, { nextUpdateDueAt: later(5 / 60), hardDeadlineAt });
+    expect(row.body.farDay).toContain('What does it wait for?');
+    expect(row.body.days.filter((d: any) => d.asked).map((d: any) => d.field)).toEqual(['hardDeadlineAt']);
+    const url = '/commitments/' + row.body.id;
+    const answer = await request(app).patch(url).set(auth).send({ hardDeadlineAt, waitsFor: { kind: 'none' } }).expect(200);
+    expect(answer.body).not.toHaveProperty('farDay');
+    expect(answer.body.days).toHaveLength(2);
+    expect(answer.body.days[1]).toMatchObject({ answeredAt: expect.any(String), waitsFor: { kind: 'none' } });
+    await request(app).post(url + '/deliver').set(auth).send({ evidence: 'inspected' }).expect(200);
+    const read = await request(app).get('/projections/calibration').set(auth).expect(200);
+    expect(read.body.waits).toMatchObject({ moves: 0, chosen: 1, notAsked: 1, missing: 0 });
+  });
+
+  it('gives one answer to the date that was asked about when both dates are repeated', async () => {
+    const { app } = await boot();
+    const dates = { softDeadlineAt: later(5 / 60), hardDeadlineAt: later(6) };
+    const row = await promise(app, dates);
+    expect(row.body.days.filter((d: any) => d.asked).map((d: any) => d.field)).toEqual(['hardDeadlineAt']);
+    const answer = await request(app).patch('/commitments/' + row.body.id).set(auth)
+      .send({ ...dates, waitsFor: { kind: 'none' } }).expect(200);
+    expect(answer.body.days.filter((d: any) => d.waitsFor).map((d: any) => d.field)).toEqual(['hardDeadlineAt']);
+  });
+
+  it('does not credit an event that ended after the deadline was taken away', async () => {
+    const { app, tracker } = await boot();
+    const row = await promise(app, { softDeadlineAt: later(2), hardDeadlineAt: later(6),
+      waitsFor: { kind: 'run', what: 'plum count', ref: 'wc_plum' } });
+    const url = '/commitments/' + row.body.id;
+    await request(app).patch(url).set(auth).send({ softDeadlineAt: null }).expect(200);
+    // Separate adjacent server timestamps even on a coarse clock.
+    await new Promise(resolve => setTimeout(resolve, 25));
+    const end = new Date().toISOString();
+    Object.assign(tracker, { waitCard: (ref: string) => ({ source: ref, end }) });
+    await new Promise(resolve => setTimeout(resolve, 25));
+    await request(app).post(url + '/deliver').set(auth).send({ evidence: 'plums counted' }).expect(200);
+    const record = await request(app).get(url).set(auth).expect(200);
+    expect(record.body.days.find((d: any) => d.field === 'softDeadlineAt')?.finding).toMatchObject({ result: 'endedAfterMove' });
+  });
+
+  it('asks only for the first qualifying date and keeps personal and outside dates quiet', async () => {
+    const { app } = await boot();
+    const dates = { softDeadlineAt: later(2), hardDeadlineAt: later(6) };
+    const row = await promise(app, dates);
+    expect(row.body.farDay).toContain('What does it wait for?');
+    expect(row.body.days.filter((d: any) => d.asked).map((d: any) => d.field)).toEqual(['softDeadlineAt']);
+    for (const extra of [{ owner: 'user' }, { blockedOn: 'external' }]) {
+      const quiet = await promise(app, { ...dates, ...extra });
+      expect(quiet.body).not.toHaveProperty('farDay');
+      expect(quiet.body.days.some((d: any) => d.asked)).toBe(false);
+    }
+  });
+
+  it('counts one linked wait across dates and excludes changes of update and check-in times', async () => {
+    const { app } = await boot();
+    const row = await promise(app, { nextUpdateDueAt: later(1), checkInAt: later(2), hardDeadlineAt: later(6),
+      waitsFor: { kind: 'run', what: 'inventory' } });
+    const url = '/commitments/' + row.body.id;
+    const update = await request(app).patch(url).set(auth).send({ nextUpdateDueAt: later(3), checkInAt: later(4) }).expect(200);
+    expect(update.body).not.toHaveProperty('farDay');
+    await request(app).post(url + '/deliver').set(auth).send({ evidence: 'finished' }).expect(200);
+    const read = await request(app).get('/projections/calibration').set(auth).expect(200);
+    expect(read.body.waits).toMatchObject({ moves: 0, missingMoves: 0, byKind: { run: { named: 1, noLink: 1 } } });
+  });
+
+  it('shows the median delay from a linked end only after ten observations', async () => {
+    const { app, tracker } = await boot();
+    const report = async () => (await request(app).get('/projections/calibration').set(auth).expect(200)).body.waits;
+    const now = Date.now();
+    for (let minutes = 1; minutes <= 10; minutes++) {
+      const at = new Date(now - 60 * 60_000).toISOString();
+      const end = new Date(now - minutes * 60_000).toISOString();
+      const row = tracker.record({ type: 'one-time-action', userRequest: 'Check a tray', agentResponse: 'I will check it',
+        days: [{ id: 'tray', at, to: later(2), waitsFor: { kind: 'run', what: 'tray', ref: 'wc_tray' } }] });
+      tracker.waitCard = ref => ({ source: ref, end });
+      await tracker.mutate(row.id, c => ({ ...c, status: 'delivered', resolvedAt: new Date(now).toISOString() }));
+      if (minutes === 9) expect((await report()).byKind.run.afterEndMinutes).toBe('too few');
+    }
+    const waits = await report();
+    expect(waits.byKind.run).toMatchObject({ endedDuring: 10, afterEndMinutes: 5.5 });
+    expect(waits.measure).toContain('this does not show that the work stood still');
+  });
+
+  it('prefers the local promise and requires a unique remote fallback', async () => {
+    const { app, tracker } = await boot();
+    const row = await promise(app, { softDeadlineAt: later(1) });
+    const local = tracker.get(row.body.id)!;
+    const remote = { ...local, originMachineId: 'peer', status: 'delivered' as const, resolvedAt: later(-1) };
+    tracker.waitRows = async () => [local, remote, { ...remote, id: 'CMT-75' },
+      { ...remote, id: 'CMT-76' }, { ...remote, id: 'CMT-76', originMachineId: 'other' }];
+    const read = await tracker.waitReader([local.id, 'CMT-75', 'CMT-76'].map(ref => ({
+      id: ref, at: later(-2), to: later(1), waitsFor: { kind: 'run' as const, what: 'visit', ref },
+    })), 'ord_pond');
+    expect(read(local.id)?.end).toBeNull();
+    expect(read('CMT-75')?.end).toBe(remote.resolvedAt);
+    expect(read('CMT-76')).toBeUndefined();
+  });
+
+  it('shares four seconds across stalled readers and keeps the completed lookup', async () => {
+    const stalled = new Promise<never>(() => {});
+    const { tracker } = await boot({ readPrState: async ref => ref.endsWith('#1') ? stalled : { state: 'OPEN', mergedAt: null } });
+    tracker.waitRows = () => stalled;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const refs = ['PR sample/pond#1', 'PR sample/pond#2', 'ord_pond'];
+      const pending = tracker.waitReader(refs.map(ref => ({ id: ref, at: later(-1), to: later(1),
+        waitsFor: { kind: 'landing' as const, what: 'garden', ref } })), 'ord_path');
+      await vi.advanceTimersByTimeAsync(4000);
+      const read = await pending;
+      expect(read(refs[0])).toBeUndefined();
+      expect(read(refs[1])?.end).toBeNull();
+      expect(read(refs[2])).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('preserves a promise date and both later decisions when checking a linked event', async () => {
+    const { app, tracker } = await boot();
+    const first = later(3);
+    const row = await request(app).post('/commitments').set(auth).send({
+      type: 'one-time-action', userRequest: 'Count the pears', agentResponse: 'I will count them',
+      topicId: 42, beaconEnabled: true, softDeadlineAt: first, estimateMinutes: 10,
+    }).expect(201);
+    expect(row.body.farDay).toContain('What does it wait for?');
+    const url = '/commitments/' + row.body.id;
+    const move = (h: number, ref: string) => request(app).patch(url).set(auth).send({
+      softDeadlineAt: later(h), waitsFor: { kind: 'person', what: 'garden signoff', ref },
+    }).expect(200);
+    await move(4, 'wc_early');
+    const last = await move(5, 'wc_right');
+    expect(last.body.days[1].from).toBe(first);
+    Object.assign(tracker, { waitCard: (ref: string) => ({ source: ref, end: ref === 'wc_early' ? later(-1) : last.body.days[2].at }) });
+    await request(app).post(url + '/deliver').set(auth).send({ evidence: 'count complete' }).expect(200);
+    const record = await request(app).get(url).set(auth).expect(200);
+    expect(record.body.days.slice(1).map((d: any) => d.finding.result)).toEqual(['notReal', 'endedDuring']);
+  });
+
   it('every route answers 503 when followThrough.enabled is false', async () => {
     const { app } = await boot({ enabled: false });
     expect((await request(app).get('/orders').set(auth)).status).toBe(503);
@@ -146,7 +400,7 @@ describe('order routes', () => {
     expect(next.body).toMatchObject({ orders: [], more: false });
   });
 
-  it('a day more than 24 hours ahead gets one line when it is first given, never on a move, and nothing is refused', async () => {
+  it('asks once on a far day and again when a near day moves later', async () => {
     const { app } = await boot({ enabled: true });
     const give = (hours: number, retryId: string) => request(app).post('/orders').set(auth).set('X-Instar-Session', 'echo-issuer')
       .send({ assignee: 'telegram:202', softDeadlineAt: later(hours), expectedResult: 'Water the made-up garden', kind: 'routine', retryId });
@@ -158,10 +412,11 @@ describe('order routes', () => {
     // The rest of the answer is the same for both, and the day stays as given.
     expect(Object.keys(far.body).filter((k) => k !== 'farDay')).toEqual(Object.keys(near.body));
     expect(far.body.dueAt).toBe(far.body.originalDueAt);
-    // A move names its reason already.
-    const moved = await request(app).post(`/orders/${near.body.orderId}/reschedule`).set(auth).set('X-Instar-Session', 'echo-assignee').send({ newTime: later(48), reason: 'The made-up seeds arrive then' });
+    expect(far.body.farDay).toContain('What does it wait for?');
+    expect((await give(25, 'far')).body).not.toHaveProperty('farDay');
+    const moved = await request(app).post(`/orders/${near.body.orderId}/reschedule`).set(auth).set('X-Instar-Session', 'echo-assignee').send({ newTime: later(23.5), reason: 'The made-up seeds arrive then' });
     expect(moved.status).toBe(200);
-    expect(moved.body).not.toHaveProperty('farDay');
+    expect(moved.body.farDay).toContain('What does it wait for?');
     expect((await request(app).get(`/orders/${far.body.orderId}`).set(auth)).body).not.toHaveProperty('farDay');
   });
 
@@ -199,6 +454,63 @@ describe('order routes', () => {
     type: 'handoff', priority: 'medium', subject: 'bench refresh', body, ...extra,
   });
   const allOrders = async (app: express.Express) => (await request(app).get('/orders').set(auth)).body.orders as Array<Record<string, unknown>>;
+
+  it('asks once on the order letter and accepts an informed estimate on a progress letter', async () => {
+    const { app, tracker } = await boot();
+    const due = later(3);
+    const give = () => letter(app, 'Sort the pots.', { orderDueAt: due });
+    const id = (await give()).body.orderRecorded;
+    expect(routed[0].body).toContain('How many minutes of work is this for you? Say it before you begin');
+    expect(routed[0].body).toContain('Calendar history of orders (30 days, waits included, all sorts of work)');
+    expect(routed[0].body).toContain('0 cases, too few to say');
+    await give();
+    expect(routed.filter(m => m.body.includes('How many minutes'))).toHaveLength(1);
+    const reply = { from: { agent: 'test', session: 'echo-assignee', machine: 'local' } };
+    await letter(app, 'Pots counted.', { ...reply, orderId: id, estimateMinutes: 4 }, 'echo-issuer').expect(201);
+    await letter(app, 'Pots sorted.', { ...reply, closesOrder: id, estimateMinutes: 8 }, 'echo-issuer').expect(201);
+    const events = tracker.getAll().find(c => c.order?.orderId === id)!.order!.history;
+    expect(events.filter(e => e.estimateMinutes).map(e => e.estimateMinutes)).toEqual([4, 8]);
+    const read = await request(app).get('/projections/calibration').set(auth).expect(200);
+    expect(read.body.groups[0]).toMatchObject({ informed: 1, noStart: 1, atDelivery: 1, calendarAgainstFirst: { count: 1 } });
+  });
+
+  it('leaves history out on a failed read and still hands the letter over', async () => {
+    const { app, ctx } = await boot();
+    vi.spyOn(ctx.orderRuntime!.store, 'listLocal').mockImplementationOnce(() => { throw new Error('unreadable'); });
+    const sent = await letter(app, 'Inspect the tray.', { orderDueAt: later(2) }).expect(201);
+    expect(sent.body.orderRecorded).toBeTruthy();
+    expect(routed[0].body).toContain('How many minutes of work');
+    expect(routed[0].body).not.toContain('Calendar history');
+    expect((await ctx.orderRuntime!.service.read(sent.body.orderRecorded))!.block.history.at(-1)).toMatchObject({ kind: 'handed-in', recordShown: false });
+  });
+
+  it('keeps a queued letter out of receipt counts and a delivery estimate out of comparisons', async () => {
+    const { app } = await boot();
+    sendWaits = true;
+    onTestFinished(() => { sendWaits = false; });
+    const id = (await letter(app, 'Check the pots.', { orderDueAt: later(2) })).body.orderRecorded;
+    await request(app).post('/orders/' + id + '/deliver').set(auth).set('X-Instar-Session-Id', 'sid-b')
+      .send({ evidence: 'ready', estimateMinutes: 3 }).expect(200);
+    const read = await request(app).get('/projections/calibration').set(auth).expect(200);
+    expect(read.body.groups[0]).toMatchObject({ unknownReceipt: 1, atDelivery: 1, beforeDelivery: 0, calendarAgainstFirst: { count: 0 } });
+  });
+
+  it('stores the original promise estimate and separates a later submission from delivery', async () => {
+    const { app, tracker } = await boot();
+    const post = (estimateMinutes: number) => request(app).post('/commitments').set(auth).set('X-Instar-Session-Id', 'sid-b')
+      .send({ type: 'one-time-action', userRequest: 'Check the soil.', agentResponse: 'I will check.', topicId: 202,
+        externalKey: 'tray', followThroughOptOutReason: 'Tracked by the garden log', estimateMinutes });
+    const preview = await request(app).get('/projections/calibration?short=1').set(auth).set('X-Instar-Session-Id', 'sid-b').expect(200);
+    expect(preview.body.calendarHistory).toContain('too few to say');
+    for (const invalid of [0, -1, 1.5]) await post(invalid).expect(400);
+    const first = (await post(4).expect(201)).body;
+    expect(first).toMatchObject({ estimateMinutes: 4, estimateAt: first.createdAt, estimateInformed: true, calendarHistory: preview.body.calendarHistory });
+    const next = (await post(7).expect(201)).body;
+    expect(next).toMatchObject({ id: first.id, estimateMinutes: 4, laterEstimates: [{ minutes: 7, at: expect.any(String) }] });
+    tracker.deliver(first.id);
+    const read = await request(app).get('/projections/calibration').set(auth).expect(200);
+    expect(read.body).toMatchObject({ delivered: 0, promises: { delivered: 1, laterEstimates: 1, estimateAtCreation: { count: 1 } } });
+  });
 
   it('a time in the text of a letter files no order', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -356,8 +668,10 @@ describe('order routes', () => {
     const other = await letter(app, 'A made-up task.', { orderDueAt }, 'echo-third');
     expect(first.body.orderRecorded).toMatch(/^ord_/);
     expect(again.body.orderRecorded).toBe(first.body.orderRecorded);
-    expect(routed[1].body).toBe(routed[0].body);
     expect(routed[0].body).toContain(first.body.orderRecorded);
+    // The same order again, without asking a second time.
+    expect(routed[1].body).toContain('This letter is order ' + first.body.orderRecorded);
+    expect(routed[1].body).not.toContain('How many minutes');
     expect(other.body.orderRecorded).toMatch(/^ord_/);
     expect((await allOrders(app)).map((o) => o.assignee).sort()).toEqual(['telegram:202', 'telegram:303']);
   });
@@ -458,6 +772,20 @@ describe('order routes', () => {
     expect(routed).toEqual([]);
   });
 
+  it('records a delivered notice once without treating a reminder as another question', async () => {
+    const { app, tracker } = await boot();
+    const given = await request(app).post('/orders').set(auth).set('X-Instar-Session-Id', 'sid-a')
+      .send({ assignee: 'telegram:202', softDeadlineAt: later(0.25), expectedResult: 'Sort trays', kind: 'routine' }).expect(201);
+    await request(app).post('/follow-through/pass').set(auth).send({}).expect(200);
+    await request(app).post('/follow-through/pass').set(auth).send({}).expect(200);
+    const notices = routed.filter(m => m.subject.includes(given.body.orderId));
+    expect(notices.filter(m => m.body.includes('How many minutes'))).toHaveLength(1);
+    expect(notices[0].body).toContain('too few to say');
+    const events = tracker.getAll().find(c => c.order?.orderId === given.body.orderId)!.order!.history;
+    expect(events.filter(e => String(e.kind) === 'handed-in')).toHaveLength(1);
+    expect(events.some(e => e.worker === 'start')).toBe(false);
+  });
+
   it('the pass sends the creation notice to the running assignee as an inter-session message', async () => {
     const { app } = await boot({ enabled: true });
     const { body } = await request(app).post('/orders').set(auth).set('X-Instar-Session', 'echo-issuer')
@@ -540,13 +868,19 @@ describe('order calibration through the authenticated routes', () => {
     const first = await start().set('X-Instar-Session-Id', 'sid-b').send({
       start: true, estimateMinutes: 5, at: '2001-01-01T00:00:00Z', run: { model: 'fake' },
     }).expect(200);
-    expect(first.body.history).toHaveLength(2);
-    expect(first.body.history[1]).toMatchObject({ estimateMinutes: 5, run: { model: 'cedar', framework: 'fixture', runType: 'interactive' } });
-    expect(first.body.history[1].at).not.toBe('2001-01-01T00:00:00Z');
+    expect(first.body.history.filter((event: { kind: string }) => event.kind !== 'handed-in')).toHaveLength(2);
+    const starts = first.body.history.filter((event: { worker?: string }) => event.worker === 'start');
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toMatchObject({ estimateMinutes: 5, run: { model: 'cedar', framework: 'fixture', runType: 'interactive' } });
+    expect(starts[0].at).not.toBe('2001-01-01T00:00:00Z');
     await request(app).post(url + '/deliver').set(auth).set('X-Instar-Session-Id', 'sid-b').send({ evidence: 'watered' }).expect(200);
     const read = await request(app).get('/projections/calibration').set(auth).expect(200);
     expect(read.body.groups[0]).toMatchObject({ model: 'cedar', estimateAtStart: { count: 1, status: 'too few' } });
     expect(read.text).not.toContain('watered');
+    const closed = await request(app).get(url).set(auth).expect(200);
+    expect(closed.body.history.find((e: { worker?: string }) => e.worker === 'start').estimateKind).toBe('work');
+    expect(closed.body.history.at(-1)).not.toHaveProperty('timing');
+    expect(read.body.groups[0]).toMatchObject({ unknownActivity: 1, observedGapShare: { count: 0 } });
   });
   async function classification(claudeSessionId?: string, jobSlug?: string) {
     const store = new AutonomousRunStore(tmpDir);

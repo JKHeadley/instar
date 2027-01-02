@@ -15,7 +15,7 @@
  */
 import type { Request, Response, Router } from 'express';
 import { OrderError } from '../orders/OrderStore.js';
-import { farDay, handedOverWork, replayOrder, type OrderBlock } from '../orders/orderModel.js';
+import { handedOverWork, replayOrder, type OrderBlock } from '../orders/orderModel.js';
 import type { OrderService, OrderCaller } from '../orders/OrderService.js';
 import type { FollowThroughTicker } from '../orders/FollowThroughTicker.js';
 
@@ -64,13 +64,21 @@ export function registerOrderRoutes(router: Router, deps: OrderRouteDeps): void 
     const svc = gate(res); if (!svc) return;
     try {
       const out = await svc.create(req.body ?? {}, deps.caller(req));
-      res.status(201).json({ ...publicView(out.block), storedOn: out.storedOn, forwarded: out.forwarded, ...farDay([out.block.dueAt], Date.now()) });
+      res.status(201).json({ ...publicView(out.block), storedOn: out.storedOn, forwarded: out.forwarded, ...(out.farDay ? { farDay: out.farDay } : {}) });
     } catch (err) { fail(res, err); } // @silent-fallback-ok — fail() answers 500 (or the validation status) with the error; an empty body is refused by create()'s validation.
   });
 
-  router.get('/projections/calibration', async (_req, res) => {
+  router.get('/projections/calibration', async (req, res) => {
     const svc = gate(res); if (!svc) return;
-    try { res.json(await svc.calibration()); }
+    try {
+      if (req.query.short === '1') {
+        const caller = deps.caller(req);
+        const key = caller.conversationKey ?? (typeof req.query.conversation === 'string' ? req.query.conversation.slice(0, 200) : '');
+        res.json({ calendarHistory: svc.historyLine(key, undefined, caller.session, true) });
+        return;
+      }
+      res.json(await svc.calibration());
+    }
     catch (err) { fail(res, err); }
   });
 
@@ -124,7 +132,7 @@ export function registerOrderRoutes(router: Router, deps: OrderRouteDeps): void 
     if (!ACTIONS.includes(action)) { res.status(404).json({ error: 'unknown-order-action', actions: ACTIONS }); return; }
     try {
       const out = await svc.act(String(req.params.id), action, (req.body ?? {}) as Record<string, unknown>, deps.caller(req));
-      res.json(publicView(out.block));
+      res.json({ ...publicView(out.block), ...(out.farDay ? { farDay: out.farDay } : {}) });
     } catch (err) { fail(res, err); }
   });
 
