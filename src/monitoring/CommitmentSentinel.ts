@@ -16,14 +16,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { IntelligenceProvider } from '../core/types.js';
 import type { Commitment, CommitmentTracker, CommitmentType } from './CommitmentTracker.js';
-import { PROMISED_UPDATE_KEY_PREFIX } from './PromisedUpdateCapture.js';
+import { PROMISED_UPDATE_KEY_PREFIX, promisedUpdateDay } from './PromisedUpdateCapture.js';
 import { DegradationReporter } from './DegradationReporter.js';
 import { readJsonlTailLines } from '../utils/jsonl-tail.js';
 import { buildBoundedContext, buildStructuredSha256Identity } from '../core/JudgmentProvenanceLog.js';
 import { DP_COMMITMENT_DETECT } from '../data/provenanceCoverage.js';
 import type { JevFirstDecision, JevPoint } from '../core/JevFirstDecision.js';
 
-export const COMMITMENT_SENTINEL_PROMPT_ID = 'commitment-detect-v2';
+export const COMMITMENT_SENTINEL_PROMPT_ID = 'commitment-detect-v3';
 /** Messages of the agent in one call of the light model; more of them take further calls. */
 const MESSAGES_PER_CALL = 25;
 /** Open promises of the conversation shown to the light model, so that a repeat in other words is not recorded again. */
@@ -97,6 +97,7 @@ interface ConversationPair {
   /** The person's last message before it; null = not in the part of the log that is read. */
   user: string | null;
   agent: string;
+  timestamp: string;
   /** The first message of the agent after the person's one, and that one asked for something. */
   answersRequest: boolean;
 }
@@ -112,6 +113,8 @@ interface TelegramMessage {
 }
 
 interface DetectedCommitment {
+  exchange?: number;
+  openDays?: unknown;
   type: CommitmentType;
   userRequest: string;
   agentResponse: string;
@@ -285,6 +288,9 @@ export class CommitmentSentinel {
             const existing = this.config.commitmentTracker.getActive();
             if (existing.some(e => e.topicId === topicId && isSamePromise(e, c))) continue;
             if (dated.some(e => isInDatedPromise(e, c))) continue;
+            const due = c.type === 'one-time-action' && typeof c.exchange === 'number'
+              ? promisedUpdateDay(part[c.exchange - 1], c.agentResponse, c.openDays)
+              : undefined;
             this.config.commitmentTracker.record({
               // Field by field: a time the model adds by itself would write to the person.
               type: c.type,
@@ -298,6 +304,10 @@ export class CommitmentSentinel {
               // The record is for the session of this conversation. Without this the tracker turns
               // its reminder messages on by itself as soon as the promise names a time.
               beaconEnabled: false,
+              ...(due ? {
+                nextUpdateDueAt: due,
+                followThroughOptOutReason: 'The promised day is for the session only.',
+              } : {}),
             });
             detected++;
             console.log(`[CommitmentSentinel] Detected commitment in topic ${topicId}: "${c.userRequest}"`);
@@ -417,7 +427,7 @@ export class CommitmentSentinel {
       // Automation may legitimately appear between a user request and the
       // conversational reply (health notice, proxy update, watcher status).
       if (message.provenance === 'automation') continue;
-      pairs.push({ messageId: message.messageId, user, agent: message.text, answersRequest: unanswered });
+      pairs.push({ messageId: message.messageId, user, agent: message.text, timestamp: message.timestamp, answersRequest: unanswered });
       unanswered = false;
     }
 
@@ -478,6 +488,7 @@ Example response:
 
 For behavioral commitments, include a "behavioralRule" field with a clear imperative rule.
 For one-time-action, omit configPath.
+For each one-time-action include "openDays", an array of exact day expressions copied from its "agentResponse" in that exchange. Include only days the agent promises for this action that are still owed, even if overdue. Omit completed or superseded steps, other people's dates and background dates. Keep all open days for the same promise together. Copy the full date including any year, without surrounding prepositions (examples ["April 8, 2032", "10 April"], ["tomorrow"], ["next Friday"], ["in 3 days"]). For no day, vague timing, an event alone, or uncertainty return []. Never supply a calculated date.
 "exchange" is the number of the exchange the promise stands in. "keptIn" is the number of the LATER exchange in which the agent already does what it promised (the promised thing is given, sent or reported as done there); null if none does. Saying it again, or that it is still coming, does not keep it. "agentResponse" is the sentence with the promise, copied from the agent's message, and nothing else of it. Each promise gets its own entry: when one sentence holds two promises, return two entries, each with only its own part of the sentence and its own "keptIn". "userRequest" is what the promise is about, in a few words; if nobody asked, say so in your own words. The same promise in several exchanges is ONE entry, two different promises are two entries.
 
 IMPORTANT: Only return genuine commitments of case 1 or case 2. Do NOT flag: questions, status updates, informational responses, things the agent says it has already done, or bare approvals / continuations ("yes", "please proceed", "go ahead", "sounds good") — those request nothing durable and are never commitments by themselves. Return ONLY the JSON array, nothing else.`;
@@ -563,10 +574,10 @@ IMPORTANT: Only return genuine commitments of case 1 or case 2. Do NOT flag: que
         ['config-change', 'behavioral', 'one-time-action'].includes(c.type)
       ).filter((c: any) => // done already in the same stretch: nothing is open
         !(c.type === 'one-time-action' && Number(c.keptIn) > Number(c.exchange) && Number(c.keptIn) <= pairs.length)
-      ).map(({ exchange, keptIn: _keptIn, ...c }: DetectedCommitment & { exchange?: unknown; keptIn?: unknown }) =>
+      ).map(({ keptIn: _keptIn, ...c }: DetectedCommitment & { keptIn?: unknown }) =>
         // A setting is checked at once, and the person is told when it is not (or no longer) set. That is right
         // only for the answer to their request, never for a promise found further on.
-        c.type === 'config-change' && (!c.configPath || c.configExpectedValue === undefined || !answersRequest(pairs, exchange))
+        c.type === 'config-change' && (!c.configPath || c.configExpectedValue === undefined || !answersRequest(pairs, c.exchange))
           ? { ...c, type: 'one-time-action' as const, configPath: undefined, configExpectedValue: undefined }
           : c
       ) as DetectedCommitment[];
