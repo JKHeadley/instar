@@ -62,7 +62,6 @@ describe('PromiseBeacon user output authority', () => {
     sent: string[];
     attention: string[];
     generated?: { count: number };
-    agentOwnedFollowthrough?: () => { enabled: boolean; dryRun: boolean };
     now?: () => number;
     quietHours?: { start: string; end: string };
     maxDailyLlmSpendCents?: number;
@@ -88,7 +87,6 @@ describe('PromiseBeacon user output authority', () => {
         if (opts.generated) opts.generated.count += 1;
         return 'generated summary';
       },
-      agentOwnedFollowthrough: opts.agentOwnedFollowthrough,
       now: opts.now,
       quietHours: opts.quietHours,
       maxDailyLlmSpendCents: opts.maxDailyLlmSpendCents,
@@ -314,16 +312,10 @@ describe('PromiseBeacon user output authority', () => {
     expect(sent).toEqual(['summary text']);
   });
 
-  it('does not stamp a user-facing external dead-letter when Attention is suppressed', async () => {
+  it('leaves the wait eligible without a delivery path', async () => {
     const sent: string[] = [];
     const attention: string[] = [];
-    const now = Date.parse('2026-07-31T20:00:00.000Z');
-    const beacon = makeBeacon({
-      sent,
-      attention,
-      now: () => now,
-      agentOwnedFollowthrough: () => ({ enabled: true, dryRun: false }),
-    });
+    const beacon = makeBeacon({ sent, attention, now: () => Date.now() + 25 * 3600_000 });
     const c = tracker.record({
       type: 'one-time-action',
       userRequest: 'wait for the dependency',
@@ -331,13 +323,12 @@ describe('PromiseBeacon user output authority', () => {
       topicId: 42,
       owner: 'agent',
       blockedOn: 'external',
-      createdAt: '2026-07-01T00:00:00.000Z',
     });
 
     await beacon.sweepExternalBlocks();
 
     expect(attention).toEqual([]);
-    expect(tracker.get(c.id)?.externalBlockDeadLetteredAt).toBeUndefined();
+    expect(tracker.get(c.id)?.externalWaitHandedAt).toBeUndefined();
   });
 
   it('backfills existing configs to output-off without overwriting an explicit opt-in', () => {

@@ -262,6 +262,15 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
   });
 
   it('a past-due order produces one morning list and one start request; a restart the same day sends neither again', async () => {
+    // A full promise budget must leave the independent order start available.
+    for (const topicId of [3, 4, 5]) {
+      const c = tracker.record({
+        topicId, type: 'one-time-action', userRequest: 'Measure the tray', agentResponse: 'Check the width',
+        beaconEnabled: false,
+      });
+      const at = Date.now();
+      await tracker.mutate(c.id, row => ({ ...row, promisePickups: [{ at, day: new Date(at).toISOString().slice(0, 10) }] }));
+    }
     // The sender of a letter is never proven: its list must come all the same.
     const svc = new OrderService({ store: new OrderStore(tracker), selfMachineId: () => 'local', leaseHolder: () => 'local', conversationKnown: () => true });
     const created = await svc.create(
