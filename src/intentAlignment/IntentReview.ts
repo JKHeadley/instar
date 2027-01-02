@@ -614,7 +614,7 @@ export class IntentReview {
   }
 
   /** The entry that says who has this request. Never for a confined request or a member's: those stay with their own chat. */
-  private holderFor(req: IntentRequest): Holder | null {
+  holderFor(req: IntentRequest): Holder | null {
     if (req.role !== 'owner' || req.confined) return null;
     return this.s.reads.holder([req.id, ...req.aliases], [req.createdAt, ...req.sources.map((s) => s.at)].sort().pop()!);
   }

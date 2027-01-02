@@ -137,6 +137,8 @@ describe('the owner without a team record, through the server start', () => {
   /** The runtime's own ten-minute step: it reads the server's lists, then the review looks at what is new. */
   let tenMinutes: () => void;
   const sent: string[] = [];
+  const repeatNotice = { enabled: false, dryRun: false };
+  let repeatId: string | undefined;
   const telegram = { getOwnerUserId: () => 4242, getTopicHistory: () => [], getChatId: () => '-1001', getLogPath: () => logFile, onMessageLogged: null as ((e: unknown) => void) | null };
   const at = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString();
   const row = (messageId: number, text: string, over: Record<string, unknown> = {}) => ({ messageId, topicId: 42, text, fromUser: true, timestamp: at(3), telegramUserId: 4242, forwarded: false, ...over });
@@ -144,7 +146,7 @@ describe('the owner without a team record, through the server start', () => {
 
   beforeAll(async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uia-e2e-owner-'));
-    const config = makeConfig(tmp, { developmentAgent: true, mobile: { native: { enabled: true } }, tunnel: { enabled: false, type: 'named', hostname: 'docs-e2e.example.dev' } });
+    const config = makeConfig(tmp, { developmentAgent: true, userIntentAlignment: { enabled: true, repeatNotice }, mobile: { native: { enabled: true } }, tunnel: { enabled: false, type: 'named', hostname: 'docs-e2e.example.dev' } });
     const stateDir = path.join(tmp, '.instar');
     logFile = path.join(stateDir, 'telegram-messages.jsonl');
     fs.writeFileSync(logFile, [row(1, 'Rename the Phones page to Devices'), row(2, 'hello', { telegramUserId: 999 }), row(3, 'an old forward', { forwarded: true }), row(4, 'I will do it', { fromUser: false })].map((r) => `${JSON.stringify(r)}\n`).join(''));
@@ -158,7 +160,7 @@ describe('the owner without a team record, through the server start', () => {
     const sessionManager = createMockSessionManager();
     sessionManager._sessions.push({ id: 's1', name: 'devices', status: 'running', tmuxSession: 'devices', startedAt: at(1), telegramTopicId: 42 } as never);
     // Every message is one new request, in its own words; every other question gets no usable answer.
-    const intelligence = { singleSubscription: true, evaluate: async (p: string) => { const m = /<<<MESSAGE\n([\s\S]*?)\n>>>MESSAGE/.exec(p); return m ? JSON.stringify({ asks: [{ kind: 'new-request', quotes: [m[1]], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] })
+    const intelligence = { singleSubscription: true, evaluate: async (p: string) => { const m = /<<<MESSAGE\n([\s\S]*?)\n>>>MESSAGE/.exec(p); return m ? JSON.stringify({ asks: [{ ...(repeatId ? { kind: 'check-in', id: repeatId } : { kind: 'new-request' }), quotes: [m[1]], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] })
       : /<<<REPLY\nIt is in PR 4321/.test(p) ? JSON.stringify({ items: [{ id: /(ir-[0-9a-f]+)[^\n]*Show the phone model/.exec(p)?.[1], quote: 'It is in PR 4321', claim: true, statedTime: null }] })
       : /<<<REQUEST\n[^\n]*tide table/.test(p) ? JSON.stringify({ state: 'open', cite: [], expectedHours: 24, reason: 'new', project: /^(\S+) \| Tide tables \| Every skipper/m.exec(p)?.[1] })
       : /release-pr4321 \[outcome\]/.test(p) ? '{"state":"done","cite":["release-pr4321"],"expectedHours":24,"reason":"live"}' : '{}'; } };
@@ -198,6 +200,26 @@ describe('the owner without a team record, through the server start', () => {
     await rt.intake.queue.drain();
     expect((await read()).count).toBe(2);
     expect(rt.store.fold(false).receipts.find((r) => r.nativeId === '5')).toMatchObject({ identity: 'verified', role: 'owner', backfill: false });
+  });
+
+  it('routes a live repeated question through the server handoff without changing the requests', async () => {
+    const rt = await waitFor(() => getIntentAlignmentRuntime());
+    repeatNotice.enabled = true;
+    try {
+      const previous = rt.store.fold().receipts.find(r => r.nativeId === '1')!;
+      repeatId = previous.asks[0].requestId;
+      const current = rt.intake.receipt(fromTelegram(row(81, 'Is the new label visible yet?', { timestamp: at(0) }) as never)!)!;
+      await rt.intake.queue.drain();
+      const saved = rt.store.fold().receipts.find(r => r.sourceKey === current.sourceKey)!;
+      expect(saved.repeatCheck).toBe('live');
+      expect(saved.asks[0]).toMatchObject({ kind: 'check-in', targetId: repeatId });
+      const before = await read();
+      const count = sent.length;
+      await rt.repeats.tick();
+      await rt.repeats.tick();
+      expect(sent.slice(count)).toEqual(['devices']);
+      expect((await read()).requests).toEqual(before.requests);
+    } finally { repeatNotice.enabled = false; repeatId = undefined; }
   });
 
   it('a document filed under another conversation is found where a reply gave its link; a link to no document is not', async () => {
