@@ -74,6 +74,11 @@ const PROMISE_TIMES = ['checkInAt', 'nextUpdateDueAt', 'softDeadlineAt', 'hardDe
 type PromiseTimes = Partial<Record<(typeof PROMISE_TIMES)[number], string>>;
 
 export interface Commitment {
+  estimateMinutes?: number;
+  estimateAt?: string;
+  estimateInformed?: boolean;
+  lateEstimateCount?: number;
+  laterEstimates?: Array<{ minutes: number; at: string; informed: boolean }>;
   /** Unique identifier (CMT-xxx) */
   id: string;
   /** What the user asked for, in their words */
@@ -863,6 +868,8 @@ export class CommitmentTracker extends EventEmitter {
    * Record a new commitment. Returns the created commitment.
    */
   record(input: {
+    estimateMinutes?: number;
+    estimateInformed?: boolean;
     userRequest: string;
     agentResponse: string;
     type: CommitmentType;
@@ -946,7 +953,16 @@ export class CommitmentTracker extends EventEmitter {
     // was already well-formed when created).
     if (input.externalKey) {
       const existing = this.getActive().find((c) => c.externalKey === input.externalKey);
-      if (existing) return existing;
+      if (existing) {
+        const minutes = input.estimateMinutes;
+        if (minutes === undefined || existing.order ||
+            (this.config.originMachineId && existing.originMachineId && existing.originMachineId !== this.config.originMachineId)) return existing;
+        const later = { minutes, at: new Date().toISOString(), informed: input.estimateInformed === true };
+        return this.mutateSync(existing.id, row => ({ ...row,
+          lateEstimateCount: (row.lateEstimateCount ?? 0) + 1,
+          laterEstimates: [...(row.laterEstimates ?? []), later].slice(-20),
+        }));
+      }
     }
     // promise-review-and-priority §2.9 (the producer): the sentinel captured one
     // reply as two or three identical rows (live: CMT-113/114/115). Text equality
@@ -1054,13 +1070,15 @@ export class CommitmentTracker extends EventEmitter {
       }
     }
 
+    const createdAt = new Date().toISOString();
     const commitment: Commitment = {
       id,
       userRequest: input.userRequest,
       agentResponse: input.agentResponse,
       type,
       status: 'pending',
-      createdAt: new Date().toISOString(),
+      createdAt,
+      ...(input.estimateMinutes !== undefined ? { estimateMinutes: input.estimateMinutes, estimateAt: createdAt, estimateInformed: input.estimateInformed === true } : {}),
       verificationCount: 0,
       violationCount: 0,
       topicId: input.topicId,

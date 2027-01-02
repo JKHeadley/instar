@@ -200,6 +200,63 @@ describe('order routes', () => {
   });
   const allOrders = async (app: express.Express) => (await request(app).get('/orders').set(auth)).body.orders as Array<Record<string, unknown>>;
 
+  it('asks once on the order letter and accepts an informed estimate on a progress letter', async () => {
+    const { app, tracker } = await boot();
+    const due = later(3);
+    const give = () => letter(app, 'Sort the pots.', { orderDueAt: due });
+    const id = (await give()).body.orderRecorded;
+    expect(routed[0].body).toContain('How many minutes of work is this for you? Say it before you begin');
+    expect(routed[0].body).toContain('Calendar history of orders (30 days, waits included, all sorts of work)');
+    expect(routed[0].body).toContain('0 cases, too few to say');
+    await give();
+    expect(routed.filter(m => m.body.includes('How many minutes'))).toHaveLength(1);
+    const reply = { from: { agent: 'test', session: 'echo-assignee', machine: 'local' } };
+    await letter(app, 'Pots counted.', { ...reply, orderId: id, estimateMinutes: 4 }, 'echo-issuer').expect(201);
+    await letter(app, 'Pots sorted.', { ...reply, closesOrder: id, estimateMinutes: 8 }, 'echo-issuer').expect(201);
+    const events = tracker.getAll().find(c => c.order?.orderId === id)!.order!.history;
+    expect(events.filter(e => e.estimateMinutes).map(e => e.estimateMinutes)).toEqual([4, 8]);
+    const read = await request(app).get('/projections/calibration').set(auth).expect(200);
+    expect(read.body.groups[0]).toMatchObject({ informed: 1, noStart: 1, atDelivery: 1, calendarAgainstFirst: { count: 1 } });
+  });
+
+  it('leaves history out on a failed read and still hands the letter over', async () => {
+    const { app, ctx } = await boot();
+    vi.spyOn(ctx.orderRuntime!.store, 'listLocal').mockImplementationOnce(() => { throw new Error('unreadable'); });
+    const sent = await letter(app, 'Inspect the tray.', { orderDueAt: later(2) }).expect(201);
+    expect(sent.body.orderRecorded).toBeTruthy();
+    expect(routed[0].body).toContain('How many minutes of work');
+    expect(routed[0].body).not.toContain('Calendar history');
+    expect((await ctx.orderRuntime!.service.read(sent.body.orderRecorded))!.block.history.at(-1)).toMatchObject({ kind: 'handed-in', recordShown: false });
+  });
+
+  it('keeps a queued letter out of receipt counts and a delivery estimate out of comparisons', async () => {
+    const { app } = await boot();
+    sendWaits = true;
+    onTestFinished(() => { sendWaits = false; });
+    const id = (await letter(app, 'Check the pots.', { orderDueAt: later(2) })).body.orderRecorded;
+    await request(app).post('/orders/' + id + '/deliver').set(auth).set('X-Instar-Session-Id', 'sid-b')
+      .send({ evidence: 'ready', estimateMinutes: 3 }).expect(200);
+    const read = await request(app).get('/projections/calibration').set(auth).expect(200);
+    expect(read.body.groups[0]).toMatchObject({ unknownReceipt: 1, atDelivery: 1, beforeDelivery: 0, calendarAgainstFirst: { count: 0 } });
+  });
+
+  it('stores the original promise estimate and separates a later submission from delivery', async () => {
+    const { app, tracker } = await boot();
+    const post = (estimateMinutes: number) => request(app).post('/commitments').set(auth).set('X-Instar-Session-Id', 'sid-b')
+      .send({ type: 'one-time-action', userRequest: 'Check the soil.', agentResponse: 'I will check.', topicId: 202,
+        externalKey: 'tray', followThroughOptOutReason: 'Tracked by the garden log', estimateMinutes });
+    const preview = await request(app).get('/projections/calibration?short=1').set(auth).set('X-Instar-Session-Id', 'sid-b').expect(200);
+    expect(preview.body.calendarHistory).toContain('too few to say');
+    for (const invalid of [0, -1, 1.5]) await post(invalid).expect(400);
+    const first = (await post(4).expect(201)).body;
+    expect(first).toMatchObject({ estimateMinutes: 4, estimateAt: first.createdAt, estimateInformed: true, calendarHistory: preview.body.calendarHistory });
+    const next = (await post(7).expect(201)).body;
+    expect(next).toMatchObject({ id: first.id, estimateMinutes: 4, laterEstimates: [{ minutes: 7, at: expect.any(String) }] });
+    tracker.deliver(first.id);
+    const read = await request(app).get('/projections/calibration').set(auth).expect(200);
+    expect(read.body).toMatchObject({ delivered: 0, promises: { delivered: 1, late: 1, estimateAtCreation: { count: 1 } } });
+  });
+
   it('a time in the text of a letter files no order', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-07T18:00:00Z'));
@@ -375,8 +432,10 @@ describe('order routes', () => {
     const other = await letter(app, 'A made-up task.', { orderDueAt }, 'echo-third');
     expect(first.body.orderRecorded).toMatch(/^ord_/);
     expect(again.body.orderRecorded).toBe(first.body.orderRecorded);
-    expect(routed[1].body).toBe(routed[0].body);
     expect(routed[0].body).toContain(first.body.orderRecorded);
+    // The same order again, without asking a second time.
+    expect(routed[1].body).toContain('This letter is order ' + first.body.orderRecorded);
+    expect(routed[1].body).not.toContain('How many minutes');
     expect(other.body.orderRecorded).toMatch(/^ord_/);
     expect((await allOrders(app)).map((o) => o.assignee).sort()).toEqual(['telegram:202', 'telegram:303']);
   });
@@ -477,6 +536,20 @@ describe('order routes', () => {
     expect(routed).toEqual([]);
   });
 
+  it('records a delivered notice once without treating a reminder as another question', async () => {
+    const { app, tracker } = await boot();
+    const given = await request(app).post('/orders').set(auth).set('X-Instar-Session-Id', 'sid-a')
+      .send({ assignee: 'telegram:202', softDeadlineAt: later(0.25), expectedResult: 'Sort trays', kind: 'routine' }).expect(201);
+    await request(app).post('/follow-through/pass').set(auth).send({}).expect(200);
+    await request(app).post('/follow-through/pass').set(auth).send({}).expect(200);
+    const notices = routed.filter(m => m.subject.includes(given.body.orderId));
+    expect(notices.filter(m => m.body.includes('How many minutes'))).toHaveLength(1);
+    expect(notices[0].body).toContain('too few to say');
+    const events = tracker.getAll().find(c => c.order?.orderId === given.body.orderId)!.order!.history;
+    expect(events.filter(e => String(e.kind) === 'handed-in')).toHaveLength(1);
+    expect(events.some(e => e.worker === 'start')).toBe(false);
+  });
+
   it('the pass sends the creation notice to the running assignee as an inter-session message', async () => {
     const { app } = await boot({ enabled: true });
     const { body } = await request(app).post('/orders').set(auth).set('X-Instar-Session', 'echo-issuer')
@@ -559,9 +632,11 @@ describe('order calibration through the authenticated routes', () => {
     const first = await start().set('X-Instar-Session-Id', 'sid-b').send({
       start: true, estimateMinutes: 5, at: '2001-01-01T00:00:00Z', run: { model: 'fake' },
     }).expect(200);
-    expect(first.body.history).toHaveLength(2);
-    expect(first.body.history[1]).toMatchObject({ estimateMinutes: 5, run: { model: 'cedar', framework: 'fixture', runType: 'interactive' } });
-    expect(first.body.history[1].at).not.toBe('2001-01-01T00:00:00Z');
+    expect(first.body.history.filter((event: { kind: string }) => event.kind !== 'handed-in')).toHaveLength(2);
+    const starts = first.body.history.filter((event: { worker?: string }) => event.worker === 'start');
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toMatchObject({ estimateMinutes: 5, run: { model: 'cedar', framework: 'fixture', runType: 'interactive' } });
+    expect(starts[0].at).not.toBe('2001-01-01T00:00:00Z');
     await request(app).post(url + '/deliver').set(auth).set('X-Instar-Session-Id', 'sid-b').send({ evidence: 'watered' }).expect(200);
     const read = await request(app).get('/projections/calibration').set(auth).expect(200);
     expect(read.body.groups[0]).toMatchObject({ model: 'cedar', estimateAtStart: { count: 1, status: 'too few' } });

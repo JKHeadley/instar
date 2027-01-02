@@ -306,6 +306,18 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
     }
   });
 
+  it('serves a short calendar preview and a distinct promise group at server startup', async () => {
+    const server = await bootServer();
+    try {
+      const app = server.getApp();
+      const preview = await request(app).get('/projections/calibration?short=1').set(auth()).set('X-Instar-Session-Id', 'sid-cos').expect(200);
+      expect(preview.body.calendarHistory).toContain('Calendar history of orders (30 days, waits included, all sorts of work)');
+      expect(preview.body).not.toHaveProperty('groups');
+      const report = await request(app).get('/projections/calibration').set(auth()).expect(200);
+      expect(report.body.promises).toMatchObject({ delivered: expect.any(Number) });
+    } finally { await server.stop(); }
+  });
+
   it('serves order calibration on the real boot without requiring any estimate', async () => {
     sessions.push({ id: 'sid-garden', name: 'garden', tmuxSession: 'echo-garden', status: 'running', telegramTopicId: 44, startedAt: new Date().toISOString() });
     const server = await bootServer();

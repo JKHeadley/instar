@@ -1,0 +1,191 @@
+{
+  "ts": "2027-01-02T09:43:16.982Z",
+  "slug": "group-asked-for-an-estimate-beside-the-record",
+  "headCommit": "ab73e1599ac63ac82cb8006b6cb0cd0957a0abef",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 11,
+  "loc": 390,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/orders-come-back.md",
+      "src/monitoring/CommitmentTracker.ts",
+      "src/orders/FollowThroughPass.ts",
+      "src/orders/OrderService.ts",
+      "src/orders/OrderStore.ts",
+      "src/orders/orderCalibration.ts",
+      "src/orders/orderModel.ts",
+      "src/orders/orderWiring.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/orderRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 327,
+    "deletedLines": 63
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d8cf376a1d18a8ed5ffeb8ce24531813eb76d7afe271bdbb65ea7c62b3ac27a9",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It adds one question, one line and one record entry to existing orders. It blocks nothing and sends no new message.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T09-42-51-183Z-group-asked-for-an-estimate-beside-the-record-2386ab19.json",
+      "hash": "b5be09a6a391dcd8e72f87fc14641bb8827ac068",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-asked-for-an-estimate-beside-the-record.md",
+      "hash": "8c404ba660d88e8c534af57d7069b1fedd35c7d8",
+      "stagedHash": "8c404ba660d88e8c534af57d7069b1fedd35c7d8"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 138
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 99
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 144
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 85
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 166
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 168
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 159
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 79
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 232
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 682
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/orders-come-back.md",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "5109ec1a4d999b3b6e280d5ce1b42a29dadbaf97",
+        "stagedBlob": "acc8c280b152f3d0a5739eb6460a9f3a7b941e51"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 20,
+        "deleted": 2,
+        "baseBlob": "8dba316c35f0f92c613181891ea369214052da9e",
+        "stagedBlob": "25ec8d7729d36adbb69722ceea96c921532ac4be"
+      },
+      {
+        "path": "src/orders/FollowThroughPass.ts",
+        "added": 18,
+        "deleted": 4,
+        "baseBlob": "7ccf87b39495069daea4fc580c42899681fc647b",
+        "stagedBlob": "3deac722ceb3176924c62af94df577ef6abd64b0"
+      },
+      {
+        "path": "src/orders/OrderService.ts",
+        "added": 63,
+        "deleted": 15,
+        "baseBlob": "5098092738364a0a23a8a46ab4b6048a35b79a00",
+        "stagedBlob": "2f61826c3675e266de05592eedefe17b576e3e31"
+      },
+      {
+        "path": "src/orders/OrderStore.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "a0399d31b2ab874ecb006006bd4dfedcd33e0a30",
+        "stagedBlob": "03e44c63bebf67d66df45e8803a51c5d336cea21"
+      },
+      {
+        "path": "src/orders/orderCalibration.ts",
+        "added": 107,
+        "deleted": 6,
+        "baseBlob": "269c9e0a08f25af18b147534f9e286017070fdab",
+        "stagedBlob": "0de8a96521fa9ef09edafa0d004d9cb7c0748577"
+      },
+      {
+        "path": "src/orders/orderModel.ts",
+        "added": 49,
+        "deleted": 15,
+        "baseBlob": "3543c17d1adf30a1e8f6b7ab2f5d11c4aa63da3e",
+        "stagedBlob": "113be9e1f577a7c618d046d32ce5700328bdcd39"
+      },
+      {
+        "path": "src/orders/orderWiring.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "5b11190acdcbc30c4dc52cfc26b92048716a7daa",
+        "stagedBlob": "b0079880a379d41155a23d78b275ba8e128b5acc"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "1c77c2e29c08777249f89cce60e9459b1bf68032",
+        "stagedBlob": "c76fce268652e2c1d2c33cb1e31c047a1d4af50f"
+      },
+      {
+        "path": "src/server/orderRoutes.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "cd2294ca3f8f80666bdec543d475f66fdcafa6bf",
+        "stagedBlob": "8cac99ffcb10d4fb9e00f7d0f772d36624b571ce"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 44,
+        "deleted": 13,
+        "baseBlob": "26653ba16ece60684310b28d1adfee422d17ae5a",
+        "stagedBlob": "32765a15912e6cc27ea0b532ab76dbb5a24ba397"
+      }
+    ]
+  }
+}
