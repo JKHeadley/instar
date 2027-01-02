@@ -1,7 +1,5 @@
 /**
- * Migration parity for the multiMachine.seamlessness coherence flags (WS3 / WS4.1 /
- * WS4.3) re-gated to the developmentAgent gate on 2026-06-13 (operator directive
- * topic 13481: "NOTHING should ship dark on development agents").
+ * Migration parity for the remaining WS3 and WS4.3 development gates.
  *
  * Existing agents carry the OLD ConfigDefaults-backfilled signature — an explicit
  * `false` per flag (and for ws43, the pair `{ ws43JournalLease:false,
@@ -26,7 +24,6 @@ import { resolveDevAgentGate } from '../../src/core/devAgentGate.js';
 
 const FLAGS = [
   'ws3OneVoice',
-  'ws41DurableAck',
   'ws43RoleGuard',
   'ws43JournalLease',
 ] as const;
@@ -43,10 +40,10 @@ function oldDefaultConfig(): Record<string, any> {
 }
 
 describe('migrateConfigSeamlessnessDevGate', () => {
-  it('strips the default-shaped false from the 4 gated coherence flags + paired ws43JournalLeaseDryRun', () => {
+  it('strips the default-shaped false from the remaining gated coherence flags + paired ws43JournalLeaseDryRun', () => {
     const cfg = oldDefaultConfig();
     expect(migrateConfigSeamlessnessDevGate(cfg)).toBe(true);
-    // All 4 flags + dryRun stripped → seamlessness block was emptied & removed.
+    // All remaining flags + dryRun stripped → seamlessness block was emptied & removed.
     expect(cfg.multiMachine.seamlessness).toBeUndefined();
   });
 
@@ -60,7 +57,7 @@ describe('migrateConfigSeamlessnessDevGate', () => {
         },
       },
     };
-    expect(migrateConfigSeamlessnessDevGate(cfg)).toBe(true); // the 4 gated flags still strip
+    expect(migrateConfigSeamlessnessDevGate(cfg)).toBe(true); // the remaining gated flags still strip
     expect(cfg.multiMachine.seamlessness.ws13Reconcile).toBe(false); // the lever survives
     // And it stays dark even on a dev agent — the operator darken WINS the gate.
     const dev: Record<string, any> = { developmentAgent: true, ...cfg };

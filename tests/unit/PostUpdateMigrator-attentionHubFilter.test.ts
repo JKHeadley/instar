@@ -32,6 +32,41 @@ describe('PostUpdateMigrator — Attention hub filter', () => {
     return result;
   };
 
+  const legacy = '- **Durable cross-machine ack (WS4.1, ships DARK behind a switch):** POST /attention/ATT-ID/remote-ack';
+
+  it('removes the retired command from both framework copies once and preserves their notes', () => {
+    fs.writeFileSync(claudeMdPath, '# CLAUDE.md\n**Attention Queue**\n');
+    const copies = ['AGENTS.md', 'GEMINI.md'].map(name => path.join(projectDir, name));
+    for (const file of copies) {
+      fs.writeFileSync(file, ['**Attention Queue**', legacy, 'Keep my local note.', ''].join('\n'));
+    }
+    const migrator = new PostUpdateMigrator({ projectDir, stateDir: path.join(projectDir, '.instar'), port: 4321, hasTelegram: false, projectName: 'test' });
+    const mirror = () => {
+      const result: MigrationResult = { upgraded: [], skipped: [], errors: [] };
+      (migrator as unknown as { migrateFrameworkShadowCapabilities(r: MigrationResult): void }).migrateFrameworkShadowCapabilities(result);
+      return copies.map(file => fs.readFileSync(file, 'utf8'));
+    };
+    const first = mirror();
+    for (const copy of first) {
+      expect(copy).not.toContain('/ATT-ID/remote-ack');
+      expect(copy).toContain('Keep my local note.');
+    }
+    expect(mirror()).toEqual(first);
+  });
+
+  it('removes the retired pooled command on update and keeps the local instructions', () => {
+    const local = '- Resolve: PATCH /attention/ATT-ID';
+    fs.writeFileSync(claudeMdPath, ['# CLAUDE.md', '**Attention Queue**', local, legacy, 'Keep this note.', ''].join('\n'));
+    for (let pass = 0; pass < 2; pass++) {
+      run();
+      const updated = fs.readFileSync(claudeMdPath, 'utf8');
+      expect(updated).not.toContain('/ATT-ID/remote-ack');
+      expect(updated).toContain(local);
+      expect(updated).toContain('Keep this note.');
+    }
+    expect(generateClaudeMd('sample', 'Sample', 1234, true)).not.toContain('/ATT-ID/remote-ack');
+  });
+
   it('adds the bullet and replaces the old proactive line, once', () => {
     fs.writeFileSync(claudeMdPath, [
       '# CLAUDE.md', '',

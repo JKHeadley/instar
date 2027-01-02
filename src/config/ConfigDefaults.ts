@@ -1518,17 +1518,6 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       // NOT named `enabled`, so it is outside the dev-agent dark-gate lint (which
       // matches the literal `enabled: false` spelling only).
       ws21PreferencesPool: false,
-      // WS4.1 follow-up "durable operator-bound /ack" (CMT-1416). When an
-      // operator acks a pooled attention item whose OWNER is briefly offline,
-      // the ack intent is persisted (with the authenticated operator principal)
-      // and re-delivered when the owner returns — so the intent survives a dark
-      // owner instead of evaporating. DEV-AGENT DARK GATE (operator directive
-      // 2026-06-13, topic 13481): `ws41DurableAck` is DELIBERATELY OMITTED here
-      // (not hardcoded false) so resolveDevAgentGate decides at runtime — LIVE on
-      // a development agent, DARK on the fleet. Registered in DEV_GATED_FEATURES.
-      // When dark, POST /attention/:id/remote-ack 503s and the receiver's
-      // remote-ack precedence guard is a no-op; single-machine agents are a
-      // strict no-op even when resolved live (no peers to route to).
       // WS4.3 role-guard-at-spawn (CMT-1416 follow-up to the merged WS4.3 jobs
       // read-side, PR #1104). When on, the scheduler refuses to spawn a
       // STATE-WRITING job (JobDefinition.writesState) on a machine that does NOT

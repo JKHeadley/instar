@@ -50,7 +50,7 @@ One new device route for owner phones, with the device signature only, no presen
 
 ## 5. Multi-machine posture
 
-Machine-local by design: it settles the item on the machine the phone reached, as the phone reads `/attention` there (no `scope=pool`). machine-local-justification: the item store is per machine, and the pooled remote-ack path is the dashboard's, needing a bound operator.
+Machine-local by design: it settles the item on the machine the phone reached, as the phone reads `/attention` there (no `scope=pool`). machine-local-justification: the item store is per machine, and the pooled list is read-only. A failed connection to the local PATCH returns 502 with a retry message. Only a new tap retries the change.
 
 ## 6. Tests
 

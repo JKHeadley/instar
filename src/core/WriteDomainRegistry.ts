@@ -337,7 +337,7 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
     logical: 'pool-scope-read-merge',
     onSharedGitSyncedPath: true,
     fileLevel: 'git-sync-excluded',
-    note: 'pool-scope GET merge + WS4.1 durable remote-ack; file-level arm shipped in FileClassifier sync exclusions (wave-1 build item)',
+    note: 'pool-scope GET merge with local status changes; file-level arm shipped in FileClassifier sync exclusions (wave-1 build item)',
   };
   // ── Duplicate-session stand-down routes (duplicate-session-standdown.md) ──
   // The registry an entry lives in muzzles a PROCESS on this machine's disk
