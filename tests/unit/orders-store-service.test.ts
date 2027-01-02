@@ -11,6 +11,7 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
+import { buildPeerOrderReader } from '../../src/orders/orderWiring.js';
 import { OrderStore, OrderError } from '../../src/orders/OrderStore.js';
 import { OrderService, type OrderServiceDeps, type ForwardOutcome } from '../../src/orders/OrderService.js';
 import { ORDER_OPT_OUT_REASON, replayOrder, mergeOrderCopies, validatePeerEvent, closeOrderLine } from '../../src/orders/orderModel.js';
@@ -385,6 +386,102 @@ describe('one writer', () => {
     const row = tracker.getAll().find((c) => c.order?.orderId === block.orderId)!;
     expect(row.order!.adoptedBy).toBe('m_holder');
     expect(row.autoExpiryHold).toBeUndefined();
+  });
+
+  it('refreshes a cached holder after a mark and forwards the same delivery exactly once', async () => {
+    const old = service();
+    const { block } = await old.svc.create(input, issuer);
+    const separateStore = (id: string) => {
+      const dir = path.join(tmpDir, id);
+      return new OrderStore(new CommitmentTracker({ stateDir: dir, liveConfig: new LiveConfig(dir), originMachineId: id }));
+    };
+    const next = separateStore('orchard');
+    const holder = service({ store: next, selfMachineId: () => 'orchard' }).svc;
+    const targets: string[] = [];
+    const ids: string[] = [];
+    const reader = service({
+      store: separateStore('reader'), selfMachineId: () => 'reader',
+      readPeers: buildPeerOrderReader({
+        now: () => NOW,
+        peers: () => ['m_self', 'orchard'].map(machineId => ({ machineId, url: 'unused' })),
+        fetchPeer: async p => ({ status: 200, json: async () => ({
+          schemaVersion: 1, orders: (p.machineId === 'orchard' ? next : old.store).listLocal().map(row => row.block),
+        }) }),
+      }),
+      forward: async (machine, payload) => {
+        targets.push(machine);
+        ids.push(payload.events![0].eventId);
+        if (targets.length === 1) {
+          next.create(block, { userRequest: 'Count baskets' });
+          await old.svc.applyForwarded({ op: 'adopt-mark', orderId: block.orderId, origin: 'orchard', hop: 1 });
+        }
+        return (machine === 'orchard' ? holder : old.svc).applyForwarded({ ...payload, verifiedSender: 'reader' });
+      },
+    }).svc;
+    await reader.act(block.orderId, 'deliver', { evidence: 'Baskets counted' }, issuer);
+    expect(targets).toEqual(['m_self', 'orchard']);
+    expect(ids[1]).toBe(ids[0]);
+    expect(old.store.findLocal(block.orderId)?.view.state).toBe('open');
+    const delivered = next.findLocal(block.orderId)!.block.history.filter(e => e.kind === 'deliver');
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0].actor.verified).toBe(true);
+    await holder.applyForwarded({ op: 'adopt-mark', orderId: block.orderId, origin: 'reader', hop: 1 });
+    expect((await holder.applyForwarded({ op: 'events', orderId: block.orderId, origin: 'reader', hop: 1,
+      events: delivered, verifiedSender: 'reader' })).kind).toBe('applied');
+  });
+
+  it('answers with the order when one of two holders had already taken the action', async () => {
+    const first = service();
+    const { block } = await first.svc.create(input, issuer);
+    let marked = false;
+    const dir = path.join(tmpDir, 'reader');
+    const reader = service({
+      store: new OrderStore(new CommitmentTracker({ stateDir: dir, liveConfig: new LiveConfig(dir), originMachineId: 'reader' })),
+      selfMachineId: () => 'reader',
+      readPeers: async () => ({ copies: [
+        { block: first.store.findLocal(block.orderId)!.block, machineId: 'm_self', local: false },
+        ...(marked ? [] : [{ block, machineId: 'orchard', local: false }]),
+      ], unreadable: [] }),
+      forward: async (machine, payload) => {
+        if (machine === 'm_self') return first.svc.applyForwarded({ ...payload, verifiedSender: 'reader' });
+        marked = true;
+        return { kind: 'refused', code: 'order-adopted', message: 'Another machine now holds this order', status: 409 };
+      },
+    }).svc;
+    const done = await reader.act(block.orderId, 'deliver', { evidence: 'Baskets counted' }, issuer);
+    expect(done.view.state).toBe('delivered');
+    expect(done.block.history.filter(e => e.kind === 'deliver')).toHaveLength(1);
+  });
+
+  it('keeps a marked order pending until its holder can accept the same closing letter', async () => {
+    const holder = service().svc;
+    const { block } = await holder.create(input, issuer);
+    const dir = path.join(tmpDir, 'reader');
+    const store = new OrderStore(new CommitmentTracker({ stateDir: dir, liveConfig: new LiveConfig(dir), originMachineId: 'reader' }));
+    let available = false;
+    const reader = service({
+      store, selfMachineId: () => 'reader',
+      readPeers: async () => ({
+        copies: available ? [{ block, machineId: 'm_self', local: false }] : [],
+        unreadable: available ? ['other'] : ['m_self'],
+      }),
+      forward: (_, payload) => holder.applyForwarded({ ...payload, verifiedSender: 'reader' }),
+    }).svc;
+    store.create({ ...block, adoptedBy: 'm_self' }, { userRequest: 'Check the orchard' });
+    const close = () => reader.closeByLetter(block.orderId,
+      { messageId: 'orchard', phase: 'delivered', receiverKey: issuer.conversationKey },
+      { conversationKey: input.assignee, verified: true });
+    await expect(close()).rejects.toMatchObject({ code: 'order-not-readable', status: 503 });
+    expect((await holder.read(block.orderId))?.view.state).toBe('open');
+    available = true;
+    await close();
+    expect((await holder.read(block.orderId))?.view.state).toBe('delivered');
+  });
+
+  it('refuses to declare an order absent without a marker when a peer is unreadable', async () => {
+    const { svc } = service({ readPeers: async () => ({ copies: [], unreadable: ['orchard'] }) });
+    await expect(svc.read('ord_0123456789abcdef0123')).rejects.toMatchObject({ code: 'order-not-readable', status: 503 });
+    expect((await svc.digestFor(issuer.conversationKey)).coverage).toEqual({ complete: false, unreadable: ['orchard'] });
   });
 
   it('lists across machines, merging copies by id and naming unreadable peers', async () => {
