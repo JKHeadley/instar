@@ -164,11 +164,21 @@ describe('a reply written while the server is down', () => {
   it('stays ambiguous and out of the queue when the connection breaks after the request began', async () => {
     answer = (req, res) => { if (req.url?.startsWith('/telegram/reply')) req.socket.destroy(); else res.end('{"ok":true}'); };
     const result = await reply('telegram-reply.sh', ['50', TEXT]);
-    expect(result.code, result.out).toBe(0);
+    expect(result.code, result.out).toBe(2);
     expect(result.out).toContain('AMBIGUOUS: Telegram relay transport ended without an HTTP outcome');
     expect(result.out).not.toContain('QUEUED');
     expect(rows()).toEqual([]);
   });
+
+  it.each([[408, { error: 'timeout' }], [409, { error: 'telegram-origin-held', outcome: 'outcome-unknown' }]] as const)(
+    'a caller can tell an unknown outcome (HTTP %i) from a sent message', async (status, body) => {
+      answer = (_req, res) => { res.writeHead(status); res.end(JSON.stringify(body)); };
+      const result = await reply('telegram-reply.sh', ['50', TEXT]);
+      expect(result.code, result.out).toBe(2);
+      expect(result.out).toMatch(/do not (retry|resend)/i);
+      expect(rows()).toEqual([]);
+      expect(asked.filter(url => url.startsWith('/telegram/reply'))).toHaveLength(1);
+    });
 
   it('a server error keeps its one attempt', async () => {
     answer = (_req, res) => { res.writeHead(502); res.end('{"error":"upstream"}'); };
