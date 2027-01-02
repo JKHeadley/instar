@@ -7289,6 +7289,7 @@ export class AgentServer {
       publisher: options.publisher ?? null,
       viewer: options.viewer ?? null,
       documentsReplaceViews: () => this.documentsReplaceViews(),
+      settledDocument: ref => isDocumentsEnabled(options.config) && !!this.documents?.service.settledNeed(ref),
       publishSystemDocument: (title: string, markdown: string, preferred?: string | null) => this.publishSystemDocument(title, markdown, preferred),
       systemDocumentLink: (id: string) => this.systemDocumentLink(id),
       tunnel: options.tunnel ?? null,

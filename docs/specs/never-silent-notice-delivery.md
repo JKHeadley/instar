@@ -16,7 +16,7 @@ review-convergence: "2026-11-30T20:36:16.944Z"
 review-iterations: 6
 review-completed-at: "2026-11-30T20:36:16.944Z"
 review-report: "docs/specs/reports/never-silent-notice-delivery-convergence.md"
-related-work-review-sha256: fafd4112b88c38168484ad0498304dee4b900eee1ce6be6782378da7d699a7f9
+related-work-review-sha256: 3e6306b728e2b747108c7f7a3016dcb83f2f4b21d2b9a48c35eb0752dce9a049
 cross-model-review: "codex-cli:gpt-6.2-astra"
 single-run-completable: true
 frontloaded-decisions: 9
@@ -199,9 +199,10 @@ built as its own path that gathers per-device send results (today's `receive()` 
 
 - `InfoSubject = 'unanswered-message'` lives in its own table, `INFO_SUBJECT_TEXT`. It is NOT in
   `SUBJECT_TEXT`, so it skips the approval-only filters (`admittedAtComputer`, Android
-  `canApprove`) and `payloadParts` does not set `instar.subject` (which the app treats as "open the
-  waiting approval"). The app sees an ordinary `notice`, so no app change is needed for it to buzz
-  and to open the app on tap. The iPhone alert text is set server-side. On Android the payload is
+  `canApprove`). Only the outgoing notice carries `instar.subject: "unanswered-message"` so the
+  phone can choose a destination. The trigger keeps its approval subject empty. No conversation
+  identifier or message text travels in this field. Older Android builds open the Needs page
+  for any notice. The iPhone alert text is set server-side. On Android the payload is
   data-only and the app may show its generic notice text; making the app show the info text is a
   follow-up for the app project (§8). <!-- tracked: CMT-2078 -->
 - It returns `eligible` (owner phones after `receivesNotices`), `accepted` (phones for which
@@ -435,8 +436,8 @@ than `notice-sent` carries a reason.
   acceptance bumps `lateTold`; a crash after the atomic outcome write and before the evidence
   append replays the stored row verbatim, and a replayed `deduped` batch never changes a stored
   outcome; a suppressed notice whose earlier batch has no result yet waits for it.
-- **Unit** (`tests/unit/MobilePush-notifyInfo.test.ts`): `unanswered-message` is not filtered by
-  `admittedAtComputer` or `canApprove`, carries no `instar.subject`, is not sent to team phones,
+- **Unit** (`tests/unit/mobile-push-notify-info.test.ts`, `tests/unit/mobile-push-fcm.test.ts`): `unanswered-message` is not filtered by
+  `admittedAtComputer` or `canApprove`, carries the fixed information subject on both platforms, is not sent to team phones,
   returns `eligible`/`accepted`/`reason` for push-off, no credentials and no phone.
 - **Unit** (`tests/unit/topicGone.test.ts`): real Telegram 400 bodies for each class; the two
   existing callers behave as before.

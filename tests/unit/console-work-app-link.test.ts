@@ -1,9 +1,21 @@
 // @ts-nocheck — browser-native ESM.
 import { describe, it, expect, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { cardAppLinkControl, checkedCardAppLink } from '../../dashboard/console/work-app-link.js';
+import { cardAppLinkControl, checkedCardAppLink, checkedNeedAppLink } from '../../dashboard/console/work-app-link.js';
 const ref = 'wc_0123456789abcdef';
 const url = `https://instar.sh/a#v=1&i=${'a'.repeat(64)}&t=card&r=${ref}`;
+
+it('accepts only the checked address for the requested need', () => {
+  const linkRef = 'ab'.repeat(16);
+  const address = 'https://instar.sh/a#v=1&i=' + 'c'.repeat(64) + '&t=needs&r=' + linkRef;
+  expect(checkedNeedAppLink({ url: address }, linkRef)).toBe(address);
+  for (const bad of [url, address + '&next=x', address.replace('instar.sh', 'other.example'),
+    address.replace(linkRef, 'cd'.repeat(16)), address.replace('c'.repeat(64), 'invalid')]) {
+    expect(checkedNeedAppLink({ url: bad }, linkRef)).toBeNull();
+  }
+  expect(checkedNeedAppLink({ url: address.toUpperCase() }, linkRef)).toBeNull();
+  expect(checkedNeedAppLink({ url: address.slice(0, -1) }, linkRef.slice(0, -1))).toBeNull();
+});
 
 describe('Work card app link', () => {
   it('only accepts the exact identity-based card URL, never a redirect or another card', () => {
