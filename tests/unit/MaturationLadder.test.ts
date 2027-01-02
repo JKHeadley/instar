@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
+import path from 'node:path';
 import {
   computeLadderState, contractForRung, crossedRung, deriveLadderRung, isEvidenceFileAllowed, nextRung,
   parseLadderRegistry, projectionRef, soakDays, subjectFromId,
@@ -193,6 +194,38 @@ describe('deriveLadderRung with a parent switch (requires)', () => {
     expect(parse(raw({ flag: { path: 'monitoring.x', requires: 'monitoring.x' } })).ok).toBe(false);
     expect(parse(raw({ flag: { path: 'monitoring.x', requires: '../etc' } })).ok).toBe(false);
     expect(parse(raw({ flag: { path: 'monitoring.x', requires: 'monitoring' } })).ok).toBe(true);
+  });
+});
+
+describe('a blank setting reads the way the code reads it', () => {
+  const { entries } = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'src/data/feature-ladders.json'), 'utf8')) as { entries: LadderEntry[] };
+  const shipped = (id: string) => entries.find((e) => e.id === id)!;
+  const contractForNext = (id: string) => {
+    const e = shipped(id);
+    const next = nextRung(e, deriveLadderRung(e, { developmentAgent: true }, {}).rung);
+    return next ? e.rungs[next] : undefined;
+  };
+  const setAt = (dotted: string, value: unknown) =>
+    dotted.split('.').reverse().reduce<unknown>((inner, key) => ({ [key]: inner }), value) as Record<string, unknown>;
+
+  it.each([
+    'agentLinks', 'projectMomentum', 'contextBudget.backfill', 'contextBudget.deltaHook',
+    'local-verify-borrowed-unit-slices', 'meetingTranscript', 'mobilePairing.native.attachmentBrowse',
+    'multiMachine.jobDefinitionSync', 'projectMomentum.purposeReview', 'github-owner-approval',
+    'trustJourney.prDescriptionCard', 'multiMachine.takeoverReadyPool.takeoverWitness',
+    'multiMachine.takeoverReadyPool.survivorReport',
+  ])('%s is dark on a development agent until it is switched on', (id) => {
+    const e = shipped(id);
+    expect(deriveLadderRung(e, { developmentAgent: true }, {}).rung).toBe('dark');
+    expect(deriveLadderRung(e, { developmentAgent: true, ...setAt(e.flag!.path, true) }, {}).rung).toBe(id === 'multiMachine.jobDefinitionSync' ? 'dry-run' : 'dev-agent-live');
+  });
+
+  it('the per-prompt delta is not ready while its proof is missing', () => {
+    expect(contractForNext('contextBudget.deltaHook')?.openCondition?.kind).toBe('evidence-missing');
+  });
+
+  it('a wedge restart without a word about practice is practice', () => {
+    expect(deriveLadderRung(shipped('machineMaintenance.wedgeRestart'), { developmentAgent: true }, {}).rung).toBe('dry-run');
   });
 });
 
