@@ -562,7 +562,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
   {
     key: 'multiMachinePool',
     prefixes: ['/pool', '/machines'],
-    description: 'Multi-Machine Session Pool status — which machine holds the router + every machine\'s nickname, hardware, online status, load, and clock-skew. Backs the Machines dashboard tab and "where is this running?" / "move this to <nickname>". Single-machine until >1 paired. When multiMachine.messageSessionGeneration.enabled is explicitly true, named cross-machine messages use POST /api/messages/session-generation (signed machine authentication) to bind the exact recipient before message creation.',
+    description: 'Multi-Machine Session Pool status — which machine holds the router + every machine\'s nickname, hardware, online status, load, and clock-skew. Backs the Machines dashboard tab and "where is this running?" / "move this to <nickname>". Single-machine until >1 paired. Unless multiMachine.messageSessionGeneration.enabled is false, named cross-machine messages use POST /api/messages/session-generation (signed machine authentication) to bind the exact recipient before message creation.',
     build: ({ ctx }) => ({
       configured: !!ctx.machinePoolRegistry,
       sessionGenerationBinding: ctx.messageRouter?.isGenerationBindingEnabled() ?? false,

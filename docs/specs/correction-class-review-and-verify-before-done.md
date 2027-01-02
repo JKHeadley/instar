@@ -779,7 +779,7 @@ machine-local-justification: hardware-bound-resource
 
 | Surface | Posture | Mechanism / justification |
 |---|---|---|
-| **ClassReview store** | **`unified`** | A new `multiMachine.stateSync.classReview` kind keyed on the machine-independent `dedupeKey`, replicating **only** scrubbed fields + verdicts + outcomes + status (raw `learning` NEVER crosses the wire). Makes the instance-fix gate correct cross-machine (M3), dedupes proposals fleet-wide → one Initiative per class (M4), inherits CoherenceJournal durability/backup (M10). Ships dark + dryRun-first. **See the merge/hardening/coherence rows below.** |
+| **ClassReview store** | **`unified`** | A new `multiMachine.stateSync.classReview` kind keyed on the machine-independent `dedupeKey`, replicating **only** scrubbed fields + verdicts + outcomes + status (raw `learning` NEVER crosses the wire). Paired machines of this agent share advisory records by default. Only local records can authorize work. Existing settings are retained, including explicit off and preview values. **See the merge/hardening/coherence rows below.** |
 | **ClassReview merge rule** | **lifecycle-MONOTONIC, single-writer per transition** (NOT the relationships PII no-clobber) | A ClassReview is a monotonic lifecycle record, not a PII value, so the PII no-clobber/preserve-both rule is WRONG for it (adversarial NEW-4 / lessons N1): **create-if-absent; `fillState` advances `pending→filled` first-writer-wins (a second machine's fresh `pending` shell NEVER regresses or conflicts with an already-`filled`/advanced row — it no-ops)**; outcome transitions (`ratified`/`rejected`/`shipped`/`superseded`/`reopen`) are **single-writer** (the operator's machine at ratification time is authoritative — an amendment ratification is one operator act); `observations[]` increments are **additive/commutative** (CRDT-like, safe to merge). A same-`dedupeKey` correction on machine B thus never raises a spurious conflict nor clobbers machine A's ratified verdicts. |
 | **ClassReview hardening + gate-consumption** | **enum-clamp on receive; replicated row satisfies the gate's EXISTENCE arm ONLY** | Every replicated enum/structural field is clamped to its closed set on receive (security NEW-2); LLM-authored text is `<replicated-untrusted-data>`-enveloped + scrubbed. Because the instance-fix gate CONSUMES this store (a stronger consumer than the display-only relationships precedent), a replicated ClassReview satisfies only the gate's **existence** check — its `ratified` status is **advisory** and NEVER substitutes for LOCAL operator ratification of a standards amendment. Rows are **terminal-retained, never evicted → no tombstone kind needed** (§3.6), so the gate always resolves. |
 | **Coherence-manifest membership** | **register `classReview` in `COHERENCE_STATE_SYNC_STORES`** (8th coherence-critical store) | Integration N1: a new `multiMachine.*` `DEV_GATED_FEATURES` entry not in the coherence manifest fails `machine-coherence-manifest.test`. It is genuinely coherence-critical (a non-advertising peer silently dropping the kind reintroduces the M3 orphaning), so it belongs IN `COHERENCE_STATE_SYNC_STORES` with its guarantee string — NOT in `COHERENCE_MANIFEST_EXCLUSIONS`. |
@@ -814,11 +814,8 @@ The `machine-local` surfaces carry the taxonomy marker so `scripts/lint-machine-
   ≥12-char justification); `migrateConfig`/`ConfigDefaults` add only the non-`enabled` fields
   (`dryRun`, `maxReviewsPerTick`, windows). No hardcoded `enabled:false` (fails
   `lint-dev-agent-dark-gate.js`).
-- **Coherence manifest** (integration N1): the new `multiMachine.stateSync.classReview`
-  `DEV_GATED_FEATURES` entry MUST also be added to `COHERENCE_STATE_SYNC_STORES` in
-  `src/core/machineCoherenceManifest.ts` (with its guarantee string) — NOT to
-  `COHERENCE_MANIFEST_EXCLUSIONS` — or `machine-coherence-manifest.test` fails; it is
-  coherence-critical (a non-advertising peer dropping it reintroduces the M3 orphaning).
+- **Coherence manifest** (integration N1). Keep `classReview` in `COHERENCE_STATE_SYNC_STORES`
+  after removing its development gate. A peer still needs to advertise support for this store.
 - **CLAUDE.md awareness** (M6): add the section to `generateClaudeMd()` (new agents) AND an
   idempotent, content-sniff-guarded `migrateClaudeMd()` block (existing agents — Migration Parity
   item 3).

@@ -22057,6 +22057,17 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       const defaults = getMigrationDefaults(agentType as any);
       const correctionsOn = () => (config.monitoring as { correctionLearning?: { enabled?: unknown } } | undefined)?.correctionLearning?.enabled;
       const correctionsUnset = correctionsOn() === undefined;
+      // Match the old review default before applyDefaults adds enabled. An explicit
+      // preview (enabled and dryRun both true) or any extra key keeps its value.
+      const review = (config.multiMachine as { stateSync?: { classReview?: Record<string, unknown> } } | undefined)
+        ?.stateSync?.classReview;
+      const excluded = new Set(Array.isArray(config._instar_noMigrate) ? config._instar_noMigrate : []);
+      const reviewPath = 'multiMachine.stateSync.classReview';
+      if (review?.dryRun === true && Object.keys(review).length === 1 &&
+          !['multiMachine', 'stateSync', 'multiMachine.stateSync', 'classReview', reviewPath,
+            'enabled', reviewPath + '.enabled', 'dryRun', reviewPath + '.dryRun'].some(key => excluded.has(key))) {
+        delete review.dryRun;
+      }
       const { patched: defaultsPatched, changes, skipped } = applyDefaults(config, defaults);
       // Collecting without the weekly job learns nothing, so a job still at the shipped "off" follows the setting here.
       if (correctionsUnset && correctionsOn() === true && turnOnUntouchedJob(this.config.stateDir, 'correction-analyzer')) {
