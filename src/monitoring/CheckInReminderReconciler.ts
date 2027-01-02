@@ -32,7 +32,7 @@ import {
   pickupKey, pickupTime, recentPickups, PICKUP_LIMIT, DAY_MS,
   isLateNoticeDue,
   isUnresolvedExhaustion,
-  isDueSoonNudgeDue,
+  isDueSoonNudgeDue, DUE_SOON_LEAD_MS,
   buildLateNoticeText,
   buildPromiseHandoffText,
   DEFAULT_LATE_TOPIC_COOLDOWN_MS,
@@ -317,12 +317,15 @@ export class CheckInReminderReconciler {
       const lastLook = due <= now + (pickup.intervalMs ?? CHECK_IN_TICK_DEFAULT_INTERVAL_MS);
       const reserved = (row: Commitment) => row.promisePickups?.some(p => p.day === day);
       const previous = c.pickupLetters?.find(p => p.day === day);
-      if (previous?.sent && due <= now) continue;
+      // A start or a letter to the Chief is not a handoff to the running session.
+      const internal = (row: Commitment) => !row.beaconEnabled && !row.softDeadlineAt && !row.checkInAt;
+      const inLead = internal(c) && due <= now + DUE_SOON_LEAD_MS;
+      if (previous?.sent && due <= now && (!inLead || c.dueSoonNudgeFor === iso)) continue;
       const pending = previous && !previous.sent ? previous.reason : '';
       const assess = async (key: string): Promise<string> => {
         const topic = key.startsWith('telegram:') ? c.topicId! : key;
         // A start is not yet a kept promise: once the time has passed, look again.
-        if ((reserved(c) && due > now) || started.has(topic)) return pending;
+        if ((reserved(c) && due > now && !inLead) || started.has(topic)) return pending;
         const ended = pickup.manualClose(c);
         const hold = stop(c, key);
         const held = hold !== false;
@@ -333,7 +336,36 @@ export class CheckInReminderReconciler {
           await this.deps.tracker.mutate(c.id, row => row.pickupEndedByHand === c.pickupEndedByHand
             ? { ...row, pickupEndedByHand: mark } : row);
         }
-        if (state === 'live') return '';
+        if (state === 'live') {
+          if (!inLead || ended !== null || held || typeof topic !== 'number') return '';
+          // Inspection may have waited for another machine. Recheck before handing off.
+          const current = () => this.deps.tracker.getAll().find(r => r.id === c.id && r.originMachineId === c.originMachineId);
+          const eligible = (row: Commitment | undefined): row is Commitment => !!row && row.topicId === topic
+            && internal(row) && pickupTime(row, now, self) === due
+            && pickup.manualClose(row) === null && !this.deps.promiseStopHolds?.(topic, row.createdAt);
+          if (c.dueSoonNudgeFor === iso && now - due < DAY_MS) return '';
+          const row = current();
+          if (!eligible(row)) return '';
+          if (row.dueSoonNudgeFor !== iso && this.deps.handOffPromise) {
+            try {
+              const accepted = await this.deps.handOffPromise(topic, buildPromiseHandoffText({
+                kind: 'pickup', id: row.id, origin: row.originMachineId, promisedTime: iso,
+                agentResponse: row.agentResponse,
+              }));
+              if (accepted) {
+                report.late.nudged++;
+                await this.deps.tracker.mutate(row.id, r => eligible(r) ? { ...r, dueSoonNudgeFor: iso } : r);
+              } else {
+                report.late.handoffsNotAccepted++;
+              }
+            } catch (err) {
+              report.errors.push({ id: row.id, error: `promise-handoff: ${err}` });
+            }
+          }
+          return now - due >= DAY_MS && eligible(current())
+            ? 'The promise is still open a day after it was due and its session is running.' : '';
+        }
+        if (reserved(c) && due > now) return pending;
         if (mark !== null) {
           return 'The session of this conversation was ended by hand. Leave it ended; the promise is still open.';
         }
