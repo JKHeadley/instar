@@ -77,6 +77,9 @@ async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLo
   return { server, stateDir, spawned, tracker };
 }
 
+/** Asks again until it holds. Seldom enough for the request limit, and it ends with the check's own words. */
+const until = (check: () => void | Promise<void>): Promise<void> => vi.waitFor(check, { timeout: 15_000, interval: 250 });
+
 describe('native app conversations — production wiring', () => {
   it('a chat under a recorded project says so in the list, paused projects too, and a closed project does not', async () => {
     const topics = [201, 202, 203, 204, 205, 206].map((topicId) => ({ topicId, topicName: `Invented topic ${topicId}` }));
@@ -210,6 +213,38 @@ describe('native app conversations — production wiring', () => {
       second = { ok: false, status: 530 };
       expect(await folded()).toEqual([301]);
     } finally { installPoolRouteGet(null); }
+  });
+
+  it('the owner\'s app is not named the folded chats in the topics answer; one with an open question stays', async () => {
+    const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+    const topics = [311, 312, 313].map((topicId) => ({ topicId, topicName: `Invented topic ${topicId}` }));
+    const telegram = { on: () => undefined, getAllTopicMappings: () => topics, getTopicHistory: () => [], latestTopicEntries: () => new Map(topics.map((t) => [t.topicId, null])), getChatId: () => '-1001234567890', getLifelineTopicId: () => undefined,
+      getTopicForSession: () => null, getAttentionItems: () => [{ id: 'invented', status: 'OPEN', topicId: 312 }],
+      humanTopicHistory: { has: () => false, remember: () => undefined }, topicHasHuman: () => false, topicWorkEvidence: () => false, topicHistoryScan: () => ({ humans: new Set(), from: days(60) }) };
+    const nodes = new Map([311, 312].map((id) => [`telegram:${id}`, { conversationKey: `telegram:${id}`, parentConversationKey: null, noPersonFound: { checkedAt: days(2), source: 'logs' } }]));
+    const { server } = await boot(true, telegram, {
+      tree: () => nodes, creationPlacementSnapshot: () => ({ version: 'v1', complete: true, parents: new Map(), confirmedProjects: new Set() }),
+      closedProjects: () => new Map(), closedProjectTimes: () => new Map(),
+    });
+    const app = server.getApp(), pairing = server.mobilePairing!, dev = makeDevice();
+    const c = pairing.devices.createPending({ deviceName: 'e2e phone', label: null, publicKey: dev.publicKey, host: HOST });
+    if (!c.ok) throw new Error('setup');
+    const signed = (method: 'GET' | 'POST', p: string, body?: unknown) => {
+      const raw = body === undefined ? undefined : JSON.stringify(body), time = String(Date.now());
+      const q = (method === 'GET' ? request(app).get(p) : request(app).post(p).set('Content-Type', 'application/json')).set('X-Instar-Device', c.device.id)
+        .set('X-Instar-Device-Time', time).set('X-Instar-Device-Sig', dev.sign(canonicalString(c.device.id, HOST, method, p, time, raw === undefined ? undefined : Buffer.from(raw))));
+      return raw === undefined ? q : q.send(raw);
+    };
+    expect((await signed('POST', '/mobile/device/confirm', { code: pairing.confirm.issue(c.device.id, Date.now() + 60_000) })).body.status).toBe('active');
+    const named = async (q = '') => {
+      const answer = await signed('GET', `/telegram/topics?scope=pool${q}`);
+      expect(answer.status).toBe(200);
+      return answer.body.topics.map((t: { topicId: number; quietAgentChat?: boolean }) => (t.quietAgentChat ? `folded ${t.topicId}` : t.topicId));
+    };
+    await until(async () => { expect(await named()).toEqual([312, 313]); });
+    expect(await named('&foldMark=1')).toEqual(['folded 311', 312, 313]);
+    const agent = await request(app).get('/telegram/topics?scope=pool').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e');
+    expect(agent.body.topics).toHaveLength(3);
   });
 
   it('keeps the original app conversation reachable when an owner joins a worker after an index rebuild', async () => {
