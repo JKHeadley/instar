@@ -101,7 +101,6 @@ describe('the monitor re-presses Enter for each stuck paste, not once per sessio
     stub('tmuxSessionExists', () => true);
     stub('detectSessionCompletionMaybeAsync', async () => false);
     stub('detectCompletionMaybeAsync', async () => false);
-    stub('recordBuildContextMaybeAsync', async () => undefined);
     stub('endIfLoginExpired', async () => false);
     stub('captureRawTailMaybeAsync', async () => pane);
     stub('captureOutputMaybeAsync', async () => pane);
