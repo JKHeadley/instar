@@ -73,19 +73,20 @@ async function boot(config: InstarConfig, stateDir: string, telegram?: TelegramA
   const events = new EventEmitter();
   const sendPromiseReport = vi.fn(async (): Promise<boolean> => true);
   const spawnSession = vi.fn();
+  const inject = vi.fn(async (_session: string, _brief: string) => ({ state: 'queued-busy' }));
   const tracker = new CommitmentTracker({ stateDir, liveConfig: () => config as never });
   tracker.start();
   const server = new AgentServer({
     config,
     messageRouter: { sendPromiseReport },
-    sessionManager: { on: events.on.bind(events), memoryAudienceKind: () => 'owner', listRunningSessions: () => [], getSession: () => null, spawnSession, spawnInteractiveSession: spawnSession, isSessionAlive: () => false } as never,
+    sessionManager: { on: events.on.bind(events), memoryAudienceKind: () => 'owner', listRunningSessions: () => [], getSession: () => null, spawnSession, spawnInteractiveSession: spawnSession, isSessionAlive: (name: string) => name === 'glaze-room', injectPasteNotificationObserved: inject } as never,
     state: new StateManager(stateDir),
     ordersBridge,
     commitmentTracker: tracker,
     ...(telegram ? { telegram } : {}),
   } as never);
   await server.start();
-  return { server, tracker, spawnSession, events, sendPromiseReport, stop: async () => { tracker.stop(); await server.stop(); } };
+  return { server, tracker, inject, spawnSession, events, sendPromiseReport, stop: async () => { tracker.stop(); await server.stop(); } };
 }
 
 const promise = (tracker: CommitmentTracker, topicId: number, agentResponse: string, softDeadlineAt: string) =>
@@ -113,8 +114,9 @@ describe('overdue promise follow-through (feature is alive)', () => {
       String(input).endsWith('/sessions?scope=pool')
         ? Promise.resolve(Response.json({ sessions: [], pool: { failed: [] } })) : transport(input, init));
     const startConversation = vi.fn(async () => ({ started: true, reason: 'started' }));
+    let session: string | null = null;
     const running = await boot(makeConfig(tmpDir, stateDir, { dryRun: false }), stateDir, undefined, {
-      startConversation, pickupTarget: () => ({ session: () => null, stopped: () => false, standDown: () => null }),
+      startConversation, pickupTarget: () => ({ session: () => session, stopped: () => false, standDown: () => null }),
     });
     try {
       const nextUpdateDueAt = new Date(Date.now() + 23 * 3600_000).toISOString();
@@ -123,7 +125,15 @@ describe('overdue promise follow-through (feature is alive)', () => {
         sourceConversationKey: key, sourceVerified: true, source: 'agent', nextUpdateDueAt,
       } as never);
       await until(() => startConversation.mock.calls.length > 0, 8 * TICK_MS);
+      session = 'glaze-room';
+      const due = new Date(Date.now() + 60_000).toISOString();
+      const live = running.tracker.record({
+        type: 'one-time-action', userRequest: 'Review the slip.', agentResponse: 'Check its color.',
+        sourceConversationKey: key, sourceVerified: true, source: 'agent', nextUpdateDueAt: due, beaconEnabled: false,
+      } as never);
+      await until(() => running.tracker.get(live.id)?.dueSoonNudgeFor === due, 8 * TICK_MS);
       await wait(2 * TICK_MS);
+      expect(running.inject.mock.calls).toEqual([['glaze-room', expect.stringContaining(due)]]);
       expect(startConversation).toHaveBeenCalledTimes(1);
       expect(startConversation).toHaveBeenCalledWith(key, expect.stringContaining(nextUpdateDueAt), { since: c.createdAt });
     } finally { await running.stop(); }
@@ -209,7 +219,16 @@ describe('overdue promise follow-through (feature is alive)', () => {
     });
     expect(created.status).toBe(201);
     expect(created.body.dateMissing?.found).toMatch(/^before \d{1,2}:\d{2} (AM|PM)$/i);
-    const iso = created.body.dateMissing.suggestedSoftDeadlineAt as string;
+    const iso = created.body.dateMissing.suggestedNextUpdateDueAt as string;
+    expect(iso).toMatch(/Z$/);
+    for (const field of ['nextUpdateDueAt', 'hardDeadlineAt']) {
+      const internal = await request(app).patch(`/commitments/${created.body.id}`).set(auth).send({ [field]: iso });
+      expect(internal.status).toBe(200);
+      expect(internal.body[field]).toBe(iso);
+      expect(internal.body.followThroughOptOutReason).toBe('test fixture');
+      expect(internal.body.beaconEnabled).toBe(false);
+    }
+    // Explicitly choosing a soft deadline still replaces the opt-out.
     const patched = await request(app).patch(`/commitments/${created.body.id}`).set(auth).send({ softDeadlineAt: iso });
     expect(patched.status).toBe(200);
     expect(patched.body.softDeadlineAt).toBe(iso);
