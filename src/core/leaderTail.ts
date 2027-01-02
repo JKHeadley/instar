@@ -52,6 +52,10 @@ export function readTailRows(content: string): TailEntry[] {
 
 const carriedOutByServer = (text: string) => text.trimStart().startsWith('/') || isExactStopMessage(text);
 
+/** A person's row, wherever they typed it: never an agent's or a job's. */
+export const fromPerson = (r: TailEntry) =>
+  r.fromUser && !r.rowOrigin && r.provenance !== 'automation' && !/^(agent|rejected)/.test(r.authorship ?? '');
+
 /**
  * What a person wrote since the last answer, as one text, if nothing answered it: the newest message, and those of
  * the same person before it. Never an agent's or a job's row, and never a command or a stop word: the server carries
@@ -63,7 +67,7 @@ export function unansweredFromPerson(rows: TailEntry[], nowMs: number): { newest
   // A stop ends what came before it, like an answer: the work the person stopped must not start again.
   const answered = Math.max(-Infinity, ...rows.filter(r => (r.fromUser ? isExactStopMessage(r.text) : r.provenance !== 'automation')).map(at));
   const open = [...new Map(rows.map(r => [`${r.messageId} ${r.timestamp}`, r])).values()] // a leader that was restarted sent its rows again
-    .filter(r => r.fromUser && r.text && !carriedOutByServer(r.text) && !r.via && !r.rowOrigin && r.provenance !== 'automation' && !/^(agent|rejected)/.test(r.authorship ?? '') && at(r) > answered)
+    .filter(r => fromPerson(r) && r.text && !carriedOutByServer(r.text) && !r.via && at(r) > answered)
     .sort((a, b) => at(a) - at(b));
   const newest = open.at(-1);
   if (!newest || nowMs - at(newest) > MAX_TAIL_AGE_MS) return null;
@@ -72,6 +76,21 @@ export function unansweredFromPerson(rows: TailEntry[], nowMs: number): { newest
   const lines = recent.length > 1 ? recent.map(r => `[${formatLocalTimestamp(r.timestamp)}] ${r.text}`) : [newest.text];
   if (recent.length < same.length) lines.push('(Earlier messages may be missing.)');
   return { newest, text: lines.join('\n') };
+}
+
+/** A person's message in one conversation, and whether it still has no answer. */
+export interface PersonMessage {
+  sessionKey: string;
+  at: number;
+  waiting: boolean;
+}
+
+/** The newest message of a person in the copy the last leader sent. None: nothing to say about that conversation. */
+export function personMessageInTail(sessionKey: string, rows: TailEntry[], nowMs: number): PersonMessage[] {
+  const times = rows.filter(fromPerson).map(r => Date.parse(r.timestamp));
+  // Typed in the app: it cannot be given in again from here, but that person waits like any other.
+  const anyWay = rows.map(r => ({ ...r, via: undefined }));
+  return times.length ? [{ sessionKey, at: Math.max(...times), waiting: unansweredFromPerson(anyWay, nowMs) !== null }] : [];
 }
 
 export const tailAsHistory = (rows: TailEntry[]): ForwardedHistoryMessage[] =>

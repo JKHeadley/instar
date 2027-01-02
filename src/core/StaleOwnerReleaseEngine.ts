@@ -48,6 +48,7 @@
  */
 
 import type { SessionOwnershipRecord } from './SessionOwnership.js';
+import type { PersonMessage } from './leaderTail.js';
 import { AbsenceTracker, assessOwnerRoutability, DEFAULT_UNREGISTERED_SILENCE_MS, type OwnerRoutability, type OwnerStanding } from './unroutableOwner.js';
 import type { MergedClaimAnnotation } from './TopicClaimAnnotationStore.js';
 import type { AttentionConditionIdentity, AttentionConditionObservation } from './AttentionConditionStore.js';
@@ -189,6 +190,24 @@ export interface StaleOwnerAttentionItem {
   sourceContext: string;
 }
 
+export const RECENT_PERSON_MS = 24 * 60 * 60_000;
+
+/**
+ * Conversations in which a person waits for an answer, then those a person wrote in within the last day, then the rest;
+ * inside each group the order stays as it was. It only orders: a failed reading leaves everything as it was.
+ */
+export function peopleFirst<T>(items: T[], keyOf: (item: T) => string, read: (() => PersonMessage[]) | undefined, nowMs: number): T[] {
+  if (items.length < 2 || !read) return items;
+  const rank = new Map<string, number>();
+  try {
+    for (const m of read()) {
+      const r = m.waiting ? 0 : nowMs - m.at <= RECENT_PERSON_MS ? 1 : 2;
+      rank.set(m.sessionKey, Math.min(r, rank.get(m.sessionKey) ?? 2));
+    }
+  } catch { return items; /* @silent-fallback-ok: without the reading the old order stands; every conversation still moves */ }
+  return [...items].sort((a, b) => (rank.get(keyOf(a)) ?? 2) - (rank.get(keyOf(b)) ?? 2));
+}
+
 export interface StaleOwnerReleaseDeps {
   /** Live-read feature gate (dev-gate resolved by the wiring). */
   enabled: () => boolean;
@@ -202,6 +221,8 @@ export interface StaleOwnerReleaseDeps {
   holdsLease: () => boolean;
   /** All known ownership records (the registry `all()` scan). */
   listOwnershipRecords: () => SessionOwnershipRecord[];
+  /** People's messages in all conversations, in one reading: who waits for an answer moves first. */
+  personMessages?: () => PersonMessage[];
   /**
    * Durable last-known heartbeat for a machine (the git-synced coarseHeartbeat
    * re-feed — bootstrap rule condition (b), a tie-breaker only per R-r3-3).
@@ -445,6 +466,7 @@ export class StaleOwnerReleaseEngine {
     const online = machines.filter((m) => m.online).length;
     const inQuorum = online * 2 > machines.length || machines.length <= 2;
     let claimsThisTick = 0;
+    const gone: Array<{ owner: string; ep: OwnerEpisode; rec: SessionOwnershipRecord }> = [];
 
     for (const [owner, topics] of topicsByOwner) {
       const view = byId.get(owner);
@@ -499,8 +521,13 @@ export class StaleOwnerReleaseEngine {
         continue;
       }
 
+      for (const rec of topics) gone.push({ owner, ep, rec });
+    }
+
+    // The cap is shared by all owners that are gone, so the order runs across them.
+    if (gone.length) {
       const annotations = this.d.claimAnnotations();
-      for (const rec of topics) {
+      for (const { owner, ep, rec } of peopleFirst(gone, (g) => g.rec.sessionKey, this.d.personMessages, nowWall)) {
         if (claimsThisTick >= cfg.maxClaimsPerTick) break; // P19 per-tick cap
 
         // FSM respect (§2.1): a fresh drain-flow transferring record is held

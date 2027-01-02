@@ -15,7 +15,7 @@ import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { buildNeverSilent, neverSilentConfig, type NeverSilentWiringInput } from '../../src/monitoring/neverSilent/neverSilentWiring.js';
-import { setNeverSilentInstance } from '../../src/server/neverSilentRoutes.js';
+import { neverSilentPersonMessages, setNeverSilentInstance } from '../../src/server/neverSilentRoutes.js';
 import type { IntelligenceProvider, InstarConfig } from '../../src/core/types.js';
 
 const dirs: string[] = [];
@@ -69,6 +69,18 @@ const cases: Array<[string, IntelligenceProvider | null]> = [
 ];
 
 describe('never-silent HTTP pipeline', () => {
+  it('tells who waits for an answer, and never counts what an agent signed', () => {
+    const h = setup(null);
+    const says = (topic: string, fromUser: boolean) => h.ns.observeLogged('telegram', topic, { messageId: '1', text: 'the ferry leaves at nine', fromUser });
+    says('41', true); says('41', false); says('42', true); says('43', true);
+    h.ns.observeSigned('telegram', '43', '1', 'gull');
+    expect(neverSilentPersonMessages()).toEqual([
+      { sessionKey: '41', at: 5_000_000, waiting: false }, { sessionKey: '42', at: 5_000_000, waiting: true },
+    ]);
+    setNeverSilentInstance({ store: h.ns.store, enabled: () => false });
+    expect(neverSilentPersonMessages()).toEqual([]);
+  });
+
   for (const [name, referee] of cases) {
     it(`an unanswered message yields exactly one notice when the judge ${name}`, async () => {
       const h = setup(referee);
