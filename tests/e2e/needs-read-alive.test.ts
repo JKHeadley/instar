@@ -14,6 +14,7 @@ import request from 'supertest';
 import express from 'express';
 import { mountNeedsRoutes } from '../../src/server/needsRoutes.js';
 import type { OwnerNeedsWithdrawal } from '../../src/core/OwnerNeedsWithdrawal.js';
+import { createPlacementExclusionGate, placementExclusionsPath } from '../../src/core/accountPlacementExclusions.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
@@ -67,9 +68,10 @@ async function boot(
     config: config as never, setting: catchUpSetting, enqueue: (_lane, fn) => fn(new AbortController().signal),
     intelligence: { singleSubscription: true, evaluate: async () => summarize() },
   });
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), tunnel, ownerNeedsCandidate, ownerNeedsWithdrawalJournalFor, inboxCatchUp });
+  const gate = createPlacementExclusionGate(stateDir);
+  const server = new AgentServer({ config, ...{ ownerPlacementRead: gate.current }, sessionManager, state: new StateManager(stateDir), tunnel, ownerNeedsCandidate, ownerNeedsWithdrawalJournalFor, inboxCatchUp });
   servers.push(server);
-  return { server, config };
+  return { server, config, gate };
 }
 
 describe('Needs-you read — production wiring', () => {
@@ -443,8 +445,8 @@ describe('Needs-you read-only replay — production wiring (needs-you-owner-sour
   });
 });
 
-it('opens the matching repair directly from the owner list', async () => {
-    const { server, config } = await boot(undefined, undefined, { developmentAgent: false });
+it('opens the matching repair directly from the owner list and rechecks hands-off marks on every read', async () => {
+    const { server, config, gate } = await boot(undefined, undefined, { developmentAgent: false });
     const app = server.getApp();
     const answers: Record<string, { status: number; body: unknown }> = {
       '/attention?scope=pool&status=OPEN': { status: 200, body: { items: [{ id: 'n1', machineId: 'm1', title: 'Repair', conditionKey: 'subscription-relogin:a1:m1',
@@ -466,4 +468,29 @@ it('opens the matching repair directly from the owner list', async () => {
       source: 'attention', detail: 'Open Accounts to continue.',
       action: { kind: 'href', href: '#/capacity/accounts?s=needs&account=a1&machine=m1' },
     }));
+    const file = placementExclusionsPath(config.stateDir);
+    const mark = { accountId: 'a1', scope: 'hands-off', source: { by: 'fixture', messageId: '42', quote: 'Leave the sample slot alone.' } };
+    const write = (...entries: unknown[]) => fs.writeFileSync(file, JSON.stringify({ entries }));
+    const visible = async () => {
+      const answer = await request(app).get('/needs').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'needs-e2e').expect(200);
+      return answer.body.items.some((item: { source: string; title: string }) => item.source === 'attention' && item.title === 'Repair');
+    };
+    fs.writeFileSync(file, '{');
+    expect(await visible()).toBe(true);
+    write(mark);
+    expect(await visible()).toBe(false);
+    fs.writeFileSync(file, '{');
+    expect(gate.repairHold('a1')).toBe('hands-off');
+    expect(await visible()).toBe(true);
+    for (const invalid of [{ ...mark, source: undefined }, { ...mark, expires: new Date(0).toISOString() },
+      { ...mark, scope: 'session-placement' }, { ...mark, accountId: 'a10' }]) {
+      write(mark);
+      expect(await visible()).toBe(false);
+      write(invalid);
+      expect(await visible()).toBe(true);
+    }
+    write(mark);
+    expect(await visible()).toBe(false);
+    write();
+    expect(await visible()).toBe(true);
   });

@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-keep-other-peoples-sign-ins-off-your-list",
+  "sessionId": "3b7c17aa-67f4-4a35-acb6-dfc23bcfbf58",
+  "timestamp": "2027-01-02T05:39:15.626Z",
+  "artifactPath": "upgrades/side-effects/group-keep-other-peoples-sign-ins-off-your-list.md",
+  "artifactSha256": "35c50cbf139d7513612ef47dba2dfc68a11e55909ea2280d7439b6c398bc8398",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/server/AgentServer.ts",
+    "src/server/needsRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/needs-read-alive.test.ts",
+    "tests/integration/needs-owner-admission-replay-fidelity.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This changes the existing owner list filter and its comparison report. It adds no permission, setting or persistent record.",
+  "eli16Path": "upgrades/side-effects/keep-other-peoples-sign-ins-off-your-list.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-keep-other-peoples-sign-ins-off-your-list.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0586f4e4bf26bbb240cf7fde4241b15ce8c01313488edb77ce1e7ab3f1300fb3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T05:39:16.167Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

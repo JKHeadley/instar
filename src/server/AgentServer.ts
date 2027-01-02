@@ -2197,6 +2197,7 @@ export class AgentServer {
       | null;
     autonomousThroughputFloor?: import('../monitoring/AutonomousThroughputFloor.js').AutonomousThroughputFloor | null;
     /** Chief of Staff (docs/specs/chief-of-staff-topic.md §5): the check-in loop + action protocol, null where the dev-gated feature is off. */
+    ownerPlacementRead?: import('./needsRoutes.js').NeedsDeps['placementRead'];
     ownerNeedsCandidate?: import('./needsRoutes.js').NeedsDeps['ownerCardCandidate'];
     ownerNeedsWithdrawalJournalFor?: import('./needsRoutes.js').NeedsDeps['withdrawalJournalFor'];
     chiefOfStaffLoop?: import('../core/ChiefOfStaffLoop.js').ChiefOfStaffLoop | null;
@@ -7716,6 +7717,7 @@ export class AgentServer {
         return options.getAutonomousLivenessReconciler?.() ?? options.autonomousLivenessReconciler ?? null;
       },
       inboxMarkers: options.readMarkers === undefined ? new ConversationReadMarkerStore({ stateDir: this.config.stateDir }) : options.readMarkers,
+      ownerPlacementRead: options.ownerPlacementRead,
       ownerNeedsCandidate: options.ownerNeedsCandidate,
       ownerNeedsWithdrawalJournalFor: options.ownerNeedsWithdrawalJournalFor,
       chiefOfStaffLoop: options.chiefOfStaffLoop ?? null,

@@ -40281,6 +40281,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     _metricsMomentum = _pm.union ?? null;
     const server = new AgentServer({ config,
       currentPolling: () => currentPolling(config.stateDir, deferralTelegramTopology, telegram),
+      ownerPlacementRead: placementExcluded.current,
       reportTextOutbox,
       dropWaitingMessages: (key) => _inboundQueue?.onOperatorStop(key),
       promiseStopHolds,

@@ -1495,6 +1495,7 @@ export interface RouteContext {
   plannedRestartLeaseAdmission?: (request: { requestedBy: string; requestedAt: string }) => 'ready' | 'wait' | 'not-applicable';
 
   inboxMarkers?: import('./needsRoutes.js').NeedsDeps['inboxMarkers'];
+  ownerPlacementRead?: import('./needsRoutes.js').NeedsDeps['placementRead'];
   ownerNeedsCandidate?: import('./needsRoutes.js').NeedsDeps['ownerCardCandidate'];
   ownerNeedsWithdrawalJournalFor?: import('./needsRoutes.js').NeedsDeps['withdrawalJournalFor'];
   /** Actual signed post-spawn capture; absent until graph storage is configured. */
@@ -3880,6 +3881,7 @@ export function createRoutes(ctx: RouteContext): Router {
   mountNeedsRoutes(router, {
     inboxOwner,
     inboxMarkers: ctx.inboxMarkers,
+    placementRead: ctx.ownerPlacementRead,
     ownerCardCandidate: ownerNeedsCandidate,
     replayCandidate: gatedNeedsProvider,
     // Schema 2 keeps pending owner-approved actions as typed legacy rows (needs-you-owner-source-adapters appendix).
