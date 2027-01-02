@@ -41,10 +41,10 @@ describe('claude transcript config-home wiring', () => {
     expect(reaper).toContain("const configHome = framework === 'claude-code' ? (pane ? pane.home : this.#deps.configHomeForSession?.(session.tmuxSession)) : undefined;");
   });
 
-  it('both SessionManager transcript probes pass the claude config-home option', () => {
+  it('all three SessionManager transcript probes pass the claude config-home option', () => {
     const src = read('src/core/SessionManager.ts');
     const occurrences = src.match(/\.\.\.this\.claudeConfigHomeOption\(session\),/g) ?? [];
-    expect(occurrences.length).toBe(2);
+    expect(occurrences.length).toBe(3);
     expect(src).toMatch(/private claudeConfigHomeOption\(session: Session\): \{ configHome\?: string \}/);
     // Non-claude frameworks never consult CLAUDE_CONFIG_DIR.
     expect(src).toMatch(/if \(\(session\.framework \?\? 'claude-code'\) !== 'claude-code' \|\| !session\.tmuxSession\) return \{\};/);

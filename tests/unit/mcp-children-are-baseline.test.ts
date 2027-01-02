@@ -377,13 +377,15 @@ describe("Codex's resident code-mode host: idle for the swap work gate only", ()
     });
   });
 
-  it('server.ts: only the swap work gate passes residentHelpersIdle', () => {
+  it('server.ts: only the swap work gate and the look at a quiet session pass residentHelpersIdle', () => {
     const src = fs.readFileSync(path.join(__dirname, '../../src/commands/server.ts'), 'utf-8');
     expect(src).toContain('checkSessionWorkState: (tmux, report) => sessionManager.checkSessionWorkState(tmux, { residentHelpersIdle: true, ownBackgroundIdle: true, report }),');
-    expect(src.split('residentHelpersIdle').length - 1).toBe(1);
+    // A quiet Codex session keeps its helper open; a command it runs still reads working (cases above).
+    expect(src).toContain('workState: (name) => sessionManager.checkSessionWorkState(name, { residentHelpersIdle: true }),');
+    expect(src.split('residentHelpersIdle').length - 1).toBe(2);
     expect(src.split('ownBackgroundIdle').length - 1).toBe(1);
     const swapGateAt = src.indexOf('_swapWorkGate = new SwapWorkGate({');
-    const flagAt = src.indexOf('residentHelpersIdle');
+    const flagAt = src.indexOf('residentHelpersIdle', swapGateAt);
     expect(swapGateAt).toBeGreaterThan(-1);
     expect(flagAt - swapGateAt).toBeGreaterThan(0);
     expect(flagAt - swapGateAt).toBeLessThan(600);
