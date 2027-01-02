@@ -56,6 +56,83 @@ export function isPromisedUpdateCommitment(c: Pick<Commitment, 'externalKey'>): 
   return typeof c.externalKey === 'string' && c.externalKey.startsWith(PROMISED_UPDATE_KEY_PREFIX);
 }
 
+/** A date without a year that lies this far back is an overdue one, not next year's. */
+const OVERDUE_DAYS = 31;
+
+// The model selects the open day expressions. Only calendar arithmetic on
+// verbatim evidence can set a time. Use the sending day even if the scan runs
+// after midnight. The hour is set by the caller.
+function calendarDay(phrase: string, sent: Date): Date | undefined {
+  const day = new Date(sent);
+  day.setHours(9, 0, 0, 0);
+  // The clock, a part of the day and "on"/"by" do not change the date. Beside a full date the date counts, not the weekday.
+  const value = phrase.toLowerCase()
+    .replace(/\b(?:at )?(?:\d{1,2}(?::\d{2})? ?[ap]\.?m\b\.?|\d{1,2}:\d{2}|noon\b)/, ' ')
+    .replace(/\b(?:the )?(?:morning|afternoon|evening|night)\b(?: of\b)?/, ' ')
+    .replace(/\s+/g, ' ').replace(/ (?=,)/g, '').trim()
+    .replace(/^(?:(?:on|by) )+/, '').replace(/[ ,]+$/, '')
+    .replace(/^(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?,? (?!in )(?=.*\d)/, '');
+  const weekday = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+    .findIndex(d => d === value.replace(/^(next|this) /, '') || d.slice(0, 3) === value);
+  if (weekday >= 0) {
+    const delta = (weekday + 7 - day.getDay()) % 7;
+    day.setDate(day.getDate() + (delta || (value.startsWith('next ') ? 7 : 0)));
+    return day;
+  }
+  const interval = /^in (\d{1,3}) (days?|weeks?)$/.exec(value);
+  if (interval) {
+    day.setDate(day.getDate() + Number(interval[1]) * (interval[2].startsWith('week') ? 7 : 1));
+    return day;
+  }
+  const relative = ['today', 'tomorrow', 'the day after tomorrow'].indexOf(value);
+  if (relative >= 0 || value === 'tonight' || value === 'this') {
+    day.setDate(day.getDate() + Math.max(0, relative));
+    return day;
+  }
+
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  const named = /^(?:([a-z]+)\.? (\d{1,2})(?:st|nd|rd|th)?|(\d{1,2})(?:st|nd|rd|th)? ([a-z]+)\.?)(?:,? (\d{4}))?$/.exec(value);
+  if (!iso && !named) return undefined;
+  const monthName = named?.[1] ?? named?.[4];
+  const month = iso ? Number(iso[2]) - 1 :
+    ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']
+      .findIndex(m => m === monthName || m.slice(0, 3) === monthName || (monthName === 'sept' && m === 'september'));
+  const date = Number(iso?.[3] ?? named?.[2] ?? named?.[3]);
+  const year = iso?.[1] ?? named?.[5];
+  const oldest = new Date(day);
+  oldest.setDate(oldest.getDate() - OVERDUE_DAYS);
+  const nearest = [-1, 0, 1].map(n => day.getFullYear() + n).find(y => new Date(y, month, date, 9) >= oldest);
+  day.setFullYear(year ? Number(year) : nearest!, month, date);
+  return day.getMonth() === month && day.getDate() === date ? day : undefined;
+}
+
+/** The model copies a sentence without its bold marks, or with other quotation marks or capitals. "Tonight's" names tonight. */
+const plain = (text: string) => text.replace(/['\u2019]s\b/g, '').replace(/[*_`~"'\u2018\u2019\u201c\u201d]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+export function promisedUpdateDay(
+  source: { agent: string; timestamp: string } | undefined, sentence: string, openDays: unknown,
+): string | undefined {
+  if (!source || typeof sentence !== 'string' || !Array.isArray(openDays) || !plain(sentence) || !plain(source.agent).includes(plain(sentence))) return undefined;
+  const sent = new Date(source.timestamp);
+  if (!Number.isFinite(sent.getTime())) return undefined;
+  let earliest = Infinity;
+  const words = plain(sentence);
+  for (const phrase of openDays) {
+    // An expression that is not in the sentence, or names no day, does not cost the days that are.
+    if (typeof phrase !== 'string' || !plain(phrase)) continue;
+    let start = -1;
+    do start = words.indexOf(plain(phrase), start + 1);
+    while (start >= 0 && /[\p{L}\p{N}]/u.test(words.charAt(start - 1) + words.charAt(start + plain(phrase).length)));
+    if (start < 0) continue;
+    const day = calendarDay(plain(phrase), sent);
+    if (!day) continue;
+    // 09:00 leaves the whole day for the work. A promise for the sending day gets the evening, or an hour if that is over.
+    if (day.toDateString() === sent.toDateString()) day.setTime(Math.max(day.setHours(18), sent.getTime() + 60 * 60_000));
+    earliest = Math.min(earliest, day.getTime());
+  }
+  return Number.isFinite(earliest) ? new Date(earliest).toISOString() : undefined;
+}
+
 export interface LoggedMessage {
   messageId: number;
   topicId: number | null;

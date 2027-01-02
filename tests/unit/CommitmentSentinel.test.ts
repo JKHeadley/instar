@@ -637,6 +637,94 @@ describe('CommitmentSentinel', () => {
     const ours = (messageId: number, text: string, more: object = {}) => ({ messageId, topicId: 100, text, fromUser: false, timestamp: at(messageId), ...more });
     const theirs = (messageId: number, text: string) => ({ messageId, topicId: 100, text, fromUser: true, timestamp: at(messageId) });
 
+    it('stores the earliest open day once without enabling a public reminder', async () => {
+      const sentence = 'I will send the atlas by May 16, 2032 with a preview on 12 May 2032.';
+      const answer = { type: 'one-time-action', exchange: 1, userRequest: 'atlas', agentResponse: sentence,
+        openDays: ['May 16, 2032', '12 May 2032'], checkInAt: '2032-05-11T12:00:00Z', beaconEnabled: true };
+      writeMessages(stateDir, [ours(1, sentence), ours(2, sentence)]);
+      const intelligence = createMockIntelligence(JSON.stringify([answer, { ...answer, exchange: 2 }]));
+      const { sentinel, tracker } = makeSentinel(stateDir, intelligence);
+      expect(await sentinel.scan()).toBe(1);
+      expect(tracker.getAll()).toHaveLength(1);
+      const [row] = tracker.getAll();
+      expect(row.nextUpdateDueAt).toBe(new Date(2032, 4, 12, 9).toISOString());
+      expect(row.beaconEnabled).toBe(false);
+      expect([row.checkInAt, row.softDeadlineAt, row.hardDeadlineAt]).toEqual([undefined, undefined, undefined]);
+      expect(promptOf(intelligence)).toContain('"openDays"');
+    });
+
+    it('resolves tomorrow from the promise exchange across a year boundary', async () => {
+      const sentence = 'I will glaze the bowl tomorrow.';
+      writeMessages(stateDir, [ours(1, 'The kiln is warm.', { timestamp: new Date(2024, 11, 30, 19).toISOString() }),
+        ours(2, sentence, { timestamp: new Date(2024, 11, 31, 23, 58).toISOString() })]);
+      const { sentinel, tracker } = makeSentinel(stateDir, createMockIntelligence(JSON.stringify([
+        { type: 'one-time-action', exchange: 2, userRequest: 'glaze', agentResponse: sentence, openDays: ['tomorrow'] },
+      ])));
+      expect(await sentinel.scan()).toBe(1);
+      expect(tracker.getAll()[0].nextUpdateDueAt).toBe(new Date(2025, 0, 1, 9).toISOString());
+    });
+
+    it('reads the days people write, each from its sending time', async () => {
+      const at = (...t: [number, number, number, number, number?]) => new Date(...(t as [number, number, number, number]));
+      const cases: Array<[string, Date, Date]> = [
+        ['tomorrow evening', at(2021, 4, 12, 23, 30), at(2021, 4, 13, 9)],
+        ['this evening', at(2021, 4, 12, 15), at(2021, 4, 12, 18)],
+        ['this evening', at(2021, 4, 12, 20), at(2021, 4, 12, 21)],
+        ['today', at(2021, 4, 12, 10), at(2021, 4, 12, 18)],
+        ['tonight', at(2021, 4, 12, 14, 30), at(2021, 4, 12, 18)],
+        ['Saturday, May 15', at(2021, 4, 12, 10), at(2021, 4, 15, 9)],
+        ['Saturday evening, May 15', at(2021, 4, 12, 10), at(2021, 4, 15, 9)],
+        ['Friday morning', at(2021, 4, 12, 10), at(2021, 4, 14, 9)],
+        ['Sept. 5', at(2021, 4, 12, 10), at(2021, 8, 5, 9)],
+        ['December 30', at(2022, 0, 1, 10), at(2021, 11, 30, 9)],
+        ['January 5', at(2021, 11, 30, 10), at(2022, 0, 5, 9)],
+        ['March 3', at(2021, 4, 12, 10), at(2022, 2, 3, 9)],
+        ['on Jun 2', at(2021, 4, 12, 10), at(2021, 5, 2, 9)],
+        ['Sat 15 May', at(2021, 4, 12, 10), at(2021, 4, 15, 9)],
+        ['18 May 18:00', at(2021, 4, 12, 10), at(2021, 4, 18, 9)],
+        ['by 2 PM tomorrow', at(2021, 4, 12, 10), at(2021, 4, 13, 9)],
+        ['by the evening of May 20', at(2021, 4, 12, 10), at(2021, 4, 20, 9)],
+      ];
+      const texts = cases.map(([day], i) => `I will varnish oar number ${i + 1} ${day}.`);
+      writeMessages(stateDir, cases.map(([, sent], i) => ours(i + 1, texts[i], { timestamp: sent.toISOString() })));
+      const { sentinel, tracker } = makeSentinel(stateDir, createMockIntelligence(JSON.stringify(cases.map(([day], i) => (
+        { type: 'one-time-action', exchange: i + 1, userRequest: `oar ${i + 1}`, agentResponse: texts[i], openDays: [day] })))));
+      expect(await sentinel.scan()).toBe(cases.length);
+      const kept = new Map(tracker.getAll().map((row) => [row.agentResponse, row.nextUpdateDueAt]));
+      expect(cases.map(([day], i) => [day, kept.get(texts[i])])).toEqual(cases.map(([day, , due]) => [day, due.toISOString()]));
+    });
+
+    it('finds the day in a sentence copied without its marks and beside an expression that names none', async () => {
+      const sent = new Date(2021, 4, 12, 10).toISOString();
+      const order = 'The rest comes by June 20, the first part by June 2.';
+      writeMessages(stateDir, [ours(1, 'Good. **By May 16** I\u2019ll hang the \u201cblue\u201d lantern, the next one on the 19th.', { timestamp: sent }), ours(2, order, { timestamp: sent }),
+        ours(3, 'With tonight\u2019s 6:45 update I send the tide table.', { timestamp: sent })]);
+      const { sentinel, tracker } = makeSentinel(stateDir, createMockIntelligence(JSON.stringify([
+        { type: 'one-time-action', exchange: 1, userRequest: 'lantern', openDays: ['the 19th', 'May 21', 'by May 16'],
+          agentResponse: 'by May 16 I\'ll hang the "blue" lantern, the next one on the 19th.' },
+        { type: 'one-time-action', exchange: 2, userRequest: 'parts', openDays: ['June 20', 'June 2'], agentResponse: order },
+        { type: 'one-time-action', exchange: 3, userRequest: 'tides', openDays: ['tonight'], agentResponse: 'With tonight\'s 6:45 update I send the tide table.' },
+      ])));
+      expect(await sentinel.scan()).toBe(3);
+      expect(tracker.getAll().map((row) => row.nextUpdateDueAt).sort()).toEqual([new Date(2021, 4, 12, 18), new Date(2021, 4, 16, 9), new Date(2021, 5, 2, 9)].map((d) => d.toISOString()));
+    });
+
+    it('keeps event triggers, invented days and unreadable calendar evidence undated', async () => {
+      const cases = [
+        { agentResponse: 'I will mend the sail after the voyage.', openDays: ['after the voyage'] },
+        { agentResponse: 'I will pack the compass later.', openDays: ['tomorrow'] },
+        { agentResponse: 'I will draw the chart on February 30.', openDays: ['February 30'] },
+        { agentResponse: 'I will label the crates on Friday.', openDays: 'Friday' },
+        { agentResponse: 'I will oil the hinge Friday in 2 weeks.', openDays: ['Friday in 2 weeks'] },
+        { agentResponse: 'I will weigh the anchor after the tide turns.', openDays: [] },
+      ];
+      writeMessages(stateDir, cases.map((item, i) => ours(i + 1, item.agentResponse)));
+      const answer = cases.map((item, i) => ({ ...item, exchange: i + 1, type: 'one-time-action', userRequest: 'voyage' }));
+      const { sentinel, tracker } = makeSentinel(stateDir, createMockIntelligence(JSON.stringify(answer)));
+      expect(await sentinel.scan()).toBe(cases.length);
+      for (const row of tracker.getAll()) expect(row.nextUpdateDueAt).toBeUndefined();
+    });
+
     it('finds a promise in the seventh message', async () => {
       writeMessages(stateDir, [theirs(1, 'Which colour did we choose for the shed?'),
         ...[2, 3, 4, 5, 6, 7].map((id) => ours(id, `The shed is blue, note ${id}.`)), ours(8, `One more thing. ${PROMISE.sentence}`)]);
