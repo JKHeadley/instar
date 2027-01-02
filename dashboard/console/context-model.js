@@ -88,7 +88,7 @@ export function canaryLine(g, now = Date.now()) {
       const counts = recoveryCounts(g);
       if (counts && counts.received > 0) {
         if (!g.incomplete) {
-          return { tone: 'ok', text: `${who}: the notes came back in all ${counts.total} cases. For ${g.unrecorded} of them, my own record is incomplete.` };
+          return { tone: 'ok', text: `${who}: the notes came back ${counts.total === 1 ? 'the one time so far. My own record of it is incomplete.' : `in all ${counts.total} cases. For ${g.unrecorded} of them, my own record is incomplete.`}` };
         }
         // warning-path: pageHead
         return { tone: 'attn', text: `${who}: ${g.incomplete} of ${counts.total} came back without all their notes.${lastTime(counts.at, now)}` };
@@ -412,8 +412,10 @@ export function buildContextPage(reads, now = Date.now(), names = {}) {
   if (st.layers === 'ok') facts.push({ n: Number(reads.layers.data.topics) || 0, label: 'conversations with a summary' });
   if (layerBytes !== null) facts.push({ n: fmtBytes(layerBytes), label: 'of summaries' });
   if (archiveBytes !== null) facts.push({ n: fmtBytes(archiveBytes), label: 'of saved transcripts' });
+  // A need that says "You don't need to do anything" is not counted as one that needs a look.
+  const toLookAt = needs.filter((n) => n.requiresUserAction !== false).length;
   // warning-path: pageHead
-  if (needs.length) facts.unshift({ n: needs.length, label: needs.length === 1 ? 'needs a look' : 'need a look', tone: 'attn' });
+  if (toLookAt) facts.unshift({ n: toLookAt, label: toLookAt === 1 ? 'needs a look' : 'need a look', tone: 'attn' });
 
   const failed = Object.entries(st).filter(([, s]) => s === 'failed' || s === 'unreadable').map(([k]) => k);
   // The watcher is the only source of "something is stuck": with summaries on and the watcher off,

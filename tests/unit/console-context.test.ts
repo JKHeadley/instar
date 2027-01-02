@@ -187,6 +187,8 @@ describe('compression recovery check, every state', () => {
     expect(canaryLine(records, NOW)).toEqual({
       tone: 'ok', text: 'Claude Code 3.4.5: the notes came back in all 20 cases. For 2 of them, my own record is incomplete.',
     });
+    expect(canaryLine({ ...records, detected: 1, complete: 0, unrecorded: 1 }, NOW).text)
+      .toBe('Claude Code 3.4.5: the notes came back the one time so far. My own record of it is incomplete.');
   });
 
   it('keeps a four day old partial loss on the page but out of Needs', () => {
@@ -280,7 +282,14 @@ describe('what needs the operator', () => {
     const p = buildContextPage(allOn({ sentinel: ok(sentinel({ canary: { groups: [group({ state: 'diverged' })] } })) }), NOW, NAMES);
     expect(p.tone).toBe('attn');
     expect(p.headline).toBe('Recovery after a long conversation is compressed is not working on this machine');
-    expect(p.facts[0]).toMatchObject({ n: 1, tone: 'attn' });
+    // The need says "You don't need to do anything", so nothing on the page may say it needs a look.
+    expect(p.facts.map((f) => f.label)).not.toContain('needs a look');
+  });
+  it('counts only the needs a person can act on as needing a look', () => {
+    const torn = [{ topicKey: String(TOPIC), foldId: 'f2' }];
+    const p = buildContextPage(allOn({ sentinel: ok(sentinel({ torn, canary: { groups: [group({ state: 'diverged' })] } })) }), NOW, NAMES);
+    expect(p.needs).toHaveLength(2);
+    expect(p.facts[0]).toEqual({ n: 1, label: 'needs a look', tone: 'attn' });
   });
   it('a stale watcher heartbeat is "can’t tell" for Home; a fresh one, or one that has not ticked yet, is not', () => {
     expect(contextNeeds(sentinel({ heartbeatFresh: false }), NAMES, NOW)).toBeNull();
@@ -508,9 +517,16 @@ describe('the shipped page in jsdom', () => {
     const need = main.querySelector('[data-operator-need="context"]');
     expect(need).not.toBeNull();
     expect(need.textContent).toContain('A memory refresh record in Build desk cannot be read');
-    expect(need.querySelector('a[href^="#/work/sessions?ask="]')).not.toBeNull();
+    expect(need.querySelector('a[href^="#/work/sessions?ask="]').textContent).toBe('Ask the agent what to do');
     const all = [...main.querySelectorAll('*')];
     expect(all.indexOf(need)).toBeLessThan(all.indexOf(main.querySelector('.list-section')));
+  });
+  it('a need that asks nothing of the person offers a question, not a task', async () => {
+    const { main } = await render(R({ '/context-budget/sentinel': ok(sentinel({ canary: { groups: [group({ state: 'diverged' })] } })) }));
+    const need = main.querySelector('[data-operator-need="context"]');
+    expect(need.textContent).toContain("You don't need to do anything.");
+    expect(need.querySelector('a[href^="#/work/sessions?ask="]').textContent).toBe('Ask the agent about this');
+    expect(main.textContent).not.toMatch(/needs? a look|what to do/);
   });
   it('a tapped conversation opens its detail', async () => {
     const { main } = await render(R());
