@@ -251,12 +251,15 @@ ins { background: var(--ins-bg); color: var(--ins-text); text-decoration: none; 
 del { background: var(--del-bg); color: var(--del-text); }
 .doc-body del { background: none; color: inherit; }
 
-/* ── the Comment pill ───────────────────────────────────── */
-.pill {
-  position: fixed; z-index: 30; border: 0; border-radius: 999px; padding: 8px 18px; min-height: 40px;
+/* ── selection menu ─────────────────────────────────────── */
+.selection-menu {
+  position: fixed; z-index: 30; display: flex; border-radius: 999px; user-select: none;
   background: var(--accent); color: var(--accent-text); font-weight: 600; box-shadow: var(--shadow);
 }
-.pill[hidden] { display: none; }
+.selection-menu button { background: transparent; border: 0; border-radius: inherit; min-height: 44px; padding: 8px 16px; }
+.selection-menu button:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
+.selection-menu button + button { border-inline-start: 1px solid currentColor; border-start-start-radius: 0; border-end-start-radius: 0; }
+.selection-menu .copy-selection { min-width: 8em; }
 
 /* ── bottom bar ─────────────────────────────────────────── */
 .bar {
