@@ -29,6 +29,8 @@ import { approverPresenceKey, ensureApproverMigration, setKeptDevicesNotice, may
 import { bootReadiness } from './BootReadiness.js';
 import { ownerTreeProjectMembership } from '../core/ownerTreeProjectMembership.js';
 import { cardPlacementsFromBoard, openAfterClosing, projectParentChats, registryTopicId, projectSuggestionSources } from '../core/workFrontDoorsGraph.js';
+import { topicsKeptOpen } from './quietAgentChats.js';
+import { isOpenAttentionStatus } from '../core/AttentionLifecycle.js';
 import { machinesWithoutPlacements, ownerChoices, ownerPlacedInTree } from './chatPlacementServer.js';
 import { ChatMovePlaces } from './chatMovePlaces.js';
 import { readRegistryTopics } from './workProjectsRoutes.js';
@@ -8749,6 +8751,7 @@ export class AgentServer {
         holdsLease: () => (options.coordinator?.enabled ? options.coordinator.holdsLease() : true),
       })
       : null;
+    let ownerPlacedChats:(()=>Promise<ReadonlySet<string>|null>)|null=null;
     let listedChats:(()=>Array<{key:string;title:string|null;lastActivity:string|null}>)|null=null;
     let startOwnedGraphInventory:((runtime:import('./ConversationGraphReplicationRuntime.js').ConversationGraphReplicationRuntime,identity:import('../core/MachineIdentity.js').MachineIdentityManager)=>void)|null=null;
     // Unread (docs/specs/mobile-unread-messages.md): the service over the replicated marker store and the
@@ -8836,6 +8839,18 @@ export class AgentServer {
         catchUp: () => options.inboxCatchUp?.available() === true,
         unread: this.conversationUnread,
         projectRowsBeside: () => options.liveConfig?.get?.<unknown>('mobilePairing.native.projectRows.enabled', true) !== false,
+        foldedTopics: () => options.liveConfig?.get?.<unknown>('mobilePairing.native.foldedTopics.enabled', true) !== false,
+        foldedTopicsReader: (read) => { routeCtx.foldedTopics = read; },
+        topicsKeptOpen: options.telegram ? async () => {
+          const board = options.workBoard?.();
+          return topicsKeptOpen({
+            notices: options.telegram!.getAttentionItems().map((n) => ({ open: isOpenAttentionStatus(n.status), topicId: n.topicId, contextTopicIds: n.contextTopicIds })),
+            promises: options.commitmentTracker?.getActive() ?? [],
+            cards: board ? board.svc.cardIds().flatMap((id) => { const v = board.svc.view(id); return v ? [{ status: v.status, conversationKey: v.card.source?.conversationKey ?? null }] : []; })
+              : options.workBoard && workBoardEnabled(options.config) ? null : [],
+            placedByOwner: await ownerPlacedChats?.() ?? null,
+          });
+        } : undefined,
         // Conversation-list pins: server.ts builds it replicated; a server built without it keeps pins on this machine only.
         listPins: this.conversationListPins,
         slackConversations: slackBridge ? () => (slackOwnerUserId(options.config) ? slackListRows(slackBridge) : null) : undefined,
@@ -9370,9 +9385,10 @@ export class AgentServer {
       const now=options.chiefOfStaffLoop!.placementsNow?.()??null,root=graphChiefOfStaffTopicId();if(!now||now==='off')return now;
       return{groups:now.groups,parents:now.parents,projects:new Set([...now.confirmedProjects,...(options.initiativeTracker?openRegistryProjects():[])]),root:root===null?null:`telegram:${root}`};
     }}):undefined;
+    ownerPlacedChats=()=>ownerChoices(placementRuntime(),options.conversationGraphDefault?()=>options.conversationGraphDefault!.waitingOwnerQueue():null,options.config.stateDir,graphTelegramChatId());
     options.chiefOfStaffLoop?.placements?.connect({
       mayShow:chat=>!chat.startsWith('app:')||graphMayPresent({kind:'conversation',platform:'app',conversationKey:chat.slice(4)}),
-      ownerChoices:()=>ownerChoices(placementRuntime(),options.conversationGraphDefault?()=>options.conversationGraphDefault!.waitingOwnerQueue():null,options.config.stateDir,graphTelegramChatId()),
+      ownerChoices:ownerPlacedChats,
       machinesWithout:()=>{try{return machinesWithoutPlacements(this.docPoolRegistry?.getCapacities()??null,this.meshSelfId??null);}catch{return null;}}, // @silent-fallback-ok: an unreadable machine list holds the batch
       registryProjects:()=>{
         if(!options.initiativeTracker)return new Set();
