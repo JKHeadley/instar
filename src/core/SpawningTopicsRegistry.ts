@@ -96,10 +96,13 @@ export class SpawningTopicsRegistry {
    * with a fresh token+timestamp — the new spawn supersedes the old, and the old
    * spawn's later `clear(old token)` becomes a no-op (ABA-safe).
    */
-  add(topic: number, messageId?: number | null): string {
+  add(topic: number, messageId?: number | null, mode?: 'retry'): string {
     const token = `spawn:${topic}:${this.now().toString(36)}:${(this.seq++).toString(36)}`;
     this.map.set(topic, { token, startedAtMs: this.now(), messageId });
-    for (const m of this.kept.get(topic) ?? []) m.inHistory = false; // this start reads its own history
+    // A retry reuses the original prompt. Only a fresh start reads history again.
+    if (mode !== 'retry') {
+      for (const m of this.kept.get(topic) ?? []) m.inHistory = false;
+    }
     return token;
   }
 
