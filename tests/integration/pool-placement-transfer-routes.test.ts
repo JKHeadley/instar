@@ -6,8 +6,7 @@
  *
  * Stands up the real router with a minimal RouteContext (machinePoolRegistry +
  * sessionOwnershipRegistry + topicPinStore + a coordinator stub) and drives it over
- * HTTP. resolveRouterUrl returns null here, so the routes answer locally (this node
- * is the holder) — the proxy branch is exercised separately at the unit level.
+ * HTTP. The forwarding cases add a second router with its own authentication.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
@@ -15,6 +14,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import type { AddressInfo } from 'node:net';
+import { generateKeyPairSync, sign, verify, randomUUID } from 'node:crypto';
+import { MeshRpcDispatcher, type MeshCommand } from '../../src/core/MeshRpc.js';
+import { MeshRpcClient } from '../../src/core/MeshRpcClient.js';
+import { setAppPoolMoves } from '../../src/core/appConversationMove.js';
+import { authMiddleware, POOL_TRANSFER_TIMEOUT_MS } from '../../src/server/middleware.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { MachinePoolRegistry, captureHardware } from '../../src/core/MachinePoolRegistry.js';
@@ -87,6 +91,7 @@ describe('Pool placement + transfer routes (multi-machine robustness)', () => {
     pinStore = new TopicPlacementPinStore({ filePath: path.join(dir, 'topic-pins.json') });
 
     const coordinator: any = {
+      currentLeaseHolder: () => SELF,
       getSyncStatus: () => ({ enabled: true, role: 'awake', leaseHolder: SELF, leaseEpoch: 3, holdsLease: true, splitBrainState: 'clear', protocolVersion: 1, awakeMachineCount: 1, awakeMachineCountSource: 'lease-live' }),
       managers: { identityManager: idMgr },
     };
@@ -123,6 +128,7 @@ describe('Pool placement + transfer routes (multi-machine robustness)', () => {
     });
     const app = express();
     app.use(express.json());
+    app.use(authMiddleware(routeCtx.config.authToken));
     app.use(createRoutes(routeCtx));
     server = await listen(app);
   });
@@ -132,17 +138,185 @@ describe('Pool placement + transfer routes (multi-machine robustness)', () => {
   });
 
   async function api(p: string, init?: RequestInit) {
-    const res = await fetch(server.url + p, { ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) } });
+    const res = await fetch(server.url + p, { ...init, headers: { Authorization: 'Bearer test', 'Content-Type': 'application/json', ...(init?.headers ?? {}) } });
     return { status: res.status, body: await res.json().catch(() => ({})) };
   }
+
+  describe('signed holder requests', () => {
+    let holder: Server;
+    let holding: boolean;
+    let active: boolean;
+    let loseReply: boolean;
+    let bearerCalls: number;
+    let sent: number[];
+    let requesterKicks: number[];
+    let client: MeshRpcClient;
+
+    beforeEach(async () => {
+      holding = active = true;
+      loseReply = false;
+      bearerCalls = 0;
+      sent = [];
+      requesterKicks = [];
+      const keys = generateKeyPairSync('ed25519');
+      const used = new Set<string>();
+      const dispatcher = new MeshRpcDispatcher({
+        verify: {
+          selfMachineId: SELF, now: Date.now, seenNonce: (_, n) => used.has(n),
+          verify: (bytes, sig) => verify(null, Buffer.from(bytes), keys.publicKey, Buffer.from(sig, 'base64')),
+          isRegisteredPeer: id => active && id === PEER,
+        },
+        recordNonce: (_, n) => used.add(n), handlers: {},
+        rbac: { routerHolder: () => holding ? SELF : null, ownerOf: () => null, placementTargetOf: () => null },
+      });
+      const app = express();
+      app.use(express.json());
+      app.use((req, _res, next) => { if (req.headers.authorization) bearerCalls++; next(); });
+      app.use(authMiddleware('holder-fixture'));
+      const holderCtx = {
+        ...routeCtx, meshRpcDispatcher: dispatcher, autonomousRunOnMachine: routeCtx.autonomousRunOnMachine,
+        config: { ...routeCtx.config, authToken: 'holder-fixture' },
+        coordinator: { ...routeCtx.coordinator, holdsLease: () => holding },
+        resolveRouterUrl: () => server.url,
+      };
+      app.use(createRoutes(holderCtx));
+      holder = await listen(app);
+      client = new MeshRpcClient({
+        selfMachineId: PEER, nonce: randomUUID,
+        sign: bytes => sign(null, Buffer.from(bytes), keys.privateKey).toString('base64'),
+      });
+      routeCtx.meshSelfId = PEER;
+      routeCtx.resolveRouterUrl = () => holder.url;
+      routeCtx.topicPinStore = new TopicPlacementPinStore({ filePath: path.join(dir, 'requester.json') });
+      routeCtx.kickWorkingSetOnMachine = (_: string, topic: number) => requesterKicks.push(topic);
+      routeCtx.meshSignedRead = async (machineId: string, command: MeshCommand, timeoutMs: number) => {
+        sent.push(timeoutMs);
+        const result = await client.send({ machineId, url: holder.url }, command, 0, { timeoutMs });
+        if (loseReply) throw new Error('reply lost');
+        return result;
+      };
+    });
+    afterEach(async () => { setAppPoolMoves(null); await holder?.close(); });
+
+    const post = (op: string, body: object) => api('/pool/' + op, { method: 'POST', body: JSON.stringify(body) });
+    const transfer = (extra = {}) => post('transfer', { topic: 42, to: 'Mac Mini', ...extra });
+
+    it('moves only after the current challenge is confirmed across different keys', async () => {
+      own('42', PEER);
+      registry.recordHeartbeat({ machineId: PEER, selfReportedLastSeen: new Date().toISOString(), loadAvg: 1, seamlessnessFlags: { ws12DrainReceive: true } });
+      remoteAutonomousRun = { goal: 'first run', remainingMinutes: 12 };
+      const denied = await api('/pool/transfer', {
+        method: 'POST', headers: { Authorization: 'Bearer wrong' }, body: JSON.stringify({ topic: 42, to: 'Mac Mini' }),
+      });
+      expect([401, 403]).toContain(denied.status);
+      expect(sent).toHaveLength(0);
+      const first = await transfer();
+      expect(first.status).toBe(409);
+      remoteAutonomousRun = { goal: 'second run', remainingMinutes: 12 };
+      const changed = await transfer({ confirm: true, confirmationChallenge: first.body.confirmationChallenge });
+      expect(changed.status).toBe(409);
+      expect(changed.body.confirmationChallenge).not.toBe(first.body.confirmationChallenge);
+      expect(sendDrainCalls).toHaveLength(0);
+      expect(requesterKicks).toEqual([]);
+      sendDrainImpl = () => ({ ok: true, status: 'drained', claimLanded: true });
+      const moved = await transfer({ confirm: true, confirmationChallenge: changed.body.confirmationChallenge });
+      expect(moved.body).toMatchObject({ seatMoved: true, targetMachine: SELF });
+      expect(sendDrainCalls).toHaveLength(1);
+      expect(requesterKicks).toEqual([42]);
+      expect(sent).toEqual(Array(3).fill(POOL_TRANSFER_TIMEOUT_MS));
+      expect(bearerCalls).toBe(0);
+    });
+
+    it('reads the leader placement and clears its pin across different keys', async () => {
+      own('42', PEER);
+      const placed = await transfer();
+      expect(placed.body.seatMoved).toBe(false);
+      expect(requesterKicks).toEqual([]);
+      const read = await api('/pool/placement?topic=42');
+      expect(read.body).toMatchObject({ answeredBy: 'holder-proxy', reason: 'pinned' });
+      expect((await post('unpin', { topic: 42 })).body).toMatchObject({ hadPin: true, unpinned: true });
+      expect(pinStore.get('42')).toBeFalsy();
+      expect(bearerCalls).toBe(0);
+    });
+
+    it('asks the first version above the ceiling only with a signature', async () => {
+      routeCtx.coordinator = { ...routeCtx.coordinator, currentLeaseHolder: () => SELF };
+      routeCtx.machinePoolRegistry = { lastReportedVersion: () => '1.3.3301' };
+      expect((await transfer()).body).toMatchObject({ handledBy: 'holder-proxy' });
+      expect(sent).toEqual([POOL_TRANSFER_TIMEOUT_MS]);
+      expect(bearerCalls).toBe(0);
+    });
+
+    it('brings an app conversation back with confirmation across different keys', async () => {
+      const key = randomUUID();
+      setAppPoolMoves({
+        active: () => true, placement: () => ({}), move: async () => { throw new Error('unexpected move'); },
+        bringBack: input => ({ status: 200, body: { ...input } }),
+      });
+      const r = await post('bring-back', { conversation: 'app:' + key, confirm: true });
+      expect(r.body).toMatchObject({ confirmed: true, conversationKey: key, handledBy: 'holder-proxy' });
+      expect(bearerCalls).toBe(0);
+    });
+
+    it('returns the leader rejection and refuses a fifth operation', async () => {
+      const rejected = await transfer({ to: 'Absent' });
+      expect(rejected).toMatchObject({ status: 404, body: { rejectReason: 'unknown-machine-nickname' } });
+      expect(rejected.body.error).toContain('unknown machine "Absent"');
+      const other = await client.send({ machineId: SELF, url: holder.url }, {
+        type: 'holder-request', request: { operation: 'restart' },
+      } as unknown as MeshCommand, 0);
+      expect(other.result).toMatchObject({ status: 400 });
+      expect(bearerCalls).toBe(0);
+    });
+
+    it('never sends a bearer on an unclear reply or a missing signed transport', async () => {
+      routeCtx.meshSignedRead = async () => ({ ok: true, status: 200, result: {} });
+      expect((await transfer()).status).toBe(502);
+      routeCtx.meshSignedRead = null;
+      expect((await transfer()).status).toBe(502);
+      expect(bearerCalls).toBe(0);
+      expect(requesterKicks).toEqual([]);
+    });
+
+    it('refuses a local mutation when the pool has no leader or address', async () => {
+      routeCtx.resolveRouterUrl = () => null;
+      routeCtx.coordinator = { enabled: true, holdsLease: () => false, currentLeaseHolder: () => null };
+      expect(await transfer()).toMatchObject({ status: 409, body: { error: 'not-lease-holder' } });
+      expect(routeCtx.topicPinStore.get('42')).toBeFalsy();
+      expect(sent).toHaveLength(0);
+    });
+
+    it('does not repeat a move after the reply is lost', async () => {
+      loseReply = true;
+      expect((await transfer()).status).toBe(502);
+      expect(pinStore.get('42')?.preferredMachine).toBe(SELF);
+      expect(sent).toHaveLength(1);
+      expect(bearerCalls).toBe(0);
+      expect(requesterKicks).toEqual([]);
+    });
+
+    it('stops at a changed leader or revoked pairing without credential fallback', async () => {
+      holding = false;
+      expect(await transfer()).toMatchObject({ status: 409, body: { error: 'not-lease-holder' } });
+      holding = true;
+      active = false;
+      expect((await transfer()).body.error).toBe('unknown-sender');
+      expect(sent).toHaveLength(2);
+      expect(bearerCalls).toBe(0);
+      expect(pinStore.get('42')).toBeFalsy();
+    });
+  });
 
   it('kicks the destination carrier after a proxied holder proves the seat moved', async () => {
     const holderApp = express();
     holderApp.use(express.json());
+    holderApp.use(authMiddleware('test'));
     holderApp.post('/pool/transfer', (_req, res) => {
       res.json({ ok: true, seatMoved: true, topicId: '3550', targetMachine: SELF });
     });
     const holder = await listen(holderApp);
+    routeCtx.coordinator = { currentLeaseHolder: () => PEER };
+    routeCtx.machinePoolRegistry = { lastReportedVersion: () => '1.3.3300' };
     routeCtx.resolveRouterUrl = () => holder.url;
     try {
       const r = await api('/pool/transfer', {
@@ -256,8 +430,11 @@ describe('Pool placement + transfer routes (multi-machine robustness)', () => {
     const holderCtx = { ...routeCtx, topicPinStore: holderPinStore, resolveRouterUrl: () => null, topicOperatorStore: { getOperator: () => ({ uid: 'operator-2', platform: 'telegram' }) } };
     const holderApp = express();
     holderApp.use(express.json());
+    holderApp.use(authMiddleware('test'));
     holderApp.use(createRoutes(holderCtx));
     const holder = await listen(holderApp);
+    routeCtx.coordinator = { currentLeaseHolder: () => PEER };
+    routeCtx.machinePoolRegistry = { lastReportedVersion: () => '1.3.3300' };
     routeCtx.resolveRouterUrl = () => holder.url;
     try {
       const t = await api('/pool/transfer', { method: 'POST', body: JSON.stringify({ topic: 206, to: 'Laptop' }) });

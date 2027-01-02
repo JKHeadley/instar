@@ -29,7 +29,14 @@ import { meshFenceRefusesFrom } from './meshVerbFenceClass.js';
 
 export { createExactInstallHandler, observedRelease } from './meshExactInstall.js';
 
+export type HolderRequest =
+  | { operation: 'placement'; topic: string }
+  | { operation: 'transfer'; topic: string; to: string; confirm: boolean; confirmationChallenge?: string }
+  | { operation: 'bring-back'; conversation: string; confirm: boolean }
+  | { operation: 'unpin'; topic: string };
+
 export type MeshCommand =
+  | { type: 'holder-request'; request: HolderRequest }
   | { type: 'install-exact'; version: string }
   | import('./topicProfileTokenCheck.js').ProfileTokenCheckCommand
   | import('../intentAlignment/SourceKeyExchange.js').IntentSourceKeyCommand
@@ -925,6 +932,7 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'session-transcript-pull':
     case 'line-episodes-pull':
     case 'subscription-pool-pull':
+    case 'holder-request': // Active siblings only. The recipient must still hold the lease.
     case 'pool-route-get':
     // A registered sibling may request a cache cleanup. The recipient fixes the scope.
     case 'disk-steward-prune':
@@ -1099,7 +1107,7 @@ export class MeshRpcDispatcher {
     this.d = deps;
   }
 
-  async dispatch(env: MeshEnvelope): Promise<DispatchResult> {
+  async dispatch(env: MeshEnvelope, onHolderRequest?: (request: HolderRequest, sender: MachineId) => Promise<unknown>): Promise<DispatchResult> {
     const verified = verifyEnvelope(env, this.d.verify);
     if (!verified.ok) {
       this.d.onReject?.(env, verified.reason);
@@ -1122,6 +1130,10 @@ export class MeshRpcDispatcher {
     }
     // Accepted — burn the nonce so an immediate replay is caught.
     this.d.recordNonce(env.sender, env.nonce);
+    // Only the HTTP router owns the local pool handlers. Never pass it an unchecked envelope.
+    if (env.command.type === 'holder-request' && onHolderRequest) {
+      return { ok: true, result: await onHolderRequest(env.command.request, env.sender) };
+    }
     const handler = this.d.handlers[env.command.type];
     if (!handler) {
       return { ok: false, reason: 'no-handler', status: statusForReason('no-handler') };
