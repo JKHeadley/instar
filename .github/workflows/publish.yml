@@ -205,6 +205,11 @@ jobs:
             exit 1
           fi
 
+      - name: Require a known way to publish
+        run: bash scripts/npm-publish-way.sh ordinary
+        env:
+          INSTAR_NPM_TRUSTED_PUBLISHING: ${{ vars.INSTAR_NPM_TRUSTED_PUBLISHING }}
+
       - name: Install release dependencies (up to three attempts)
         shell: bash
         run: |
@@ -432,7 +437,9 @@ jobs:
         if: steps.guide-check.outputs.skip != 'true' && steps.tier-gate.outputs.skip != 'true'
         run: bash scripts/publish-npm-release.sh "${{ steps.package.outputs.file }}"
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # Only the way with the stored key gets it; see scripts/npm-publish-way.sh.
+          NODE_AUTH_TOKEN: ${{ (vars.INSTAR_NPM_TRUSTED_PUBLISHING == '' || vars.INSTAR_NPM_TRUSTED_PUBLISHING == 'candidate') && secrets.NPM_TOKEN || '' }}
+          INSTAR_NPM_TRUSTED_PUBLISHING: ${{ vars.INSTAR_NPM_TRUSTED_PUBLISHING }}
           INSTAR_NPM_RELEASE_TAG: fleet
           INSTAR_NPM_PUBLISH_HOLD_HINT: ${{ vars.INSTAR_NPM_PUBLISH_HOLD_HINT }}
 
@@ -741,10 +748,13 @@ jobs:
           printf 'tarball=%s\n' "$RUNNER_TEMP/candidate/instar-$version.tgz" >> "$GITHUB_OUTPUT"
       - name: Publish only the verified tarball under the fixed candidate tag
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # Only the way with the stored key gets it; see scripts/npm-publish-way.sh.
+          NODE_AUTH_TOKEN: ${{ vars.INSTAR_NPM_TRUSTED_PUBLISHING == '' && secrets.NPM_TOKEN || '' }}
+          INSTAR_NPM_TRUSTED_PUBLISHING: ${{ vars.INSTAR_NPM_TRUSTED_PUBLISHING }}
           TARBALL: ${{ steps.ready.outputs.tarball }}
         run: |
-          test -n "$NODE_AUTH_TOKEN"
+          way="$(bash scripts/npm-publish-way.sh candidate publish)"
+          if [ "$way" = key ]; then test -n "$NODE_AUTH_TOKEN"; fi
           version="$(basename "$TARBALL" .tgz)"
           version="${version#instar-}"
           # Up to three tries: an outside signing-log or registry error (TLOG_CREATE_ENTRY_ERROR, run 48787955868)

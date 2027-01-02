@@ -1,4 +1,5 @@
-test -n "$NODE_AUTH_TOKEN"
+way="$(bash scripts/npm-publish-way.sh candidate publish)"
+if [ "$way" = key ]; then test -n "$NODE_AUTH_TOKEN"; fi
 version="$(basename "$TARBALL" .tgz)"
 version="${version#instar-}"
 # Up to three tries: an outside signing-log or registry error (TLOG_CREATE_ENTRY_ERROR, run 48787955868)

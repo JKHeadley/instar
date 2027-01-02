@@ -184,8 +184,9 @@ describe('candidate dispatch in the official publish workflow', () => {
     const withToken = steps.filter((step) => /NPM_TOKEN|NODE_AUTH_TOKEN/.test(JSON.stringify(step)));
     assert.equal(withToken.length, 1);
     assert.ok(publish.steps.includes(withToken[0]));
-    assert.equal(withToken[0].env.NODE_AUTH_TOKEN, '${{ secrets.NPM_TOKEN }}');
-    assert.deepEqual(Object.keys(withToken[0].env).sort(), ['NODE_AUTH_TOKEN', 'TARBALL']);
+    // The key only while the variable is not set. What each value does is run in publish-job-npm-version.test.ts.
+    assert.equal(withToken[0].env.NODE_AUTH_TOKEN, "${{ vars.INSTAR_NPM_TRUSTED_PUBLISHING == '' && secrets.NPM_TOKEN || '' }}");
+    assert.deepEqual(Object.keys(withToken[0].env).sort(), ['INSTAR_NPM_TRUSTED_PUBLISHING', 'NODE_AUTH_TOKEN', 'TARBALL']);
     checkTokenStep(withToken[0].run);
   });
 

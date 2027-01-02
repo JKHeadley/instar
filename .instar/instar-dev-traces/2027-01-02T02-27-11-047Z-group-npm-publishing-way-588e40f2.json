@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-npm-publishing-way",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-02T02:27:11.047Z",
+  "artifactPath": "upgrades/side-effects/group-npm-publishing-way.md",
+  "artifactSha256": "65af3c66067ff509139b85bc410082228e9f906e4f3ddfb26256a032ad786b9c",
+  "coveredFiles": [
+    ".github/workflows/publish.yml",
+    "scripts/npm-publish-way.sh",
+    "scripts/publish-npm-release.sh",
+    "tests/fixtures/signed-candidate-publish-step.sh",
+    "tests/unit/publish-job-npm-version.test.ts",
+    "tests/unit/signed-candidate-release.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It changes the workflow that makes every release and decides which step gets the npm key. Identity and Security read the code.",
+  "eli16Path": "upgrades/side-effects/npm-publishing-way.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-npm-publishing-way.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5b62aeac113f9e49f821f8ff0b4e7959051e584d971b76302b1ee4d2129b4e28",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T02:27:11.406Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

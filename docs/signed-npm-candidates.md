@@ -8,7 +8,7 @@ The official npm workflow can publish an opt-in candidate at the exact protected
 2. Use the existing `npm-publish` environment and its protected-main branch policy. Dispatch the official `publish.yml` workflow from main with the one full SHA it will run against. Review the exact candidate and its intended use before dispatch. The environment adds no new human approval step.
 3. The existing GitHub-hosted native build uses the official release signer and normal release identity. The job checks the exact source, current stable tier and published base before reaching the signer. A candidate fails if the normal signing identity is unavailable.
 4. The package job builds that same source SHA, checks the packaged native assets and existing release certification, and assembles a candidate guide in its disposable checkout. The source package’s base version must equal npm’s current `latest` version during preparation and before publication.
-5. GitHub injects the existing npm Actions secret only into the candidate publish step. The job requests `id-token: write` for npm provenance. No new npm Trusted Publisher binding or credential change is needed.
+5. GitHub injects the existing npm Actions secret only into the candidate publish step, and only while candidates use the stored key (see "Publishing without a stored key"). The job requests `id-token: write` for npm provenance and for npm's own connection.
 
 A manual dispatch can reach the existing hosted native signing job for its one verified SHA. The stable publish job remains push-only. Candidate jobs have read-only repository permissions. They create no stable Git tag, consume no tracked release fragments and commit no version bump. Only the dedicated candidate step writes to npm, using a fixed tag and the previously verified tarball.
 
@@ -23,6 +23,41 @@ A recipient uses the evidence to obtain `instar@<exact-version>` and checks its 
 The offline workflow and provenance-policy checks are `tests/unit/signed-candidate-release.test.ts`, which runs in the unit lane.
 
 [npm provenance requirements](https://docs.npmjs.com/generating-provenance-statements/)
+
+## Publishing without a stored key
+
+npm can take a release from this workflow over a connection that npm calls a trusted publisher. No key is stored for it.
+One repository variable, `INSTAR_NPM_TRUSTED_PUBLISHING`, says which releases use it:
+
+| Value | Signed candidates | Ordinary releases |
+| --- | --- | --- |
+| not set | stored key | stored key |
+| `candidate` | connection | stored key |
+| `both` | connection | connection |
+
+Any other value stops the job with an error, and nothing is published. An ordinary release stops before it installs
+anything, a candidate directly before it would publish.
+
+A step that uses the connection is not given the key at all. This matters because npm says nothing when it refuses a
+connection: it goes on with whatever key it finds. Without one it asks for a login, the step fails, and nothing is
+published. On the way with the stored key npm also tries a connection first, if there is one. So only a release
+without the key proves the connection.
+
+npm shows afterwards which way a version took. `npm view instar@VERSION _npmUser.trustedPublisher.id` prints `github` for
+one that came over the connection, and nothing for one that came with a key.
+
+**The way back:** delete the variable, or set it to `candidate` when only ordinary releases fail. Then start a new run.
+A run that has already started may keep the old value. For this the stored key must still be valid, and the package
+setting that disallows tokens must stay off until the way with the key has been taken out.
+
+**Before the variable is set:**
+
+- The connection must exist at npm for this package and for the file `publish.yml`, and it must allow `npm publish`.
+- Candidates run in the environment `npm-publish`, ordinary releases in none. Prove the two one after the other, with
+  `candidate` first.
+- npm removes a new connection that has not published within two days, so make it when a release is about to follow.
+- Set the variable for the repository. A variable of the same name in the environment `npm-publish` would win for
+  candidates.
 
 ## An ordinary release before npm lists it
 
