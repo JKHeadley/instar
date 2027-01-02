@@ -37,6 +37,10 @@ export interface PendingInjectRecord {
   telegramTopicId?: number;
   /** Persisted session incarnation the Telegram bootstrap was prepared for. */
   telegramSessionId?: string;
+  /** A live inbound owns recovery until its first handoff, including a refused start. */
+  startupDelivery?: boolean;
+  /** The first launch died. Only the live retry may type, a later boot must tell the sender. */
+  retryPending?: boolean;
   /** Canonical durable delivery-ledger identity, including non-Telegram channels. */
   conversationId?: number;
   /** ISO timestamp the record was written (spawn time). */
@@ -120,6 +124,8 @@ export class PendingInjectStore {
         tmuxSession: entry.tmuxSession,
         initialMessage: entry.initialMessage,
         ...(entry.telegramTopicId !== undefined ? { telegramTopicId: entry.telegramTopicId } : {}),
+        ...(entry.retryPending ? { retryPending: true } : {}),
+        ...(entry.startupDelivery ? { startupDelivery: true } : {}),
         ...(entry.telegramSessionId ? { telegramSessionId: entry.telegramSessionId } : {}),
         ...(entry.conversationId !== undefined ? { conversationId: entry.conversationId } : {}),
         createdAt: entry.createdAt ?? new Date().toISOString(),
@@ -319,13 +325,14 @@ export class PendingInjectStore {
   }
 
   /** Read only the canonical file written by record(), including legacy schema rows. */
-  hasReplayablePendingInject(tmuxSession: string): boolean {
+  hasReplayablePendingInject(tmuxSession: string, startupOnly = false): boolean {
     let fd: number | undefined;
     try {
       fd = fs.openSync(this.fileFor(tmuxSession), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
       if (!fs.fstatSync(fd).isFile()) return false;
       const record = parsePendingInjectRecord(fs.readFileSync(fd, 'utf8'));
-      return record?.tmuxSession === tmuxSession && !record.doNotReplay && !record.tombstone;
+      return record?.tmuxSession === tmuxSession && !record.doNotReplay && !record.tombstone
+        && (!startupOnly || record.startupDelivery === true);
     } catch {
       // @silent-fallback-ok: no readable record means no pending inject was found. Pane readiness still gates delivery.
       return false;
@@ -370,6 +377,8 @@ export interface PendingInjectSweepDeps {
   redeliver(record: PendingInjectRecord): Promise<void>;
   /** Loud reporting for the cases recovery cannot fix on its own. */
   reportLoss(record: PendingInjectRecord, reason: string): void;
+  topicHistory?: (topic: number) => ReadonlyArray<{ timestamp: string }>;
+  interruptedRetry?: (topic: number, since: string) => Promise<void>;
   now?: () => number;
   /** Records older than this are expired (reported, not re-injected). Default 6h. */
   maxAgeMs?: number;
@@ -406,6 +415,33 @@ export async function sweepPendingInjects(
     const age = now() - Date.parse(record.createdAt);
     if (record.fold) {
       // Owned by its fold record (§9.3): the fold settles it, never this sweep.
+      continue;
+    }
+    const interrupted = (r: PendingInjectRecord) => r.retryPending
+      || (r.startupDelivery && !r.doNotReplay && !deps.sessionAlive(r.tmuxSession));
+    if (!record.tombstone && record.telegramTopicId !== undefined && interrupted(record)) {
+      const stillPending = () => store.list().records.some(r => r.tmuxSession === record.tmuxSession
+        && r.telegramSessionId === record.telegramSessionId && !r.tombstone && interrupted(r));
+      if (!stillPending()) continue;
+      try {
+        if (!Number.isFinite(age) || age > maxAgeMs) {
+          deps.reportLoss(record, 'interrupted startup expired');
+          store.clear(record.tmuxSession);
+          result.expired.push(record.tmuxSession);
+          continue;
+        }
+        if (deps.topicHistory?.(record.telegramTopicId).some(row => Date.parse(row.timestamp) > Date.parse(record.createdAt))) {
+          deps.reportLoss(record, 'conversation continued after interrupted startup');
+        } else {
+          if (!deps.interruptedRetry) throw new Error('No delivery notice channel');
+          await deps.interruptedRetry(record.telegramTopicId, record.createdAt);
+        }
+        if (stillPending()) store.clear(record.tmuxSession);
+        result.deadSession.push(record.tmuxSession);
+      } catch {
+        deps.reportLoss(record, 'interrupted retry notice failed');
+        result.failed.push(record.tmuxSession);
+      }
       continue;
     }
     if (record.tombstone || record.doNotReplay) {
