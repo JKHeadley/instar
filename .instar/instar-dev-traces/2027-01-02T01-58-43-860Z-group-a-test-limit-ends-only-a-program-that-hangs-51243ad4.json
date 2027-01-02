@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-a-test-limit-ends-only-a-program-that-hangs",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-02T01:58:43.860Z",
+  "artifactPath": "upgrades/side-effects/group-a-test-limit-ends-only-a-program-that-hangs.md",
+  "artifactSha256": "161310ffdc90240295b00eb5403079bc3948aaac48dee7036ca2a4adf19096be",
+  "coveredFiles": [
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts",
+    "tests/helpers/loadScale.ts",
+    "tests/unit/dangerous-command-guard-command-context.test.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts",
+    "tests/unit/dangerous-command-guard-force-with-lease.test.ts",
+    "tests/unit/locked-proof-watch-end.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test files and one test helper, no product code; a revert undoes it completely.",
+  "eli16Path": "upgrades/side-effects/a-test-limit-ends-only-a-program-that-hangs.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-test-limit-ends-only-a-program-that-hangs.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2f457d88a97367ce1d0e924625004106f8346dda6eb69d62b0504f8b7cf0394b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T01:58:44.138Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "none. No restart, repeat, notice or message is added to the product. The repeat in the test ends after three attempts"
+  }
+}

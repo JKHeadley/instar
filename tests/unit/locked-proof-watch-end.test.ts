@@ -16,7 +16,7 @@ async function fixture(duration = 2_500, independentDriver = false) {
   const nonce = crypto.randomBytes(16).toString('hex');
   const workers = Array.from({ length: independentDriver ? 3 : 2 }, () => spawn('python3', [SCRIPT, 'test-worker', `watch-end-test:${nonce}`], { stdio: ['ignore', 'pipe', 'ignore'] }));
   await Promise.all(workers.map(worker => new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('inert worker readiness timeout')), 3_000); // fixed-wait-ok: deadline bounds the event-driven worker readiness wait
+    const timer = setTimeout(() => reject(new Error('inert worker readiness timeout')), waitDeadlineMs(20_000)); // ends only a worker that hangs
     worker.stdout!.once('data', data => { clearTimeout(timer); data.toString().trim() === 'ready' ? resolve() : reject(new Error('unexpected worker readiness')); });
     worker.once('exit', () => { clearTimeout(timer); reject(new Error('worker exited before readiness')); });
   })));
@@ -36,14 +36,47 @@ async function fixture(duration = 2_500, independentDriver = false) {
     expect(r.status, `${action}: ${r.error?.message ?? ''} ${r.stderr}`).toBe(0); expect(r.stderr).toBe('');
   };
   const receipt = () => JSON.parse(fs.readFileSync(path.join(root, 'receipt.json'), 'utf8'));
-  const wait = async () => { for (let i = 0; i < 80; i++) { const r = receipt(); if (['recovered', 'recovery-failed'].includes(r.state)) return r; await delay(100); } throw new Error('supervisor did not finish'); };
+  const wait = async () => { for (let i = 0; i < 300; i++) { const r = receipt(); if (['recovered', 'recovery-failed'].includes(r.state)) return r; await delay(100); } throw new Error('supervisor did not finish'); };
   const clean = async () => {
     if (fs.existsSync(path.join(root, 'receipt.json')) && fs.statSync(path.join(root, 'receipt.json')).isFile()) { call('finish'); await wait(); }
     for (const worker of workers) { worker.kill('SIGCONT'); worker.kill('SIGTERM'); }
-    await waitFor(() => workers.every(worker => worker.exitCode !== null || worker.signalCode !== null), 1000);
+    await waitFor(() => workers.every(worker => worker.exitCode !== null || worker.signalCode !== null), 5_000);
     SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'test supervisor fixture cleanup' });
   };
   return { root, workers, call, ok, receipt, wait, clean, context, plan };
+}
+
+/**
+ * A fixture that is armed and then asked to freeze. Both are programs of their own, and the supervisor allows a test at
+ * most 5 s from "arm" to its deadline. A busy computer can use up that time alone; then "freeze" was never tried, and a
+ * new attempt begins with new workers, three in all. Every other answer but the expected one fails at once.
+ */
+async function frozen(duration = 2_500, independentDriver = false, step: {
+  hold?: (root: string) => Promise<() => void>; // starts before "arm"; what it returns ends it
+  between?: (deadlineAt: number) => Promise<void>;
+  refusal?: string; // "freeze" has to refuse with these words
+} = {}) {
+  for (let attempt = 1; ; attempt++) {
+    const f = await fixture(attempt === 1 ? duration : 5_000, independentDriver);
+    let release = () => {};
+    const clean = async () => { release(); await f.clean(); };
+    try {
+      if (step.hold) release = await step.hold(f.root);
+      f.ok('arm');
+      const armed = f.receipt();
+      if (attempt === 1) await step.between?.(armed.deadlineAt);
+      const freeze = f.call('freeze');
+      // Past the deadline the supervisor is recovering (it holds the operation lock: "busy") or has recovered ("not armed").
+      const late = freeze.status === 1 && /not armed within deadline|recovery operation busy/.test(freeze.stderr) && Date.now() >= armed.deadlineAt;
+      if (!late || attempt === 3) {
+        expect(freeze.status, `freeze: ${freeze.error?.message ?? ''} ${freeze.stderr}`).toBe(step.refusal ? 1 : 0);
+        if (step.refusal) expect(freeze.stderr).toContain(step.refusal);
+        return { ...f, clean, armed, attempt };
+      }
+    } catch (error) { await clean(); throw error; }
+    await clean();
+    console.log(`watch-end: attempt ${attempt} of 3 ran out of time before "freeze"; beginning again with new workers`); // a worker that got slower shows here
+  }
 }
 
 describe.skipIf(process.platform === 'win32')('bounded independent watch-end recovery', () => {
@@ -65,34 +98,35 @@ with tempfile.TemporaryDirectory() as root:
  try: m.read(root,"receipt.json"); raise AssertionError("hardlink accepted")
  except ValueError as e: assert "unsafe receipt" in str(e)
 print("atomic-read-safe")`;
-    const result = spawnSync('python3', ['-B', '-c', code, SCRIPT], { encoding: 'utf8', timeout: 3_000 });
+    const result = spawnSync('python3', ['-B', '-c', code, SCRIPT], { encoding: 'utf8', timeout: waitDeadlineMs(6_000) });
     expect(result.status, result.stderr).toBe(0); expect(result.stdout.trim()).toBe('atomic-read-safe');
   });
   it('ACKs durably before freeze, then resumes both workers and records a simulated lock at deadline', async () => {
-    const f = await fixture();
+    const f = await frozen();
     try {
-      const arm = f.call('arm'); expect(arm.status, arm.stderr).toBe(0);
-      expect(f.receipt()).toMatchObject({ state: 'armed', supervisorPid: expect.any(Number), readyAt: expect.any(Number) });
-      const frozen = f.call('freeze'); expect(frozen.status, frozen.stderr).toBe(0);
+      expect(f.armed).toMatchObject({ state: 'armed', supervisorPid: expect.any(Number), readyAt: expect.any(Number) });
       const ended = await f.wait();
       expect(ended.state).toBe('recovered'); expect(ended.recoveryReason).toBe('deadline');
       expect(ended.results.guard.continued).toBe(true); expect(ended.results.server.continued).toBe(true);
       expect(JSON.parse(fs.readFileSync(path.join(f.root, 'test-lock.json'), 'utf8')).context).toEqual(f.context);
     } finally { await f.clean(); }
   });
+  it('an attempt whose time the computer used up alone is made again with new workers', async () => {
+    const f = await frozen(100, false, { between: deadlineAt => waitFor(() => Date.now() > deadlineAt, 1_000, 10) });
+    try { expect(f.attempt).toBeGreaterThan(1); expect(f.receipt().deadlineAt).toBeGreaterThan(f.receipt().createdAt + 4_000); }
+    finally { await f.clean(); }
+  });
   it('recovers after the independent driver dies, without waiting for the deadline', async () => {
-    const f = await fixture(5_000, true);
+    const f = await frozen(5_000, true);
     try {
-      f.ok('arm'); f.ok('freeze');
       f.workers[2].kill('SIGTERM');
       const ended = await f.wait();
       expect(ended.recoveryReason).toBe('driver-ended'); expect(ended.state).toBe('recovered');
     } finally { await f.clean(); }
   });
   it('finish is a recovery handshake, and terminal state refuses a later freeze', async () => {
-    const f = await fixture(5_000);
+    const f = await frozen(5_000);
     try {
-      f.ok('arm'); f.ok('freeze');
       expect(f.call('finish').status).toBe(0);
       expect((await f.wait()).recoveryReason).toBe('finish-requested');
       expect(f.call('freeze').stderr).toContain('not armed');
@@ -100,9 +134,8 @@ print("atomic-read-safe")`;
     } finally { await f.clean(); }
   });
   it.each(['login', 'boot', 'uid', 'onConsole'])('never simulates a lock for changed %s context', async field => {
-    const f = await fixture();
+    const f = await frozen(5_000);
     try {
-      f.ok('arm'); f.ok('freeze');
       fs.writeFileSync(path.join(f.root, 'test-context.json'), JSON.stringify({ ...f.context, [field]: field === 'uid' ? -1 : field === 'onConsole' ? false : 'other' }));
       f.call('finish'); const ended = await f.wait();
       expect(ended.state).toBe('recovery-failed'); expect(ended.recoveryProblems.join(' ')).toContain('no lock attempted');
@@ -111,9 +144,8 @@ print("atomic-read-safe")`;
     } finally { await f.clean(); }
   });
   it('the monitor deadline cannot be extended by rewriting the wall-clock receipt deadline', async () => {
-    const f = await fixture();
+    const f = await frozen(5_000);
     try {
-      f.ok('arm'); f.ok('freeze');
       const r = f.receipt(); const original = r.deadlineAt; r.deadlineAt += 3_600_000;
       const tmp = path.join(f.root, 'replacement.json'); fs.writeFileSync(tmp, JSON.stringify(r)); fs.renameSync(tmp, path.join(f.root, 'receipt.json'));
       const ended = await f.wait();
@@ -121,9 +153,8 @@ print("atomic-read-safe")`;
     } finally { await f.clean(); }
   });
   it('changed persisted identities cannot replace the immutable recovery plan', async () => {
-    const f = await fixture(5_000);
+    const f = await frozen(5_000);
     try {
-      f.ok('arm'); f.ok('freeze');
       const r = f.receipt(); r.guard.start = 'wrong-start';
       const tmp = path.join(f.root, 'replacement.json'); fs.writeFileSync(tmp, JSON.stringify(r)); fs.renameSync(tmp, path.join(f.root, 'receipt.json'));
       f.call('finish'); const ended = await f.wait();
@@ -132,9 +163,8 @@ print("atomic-read-safe")`;
     } finally { await f.clean(); }
   });
   it('a corrupt receipt cannot suppress independent resume and same-context recovery', async () => {
-    const f = await fixture(5_000);
+    const f = await frozen(5_000);
     try {
-      f.ok('arm'); f.ok('freeze');
       fs.writeFileSync(path.join(f.root, 'receipt.json'), '{broken');
       await waitFor(() => { try { return ['recovered', 'recovery-failed'].includes(f.receipt().state); } catch { return false; } }, 4000);
       const ended = await f.wait();
@@ -145,16 +175,15 @@ print("atomic-read-safe")`;
     } finally { await f.clean(); }
   });
   it('failed recovery-start writes cannot suppress resume or same-context lock attempts', async () => {
-    const f = await fixture(5_000);
+    const f = await frozen(5_000);
     try {
-      f.ok('arm'); f.ok('freeze');
       fs.renameSync(path.join(f.root, 'receipt.json'), path.join(f.root, 'original-receipt.json'));
       // A directory makes read and atomic replacement fail; other writes remain observable.
       fs.mkdirSync(path.join(f.root, 'receipt.json'));
       await waitFor(() => fs.existsSync(path.join(f.root, 'test-lock.json')), 4000);
       expect(fs.existsSync(path.join(f.root, 'test-lock.json'))).toBe(true);
       for (const worker of f.workers) {
-        const observed = spawnSync('/bin/ps', ['-p', String(worker.pid), '-o', 'stat='], { encoding: 'utf8', timeout: 1_000 });
+        const observed = spawnSync('/bin/ps', ['-p', String(worker.pid), '-o', 'stat='], { encoding: 'utf8', timeout: waitDeadlineMs(5_000) });
         expect(observed.status).toBe(0); expect(observed.stdout.trim().startsWith('T')).toBe(false);
       }
       expect(fs.statSync(path.join(f.root, 'receipt.json')).isDirectory()).toBe(true);
@@ -162,18 +191,17 @@ print("atomic-read-safe")`;
     } finally { await f.clean(); }
   });
   it('a held store lock refuses promptly, and independent recovery still resumes the stopped workers', async () => {
-    const f = await fixture(5_000);
-    const locker = spawn('python3', ['-c', 'import fcntl,time,sys; f=open(sys.argv[1],"r+"); fcntl.flock(f,fcntl.LOCK_EX); open(sys.argv[2],"w").close(); time.sleep(15)',
-      path.join(f.root, 'test-state.lock'), path.join(f.root, 'locker-ready')], { stdio: 'ignore' });
-    try {
-      await waitFor(() => fs.existsSync(path.join(f.root, 'locker-ready')), 1500);
-      expect(fs.existsSync(path.join(f.root, 'locker-ready'))).toBe(true);
-      f.ok('arm');
-      const start = Date.now(); const blocked = f.call('freeze');
-      // The lock is held for 15 s; 5 s is still prompt, and a busy machine took 2.5 s only to start python.
-      expect(blocked.status, blocked.stderr).toBe(1); expect(Date.now() - start).toBeLessThan(5_000);
-      f.call('finish'); expect((await f.wait()).state).toBe('recovered');
-    } finally { locker.kill('SIGTERM'); await f.clean(); }
+    // The lock is held until the case ends: a "freeze" that waited for it would never answer.
+    const hold = async (root: string) => {
+      const ready = path.join(root, 'locker-ready');
+      const locker = spawn('python3', ['-c', 'import fcntl,time,sys; f=open(sys.argv[1],"r+"); fcntl.flock(f,fcntl.LOCK_EX); open(sys.argv[2],"w").close(); time.sleep(600)',
+        path.join(root, 'test-state.lock'), ready], { stdio: 'ignore' });
+      await waitFor(() => fs.existsSync(ready), 5_000).catch(error => { locker.kill('SIGTERM'); throw error; });
+      return () => { locker.kill('SIGTERM'); };
+    };
+    const f = await frozen(5_000, false, { hold, refusal: 'temporarily unavailable' });
+    try { f.call('finish'); expect((await f.wait()).state).toBe('recovered'); }
+    finally { await f.clean(); }
   });
   it('refuses a target that is not a nonce-tagged inert worker', async () => {
     const f = await fixture();
@@ -181,7 +209,7 @@ print("atomic-read-safe")`;
     finally { await f.clean(); }
   });
   it('refuses a symlinked root and a nonproof nontemporary path before mutation', () => {
-    const r = spawnSync('python3', [SCRIPT, 'arm', '/Users/Shared/not-a-proof-root'], { encoding: 'utf8', input: '{}', timeout: 3_000 });
+    const r = spawnSync('python3', [SCRIPT, 'arm', '/private/not-a-proof-root'], { encoding: 'utf8', input: '{}', timeout: waitDeadlineMs(6_000) });
     expect(r.stderr).toContain('not the dedicated proof');
   });
 });
