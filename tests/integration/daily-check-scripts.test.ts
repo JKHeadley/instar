@@ -107,6 +107,11 @@ it('delivers only the server digest to the configured test sink and stays quiet 
     fs.writeFileSync(config, JSON.stringify({ monitoring: { ropeHealth: { digestTopicId: 321 } } }));
     await run();
     const expected = '321 ' + digest;
+    const relay = path.join(state, 'scripts/telegram-reply.sh');
+    const delivers = fs.readFileSync(relay, 'utf8');
+    fs.writeFileSync(relay, 'cat > /dev/null\nexit 2\n'); // nobody knows whether it arrived
+    expect(await run()).toBe('JOB_RESULT ok The daily connection report may not have arrived. It is not sent again.');
+    fs.writeFileSync(relay, delivers);
     for (const bad of ['A. B. C. D.', 'At 192.0.2.9', 'At example.invalid', 'At user@example.invalid']) {
       digest = bad;
       await expect(run()).rejects.toThrow();

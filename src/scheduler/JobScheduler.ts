@@ -152,6 +152,12 @@ export interface JobFailureOwnerNotifier {
   send: (session: string, subject: string, body: string) => Promise<boolean>;
 }
 
+/** A reply script said that its message may have arrived, or that the server still delivers it. Running the job again
+ * would send it a second time. */
+function mayStillArrive(output: string): boolean {
+  return /^(?:AMBIGUOUS(?::| \(HTTP )|HELD — not delivered yet)/m.test(output);
+}
+
 /** The reason a run gave for skipping its work, as the job state keeps it. */
 function storedSkipReason(reason: string | null): string | undefined {
   const text = reason ? scrubForStore(reason).text : '';
@@ -2315,7 +2321,7 @@ export class JobScheduler {
       if (cutByStop) { this.releaseClaim(job.slug, 'failure'); return; }
       void this.alertOnConsecutiveFailures(job, consecutiveFailures, noticeCause);
       this.releaseClaim(job.slug, 'failure');
-      this.scheduleRetry(job.slug, 'error');
+      if (!mayStillArrive(rawOutput)) this.scheduleRetry(job.slug, 'error');
     });
   }
 
@@ -3138,7 +3144,7 @@ export class JobScheduler {
       void this.alertOnConsecutiveFailures(job, consecutiveFailures, errorMsg);
       this.releaseClaim(slug, 'failure');
       // An untrusted script cannot be fixed by a retry; the alert is the path.
-      if (parsed.reasonCode !== 'script-untrusted' && historyRecorded) this.scheduleRetry(slug, 'error');
+      if (parsed.reasonCode !== 'script-untrusted' && historyRecorded && !mayStillArrive(scrubbed)) this.scheduleRetry(slug, 'error');
     }
 
     if (!historyRecorded) {
@@ -4159,8 +4165,11 @@ export class JobScheduler {
     // Send to the job's dedicated topic if available, otherwise fall back to generic messenger
     if (this.telegram && (job.topicId || notifyMode === 'on-alert')) {
       const sent = await this.deliverJobReport(job, summary);
-      // A lazy topic that could not be created leaves the generic messenger, as before.
-      if (!sent.ok && !job.topicId && this.messenger) {
+      // Unknown: the messenger would bring the same report a second time. A lazy topic that could not be created
+      // leaves the generic messenger, as before.
+      if (sent.unknown !== undefined) {
+        void this.tellReportUnconfirmed(job, sent.unknown);
+      } else if (!sent.ok && !job.topicId && this.messenger) {
         try { await this.messenger.send({ userId: 'system', content: summary }); } catch (err) { console.error(`[scheduler] Failed to send job notification: ${err}`); } // @silent-fallback-ok — logged; the generic messenger is itself the last fallback for this report
       }
     } else if (this.messenger) {
@@ -4179,9 +4188,9 @@ export class JobScheduler {
    * Carries a job report to the job's topic: lazy topic creation for an on-alert job's first report, and a topic
    * deleted under it is recreated once. Shared by the ordinary report path and the email fallback
    * (docs/specs/backup-email-sending.md), so both reach the person the same way. `ok` only on Telegram's own
-   * acknowledgment.
+   * acknowledgment; `unknown` (the operation, if it has one) when nobody knows whether it arrived.
    */
-  async deliverJobReport(job: JobDefinition, text: string): Promise<{ ok: boolean; messageId?: string | number }> {
+  async deliverJobReport(job: JobDefinition, text: string): Promise<{ ok: boolean; messageId?: string | number; unknown?: string | null }> {
     if (!this.telegram) return { ok: false };
     // Its own topic is made only where there is no shared alerts topic.
     let topicId = this.reportTopic(job);
@@ -4211,7 +4220,7 @@ export class JobScheduler {
       console.error(`[scheduler] Failed to send to job topic ${topicId}: ${err}`);
       // The original outbox retains custody, including uncertain acceptance.
       // A different topic would create a new operation outside that custody.
-      if (err instanceof TelegramOriginHoldError) return { ok: false };
+      if (err instanceof TelegramOriginHoldError) return { ok: false, ...(err.outcome === 'outcome-unknown' ? { unknown: err.operationId } : {}) };
       // Topic may have been deleted — try to recreate
       try {
         const newTopic = await this.telegram.findOrCreateForumTopic(
@@ -4226,6 +4235,28 @@ export class JobScheduler {
         console.error(`[scheduler] Failed to recreate topic for ${job.slug}: ${recreateErr}`);
         return { ok: false }; // @silent-fallback-ok — logged; the caller sees not-ok (an email row stays falling-back and retries)
       }
+    }
+  }
+
+  /** Nobody knows whether this report arrived, and the scan of unresolved replies covers sessions only. The job's own
+   * session is asked to look; the report is never sent again from here. */
+  private async tellReportUnconfirmed(job: JobDefinition, operationId: string | null): Promise<void> {
+    try {
+      this.state.appendEvent({ type: 'job_report_unconfirmed', summary: `Nobody knows whether a report of ${job.slug} arrived`,
+        timestamp: new Date().toISOString(), metadata: { slug: job.slug, operationId } });
+      const notifier = this.failureOwnerNotifier;
+      if (!notifier) return;
+      const body = `Nobody knows whether the last report of the scheduled job "${job.name}" (${job.slug}) reached its conversation: the connection ended without an answer. `
+        + `Do not send it again. ${operationId ? `In half an hour, ask GET /telegram/origins/operations/${operationId}/outcome what became of it` : 'Look in the conversation whether it is there'}. `
+        + 'If it did not arrive, put what still matters into the next report.';
+      for (const session of new Set([jobOwnerSession(job), notifier.fallbackSession()])) {
+        // @silent-fallback-ok — the next session is tried; the event above keeps the finding.
+        if (session && await notifier.send(session, `Unknown whether a job report arrived: ${job.slug}`, body).catch(() => false)) return;
+      }
+      console.warn(`[scheduler] No session could be told that a report of "${job.slug}" may not have arrived.`);
+    } catch (error) {
+      // @silent-fallback-ok — logged; telling a session must never break the completion of a job.
+      console.error(`[scheduler] Could not record the unconfirmed report of ${job.slug}:`, error);
     }
   }
 
