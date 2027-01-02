@@ -20,7 +20,7 @@ import {
   LANES, actionLabel, readBoard, readMyBoard, notStartedTag, headline, pickupLine, behindLine, machineWords, isOff, cardRow, cardActions, phoneOnlyLine, nativeCardRequest, phoneOutcome, PHONE_WORDS, tapBody, tapCovers, pinExplain,
   cardSourceLink, cardProjectLink, refusalWords, donePageFrom, cardFromQuery, cardsInQuery, donePaging, evidenceByItem, linkLines, principalWords,
   byWords, approvalWords, tapWords, capacityWords, whenWords, POLICIES, SETTING_FIELDS, settingValue, settingsPatch, policyPinExplain,
-  damagedCardLink, cardBrief, CHECK_LOOK, statusChip, waitingWords, tileAsk, neutralProjectAnswer, closesProject, closeWords, closedByYes, yesOutcome, YES_CLOSE, rankActions, chatLines, messagesPathOf,
+  damagedCardLink, cardBrief, CHECK_LOOK, statusChip, waitingWords, tileAsk, neutralProjectAnswer, closesProject, closeWords, closedByYes, yesOutcome, YES_CLOSE, questionAfterApproval, rankActions, chatLines, messagesPathOf,
   OUTWARD_WORDS, ASK_KIND_WORDS, ASK_KIND_MAX, askKindOf, stopAskingLine, askAgainLine, CLOSE_WORDS, CLOSE_TITLES, CLOSE_NOTE_MAX, closeoutLine, turnOf, coversWords, chiefOfStaffCard, CHIEF_OF_STAFF_WORDS,
 } from './work-model.js';
 
@@ -279,7 +279,6 @@ function myBoardSection(s, refresh) {
   return el('section', { class: 'list-section work-lane work-mine', id: `sec-mine-${s.reason}`, 'data-reason': s.reason }, head, body);
 }
 
-// Approval can be the primary action while the card also has a question.
 function questionLine(card, ranked, ask, title) {
   const text = card.question?.text;
   if (!text || text === ask || text === title) return null;
@@ -289,8 +288,11 @@ function questionLine(card, ranked, ask, title) {
   return el('p', { class: 'wc-ask', text });
 }
 
-function approvalWithQuestion(ranked) {
-  return ranked.primary?.action === 'approve' && ranked.secondary.some(a => a.action === 'answer');
+// The question of a card that still waits for its approval stands under Approve, which comes first. A card that only
+// the phone approves has no Approve here, so it gets no such line.
+function questionNext(card, ranked, ask, title) {
+  const text = ranked.primary?.action !== 'approve' ? '' : questionAfterApproval(card, [ask, title].includes(card.question?.text));
+  return text ? el('p', { class: 'need-sub work-question-next', text }) : null;
 }
 
 // A tile: its status, the title, one line saying what it asks, how long it has waited, and one main button.
@@ -317,11 +319,11 @@ function cardRowNode(card, refresh, lead, { tagNotStarted = false } = {}) {
     r.notes.map((t) => el('p', { class: 'need-sub work-note', text: t })),
     phoneOnlyLine(card) ? el('p', { class: 'need-sub work-phone-only', text: phoneOnlyLine(card) }) : null,
     card.status === 'done' ? null : questionLine(card, ranked, ask, r.main),
-    approvalWithQuestion(ranked) ? el('button', { type: 'button', class: 'link-btn work-open-answer', text: 'Open card to answer', onclick: () => openCard(card, refresh) }) : null,
     el('div', { class: 'wc-tile-foot' },
       since ? el('span', { class: 'wc-since', text: since }) : el('span', { class: 'wc-since' }),
       neutralProjectAnswer(card) || closesProject(card) || yesOutcome(card) ? el('button', { class: 'btn-quiet btn-inline', type: 'button', text: 'Open card', onclick: () => openCard(card, refresh) }) :
       ranked.primary ? actionsNode(card, [ranked.primary], status, refresh, { primaryFilled: true }) : null),
+    questionNext(card, ranked, ask, r.main),
     status);
 }
 
@@ -713,9 +715,7 @@ function openCard(card, refresh) {
   const neutral = neutralProjectAnswer(card);
   // Its buttons say it all, and a finished one needs no answer: no sentence about how to reply.
   const plain = closesProject(card) || closedByYes(card) || outcome;
-  const split = approvalWithQuestion(ranked);
   const actions = [ranked.primary && { ...ranked.primary, tone: 'primary' }, ...ranked.secondary].filter(Boolean);
-  const approval = a => a.action === 'approve' || a.action === 'approve-kind';
   // Questions are in journal order. The board does not identify the reader as the person who answered.
   // While a question is open, its buttons would stand under the old answer: then Details alone keeps it.
   const asked = Array.isArray(card.questions) ? card.questions : [];
@@ -732,10 +732,9 @@ function openCard(card, refresh) {
     hasAnswer && !outcome && recorded.text !== brief.ask && recorded.text !== card.title
       ? el('p', { class: 'wc-ask', text: recorded.text }) : null,
     hasAnswer ? el('p', { class: 'wc-ask', text: `Answered: ${recorded.answer}` }) : null,
-    split ? actionsNode(card, actions.filter(approval), status, refresh) : null,
     questionLine(card, ranked, brief.ask, card.title),
-    actionsNode(card, split ? actions.filter(a => a.action === 'answer') : actions, status, refresh),
-    split ? actionsNode(card, actions.filter(a => !approval(a) && a.action !== 'answer'), status, refresh) : null,
+    actionsNode(card, actions, status, refresh),
+    questionNext(card, ranked, brief.ask, card.title),
     stopAskingLine(card) ? el('p', { class: 'need-sub', text: stopAskingLine(card) }) : null,
     ranked.quiet.length ? actionsNode(card, ranked.quiet, status, refresh, { quiet: true }) : null,
     status);

@@ -134,6 +134,13 @@ describe('which buttons each status offers', () => {
     expect(words?.text).toContain('Turning it back on comes in a later update');
     expect(words?.text).not.toContain('approval on your phone');
   });
+  it('a card that waits for its approval offers no answer yet, so an answer can never stand beside Approve', () => {
+    const question = { id: 'rq1', text: 'Which year?', options: ['1', '2'] };
+    for (const status of ['needs-approval', 'not-started']) {
+      expect(acts(card({ status, question }), { inSheet: true })[0]).toBe('approve');
+      expect(acts(card({ status, question }), { inSheet: true })).not.toContain('answer');
+    }
+  });
   it('a question open on a held card can still be answered', () => {
     expect(acts(card({ status: 'held', holds: ['rh1'], question: { id: 'rq1', text: 'Which?' } }))).toEqual(['unhold', 'answer', 'archive']);
   });
