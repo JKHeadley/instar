@@ -13,9 +13,9 @@ How the 1.x registry and the 2.0 purpose and rule book compare, rule by rule. A 
 | 2.0 rule rows | 123 (numbers 1 to 123, each once, with instar-2 #189, #190, #191 and #192, and #200) |
 | Purpose rules | 19, labelled Rule (Rule 5 is labelled Value, so it is not counted); 14 Values |
 
-Map result: **55 aligned, 41 differs, 17 1.x-only**, plus 25 rule rows 2.0-only and 13 purpose rules 2.0-only (6 partial).
+Map result: **54 aligned, 42 differs, 17 1.x-only**, plus 25 rule rows 2.0-only and 13 purpose rules 2.0-only (6 partial).
 
-Of the differs rows: 7 `CONFLICT`, 10 `CONFLICT?` (a conflict on one reading, unsure), 15 `1x-extra`, 3 `2.0-extra`, 2 `both-extra`, 4 `minor`.
+Of the differs rows: 7 `CONFLICT`, 10 `CONFLICT?` (a conflict on one reading, unsure), 16 `1x-extra`, 3 `2.0-extra`, 2 `both-extra`, 4 `minor`.
 
 ### Against the #2323 claim
 
@@ -92,7 +92,7 @@ Also #2323 itself (2026-10-23) is the header naming 2.0 as master. No purpose-do
 | 5 | Documentation IS Being | 5 | aligned | — | — | — |
 | 6 | Deferral = Deletion | 6 | aligned | — | — | — |
 | 7 | Archiving May Never Mean Deleting | 7 | differs | CONFLICT? | 1.x permits deletion on operator request or lawful erasure and scopes the rule to memory; R7 states no exception. 2.0 part 14 mentions lawful capture removal, so the gap may be wording only. Unsure. | 1.x: "one the operator explicitly requests, and one a lawful erasure obligation requires"<br>2.0: "may never delete what the agent knows" |
-| 8 | Close the Loop | 8 | aligned | — | — | — |
+| 8 | Close the Loop | 8 (62) | differs | 1x-extra | The two named clauses, "Nothing counts until it's been seen working" and "No problem without an owner", are 1.x only until the matching change to rules 8 and 62 lands in 2.0. | 1.x: "until someone who didn't build it has seen it do its job for the person it's meant for"<br>2.0: "re-surfaced on a schedule until deliberately closed" |
 | 9 | Observation Needs Structure | 9 | aligned | — | — | — |
 | 10 | Intelligence Infers, Keywords Only Guard | 10 | aligned | — | — | — |
 | 11 | Recall Over Our Own Material Is by Meaning, Not by Word-Match | 11 | differs | 1x-extra | Reporting label and no-misadvertising duty are 1.x only. | 1.x: "a negative must be reported as no-literal-match"<br>2.0: "A keyword miss is not evidence something isn't there." |
