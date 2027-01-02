@@ -903,12 +903,6 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Observability only: no prompt text, model, timeout, verdict or routeActionClaim input changes. The captured message is the claim-scrub-v1 output already sent to the model; it lives only in the machine-local contextFull (stripped from contextRedacted, never served by GET /judgment-provenance, excluded from the cross-machine allowlist) under the existing 14-day retention. Rows the 64 KB clamp truncates, or whose rebuilt sha differs, are marked not replay-eligible. Off on the fleet, where rows stay byte-identical.',
   },
   {
-    name: 'classReviewStateSync',
-    configPath: 'multiMachine.stateSync.classReview.enabled',
-    description: 'Unified correction ClassReview lifecycle reach across the agent machine pool.',
-    justification: 'Ships dryRun:true: dev agents exercise record serialization and merge decisions without applying peer state. Replicates only scrubbed closed-enum lifecycle fields and observations, never raw correction learning; no external egress beyond the operator-owned encrypted mesh.',
-  },
-  {
     name: 'a2aBackupRoutes',
     configPath: 'threadline.backupRoutes.enabled',
     description: 'A2A backup routes: a relay fall-through after a local POST carries the same id, the local thread and a resend mark; a fingerprint-addressed send goes to a same-machine agent whose live health shows that fingerprint and a connected relay.',

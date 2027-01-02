@@ -73,6 +73,11 @@ export function resolveStateSyncStores(
       out[store] = flags as { enabled?: boolean } & Record<string, unknown>;
       continue;
     }
+    // The generic emitter and reader only inspect enabled. A saved review preview must not copy records.
+    if (store === 'classReview') {
+      out[store] = { ...flags, enabled: (flags.enabled ?? true) && flags.dryRun !== true };
+      continue;
+    }
     out[store] = { ...flags, enabled: resolveDevAgentGate(flags.enabled, config) };
   }
   return out;

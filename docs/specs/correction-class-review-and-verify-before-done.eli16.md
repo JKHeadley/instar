@@ -57,6 +57,9 @@ loop dogfoods itself.
 
 ## What ships, and how carefully
 
+Paired computers of one agent share the status of existing reviews by default. A copy cannot approve a change.
+The setting `multiMachine.stateSync.classReview.enabled: false` keeps sharing off. Creating reviews and checking claims have separate switches.
+
 Both start **off for the wider fleet and on only for the development agent, in dry-run
 first** — meaning they *log what they would do* without doing it, so we can watch them be
 right (or wrong) before they touch anything real. Nothing here can block a message or
