@@ -42,7 +42,7 @@ afterAll(() => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/mobile-native-signed-records.test.ts' });
 });
 
-async function setup() {
+async function setup(over: { quotedReplies?: (parts: boolean) => boolean } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'msigned-'));
   dirs.push(dir);
   await new MachineIdentityManager(dir).generateIdentity({ name: 'test machine' });
@@ -83,7 +83,7 @@ async function setup() {
   app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));
   app.use(authMiddleware(() => 'tok-1', 'echo', undefined, deviceAuthenticator(pairing)));
   app.use(createRoutes(ctx));
-  app.use(createMobileConversationRouter({ config: config as never, pairing, service: svc, machineId: () => 'm1', credentialNotice: (i) => ctx.appCredentialNotice?.(i) }));
+  app.use(createMobileConversationRouter({ config: config as never, pairing, service: svc, machineId: () => 'm1', credentialNotice: (i) => ctx.appCredentialNotice?.(i), ...over }));
   app.use(createMobilePairingRouter(pairing, deps, ctx));
   // The inbound core stand-in (installed after createRoutes, which installs the real one): it
   // writes the Telegram history row with the eventId the route hands it, as logInboundMessage does.
@@ -240,6 +240,138 @@ describe('signed records — native conversations', () => {
     expect(revRow.revokedAt).toBe(e.pairing.devices.get(e.deviceId)!.revokedAt);
     const hist = await request(e.app).get(`/mobile/chat/app/${key}/messages`).set('Authorization', 'Bearer tok-1').set('X-Instar-AgentId', 'echo');
     expect(hist.body.messages[0].originVerified).toBe('verified');
+  });
+});
+
+describe('signed records — an answer to one message', () => {
+  async function answered(text = 'Yes, that one', over: Parameters<typeof setup>[0] = {}) {
+    const e = await setup(over);
+    const key = (await signed(e, 'POST', '/mobile/conversations', { title: 'Garden', requestId: rid() })).body.conversationKey as string;
+    const first = (await signed(e, 'POST', `/mobile/chat/app/${key}`, { text: 'Which tree do we plant?', requestId: rid() })).body as { eventId: string; messageId: string };
+    const second = (await signed(e, 'POST', `/mobile/chat/app/${key}`, { text: 'And where?', requestId: rid() })).body as { eventId: string; messageId: string };
+    const body = { text, requestId: rid(), replyTo: { eventId: first.eventId } };
+    const reply = () => signed(e, 'POST', `/mobile/chat/app/${key}/reply`, body);
+    const history = async () => (await signed(e, 'GET', `/mobile/chat/app/${key}/messages`)).body.messages as Array<Record<string, unknown>>;
+    return { e, key, first, second, body, reply, history };
+  }
+  const rewrite = (e: Env, change: (line: string) => string): void => {
+    const file = allFiles(path.join(e.dir, 'app-conversations')).find((f) => f.endsWith('.jsonl') && fs.readFileSync(f, 'utf8').includes('Which tree do we plant?'))!;
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').map(change).join('\n'));
+    e.svc.store.rebuildIndex();
+  };
+
+  it('keeps the link, shows the answered message everywhere, and a repeat is sent once and bound to it', async () => {
+    const { e, key, first, second, body, reply, history } = await answered();
+    const sent = await reply();
+    expect(sent.status).toBe(200);
+    // The session is told which message; the person's own words stay exactly what they typed.
+    expect(e.dispatched.at(-1)).toMatchObject({ text: 'Yes, that one', originVerdict: 'verified', replyTo: { eventId: first.eventId, messageId: first.messageId } });
+    const shown = { state: 'available', eventId: first.eventId, messageId: first.messageId, preview: 'Which tree do we plant?', senderName: e.svc.ownerName() };
+    const row = (await history()).at(-1)!;
+    expect(row).toMatchObject({ text: 'Yes, that one', originVerified: 'verified', reply: shown });
+    const sync = (await signed(e, 'GET', `/mobile/chat/app/${key}/events`)).body.events.find((x: { eventId: string }) => x.eventId === sent.body.eventId);
+    expect(sync.reply).toEqual(row.reply);
+    expect(sync.replyTo).toBeUndefined();
+    const fresh = await signed(e, 'GET', `/mobile/chat/app/${key}/reply-previews?eventId=${sent.body.eventId}&eventId=${second.eventId}`);
+    expect(fresh.body).toEqual({ conversationKey: key, messages: [{ eventId: sent.body.eventId, reply: row.reply }] });
+    const before = e.dispatched.length;
+    expect((await reply()).body).toMatchObject({ eventId: sent.body.eventId, deliveryState: 'delivered' });
+    const other = await signed(e, 'POST', `/mobile/chat/app/${key}/reply`, { ...body, replyTo: { eventId: second.eventId } });
+    expect(other.status).toBe(409);
+    expect(e.dispatched).toHaveLength(before);
+  });
+
+  it('refuses a link it cannot keep and never sends the text without it', async () => {
+    const { e, key, body, history } = await answered();
+    const before = e.dispatched.length;
+    const send = async (where: string, change: Record<string, unknown>) => (await signed(e, 'POST', `/mobile/chat/app/${key}${where}`, { ...body, requestId: rid(), ...change }));
+    expect(await send('', {})).toMatchObject({ status: 400, body: { error: 'invalid-reply-reference' } });
+    for (const replyTo of [undefined, null, 'x', {}, { eventId: 7 }, { ...body.replyTo, text: 'made up' }]) expect((await send('/reply', { replyTo })).status).toBe(400);
+    expect(await send('/reply', { replyTo: { eventId: 'evt-nowhere' } })).toMatchObject({ status: 409, body: { error: 'reply-source-unavailable' } });
+    expect(e.dispatched).toHaveLength(before);
+    expect(await history()).toHaveLength(2);
+  });
+
+  it('is offered only while every machine that answers keeps the link', async () => {
+    let known = false, parts = false;
+    const { e, key, body, reply } = await answered(undefined, { quotedReplies: (part) => known && (parts || !part) });
+    const offered = async () => (await signed(e, 'GET', '/mobile/conversations')).body.conversations.find((c: { platform: string }) => c.platform === 'app').messageActions;
+    expect(await offered()).toBeUndefined();
+    expect((await reply()).status).toBe(503);
+    known = true;
+    expect(await offered()).toEqual({ reply: true });
+    expect((await reply()).status).toBe(200);
+    // One of them would drop which part is meant: the whole message can be answered, a part cannot.
+    const part = () => signed(e, 'POST', `/mobile/chat/app/${key}/reply`, { ...body, requestId: rid(), replyTo: { ...body.replyTo, range: { start: 6, length: 4 } } });
+    expect((await part()).status).toBe(503);
+    parts = true;
+    expect(await offered()).toEqual({ reply: true, replyPart: true });
+    expect((await part()).status).toBe(200);
+  });
+
+  it('a changed, dropped or added link reads "failed" and shows no other message', async () => {
+    for (const change of ['changed', 'dropped', 'added'] as const) {
+      const { e, first, second, reply, history } = await answered();
+      const sent = await reply();
+      expect(sent.status, change).toBe(200);
+      rewrite(e, (line) => {
+        if (!line.trim()) return line;
+        const ev = JSON.parse(line) as Record<string, unknown> & { replyTo?: { eventId: string; messageId: string } };
+        if (ev.eventId === sent.body.eventId && change === 'changed') ev.replyTo = { ...ev.replyTo!, eventId: second.eventId, messageId: second.messageId };
+        else if (ev.eventId === sent.body.eventId && change === 'dropped') delete ev.replyTo; // what a machine from before this change stores
+        else if (ev.eventId === second.eventId && change === 'added') ev.replyTo = { conversationKey: String(ev.conversationKey), eventId: first.eventId, messageId: first.messageId };
+        return JSON.stringify(ev);
+      });
+      const row = (await history()).find((m) => m.eventId === (change === 'added' ? second.eventId : sent.body.eventId))!;
+      expect(row.originVerified, change).toBe('failed');
+      expect(row.reply, change).toEqual(change === 'dropped' ? undefined : { state: 'unavailable' });
+    }
+  });
+
+  it('an answer to a part shows only those words, cut from the stored message; a place that does not fit shows all of it', async () => {
+    const { e, key, first, body, history } = await answered();
+    const send = async (range: unknown) => signed(e, 'POST', `/mobile/chat/app/${key}/reply`, { ...body, requestId: rid(), replyTo: { eventId: first.eventId, range } });
+    const range = { start: 6, length: 4 }; // "Which tree do we plant?"
+    const sent = await send(range);
+    expect(e.dispatched.at(-1)).toMatchObject({ text: 'Yes, that one', replyTo: { eventId: first.eventId, range } });
+    expect((await history()).at(-1)).toMatchObject({ originVerified: 'verified', reply: { state: 'available', preview: 'tree', range } });
+    for (const tooFar of [{ start: 6, length: 400 }, { start: 90, length: 1 }]) {
+      expect((await send(tooFar)).status).toBe(200);
+      const row = (await history()).at(-1)!;
+      expect(row).toMatchObject({ originVerified: 'verified', reply: { preview: 'Which tree do we plant?' } });
+      expect(row.reply).not.toHaveProperty('range');
+    }
+    const before = e.dispatched.length;
+    for (const bad of [null, 'tree', {}, { start: -1, length: 2 }, { start: 0, length: 0 }, { start: 1.5, length: 2 }, { ...range, text: 'tree' }]) expect((await send(bad)).status, JSON.stringify(bad)).toBe(400);
+    expect(e.dispatched).toHaveLength(before);
+    // Another place, or none, is not what was signed.
+    for (const change of ['moved', 'dropped'] as const) {
+      rewrite(e, (line) => {
+        if (!line.trim()) return line;
+        const ev = JSON.parse(line) as { eventId?: string; replyTo?: { range?: unknown } };
+        if (ev.eventId === sent.body.eventId) { if (change === 'moved') ev.replyTo!.range = { start: 0, length: 5 }; else delete ev.replyTo!.range; }
+        return JSON.stringify(ev);
+      });
+      expect((await history()).find((m) => m.eventId === sent.body.eventId), change).toMatchObject({ originVerified: 'failed', reply: { state: 'unavailable' } });
+    }
+  });
+
+  it('a masked answer shows the link as not proven', async () => {
+    const token = `tlinv1:${crypto.randomBytes(12).toString('base64url')}.${crypto.randomBytes(12).toString('base64url')}`;
+    const { reply, history } = await answered(`that one, with ${token}`);
+    expect((await reply()).body.redacted).toBe(true);
+    expect((await history()).at(-1)).toMatchObject({ originVerified: 'redacted', reply: { state: 'available', verified: false } });
+  });
+
+  it('an exact stop sent as an answer stops, whatever it points at', async () => {
+    const { e, key, history } = await answered();
+    const before = e.dispatched.length;
+    const stop = await signed(e, 'POST', `/mobile/chat/app/${key}/reply`, { text: 'stop', requestId: rid(), replyTo: { eventId: 'evt-nowhere' } });
+    expect(stop).toMatchObject({ status: 200, body: { outcome: 'sentinel-kill', deliveryState: 'intercepted' } });
+    expect(e.dispatched).toHaveLength(before);
+    const row = (await history()).at(-1)!;
+    expect(row).toMatchObject({ text: 'stop', originVerified: 'verified' });
+    expect(row.reply).toBeUndefined();
   });
 });
 

@@ -17,7 +17,7 @@ export function replyPreview(raw) {
   if (raw?.state === 'unavailable') return { state: 'unavailable' };
   const eventId = exactId(raw?.eventId);
   if (raw?.state !== 'available' || !eventId || typeof raw.preview !== 'string') return null;
-  return { state: 'available', eventId, preview: raw.preview, senderName: typeof raw.senderName === 'string' ? raw.senderName : '' };
+  return { state: 'available', eventId, preview: raw.preview, senderName: typeof raw.senderName === 'string' ? raw.senderName : '', ...(raw.verified === false ? { unproven: true } : {}) };
 }
 
 export function reactionState(data, eventId) {

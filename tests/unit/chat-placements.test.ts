@@ -4,6 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { ChatPlacements, parsePlacementRows, type ChatPlacementsServer, type PlacementResult } from '../../src/core/ChatPlacements.js';
+import { machinesWithoutPlacements, machinesWithoutQuotedReplies } from '../../src/server/chatPlacementServer.js';
 import { buildBindingPut, buildChatGroupPut, chatGroupMembers, chiefOfStaffRecordStoreSchema, foldChatGroups, foldTreeState, parseChatGroup, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 
@@ -16,6 +17,18 @@ function emit(entries: UnionEntry[], physical: number, build: (hlc: HlcTimestamp
 }
 
 /** Machines that each hold their own records and see the others' once `sync` ran. */
+describe('what a machine that answers must know first', () => {
+  it('names an older one, passes over one that is away, and does not know while nothing is known about the others', () => {
+    const machine = (machineId: string, seamlessnessFlags: object, online = true) => ({ machineId, online, nickname: `${machineId} computer`, seamlessnessFlags }) as never;
+    const pool = [machine('here', {}), machine('attic', { chatPlacements: true }), machine('shed', { quotedReplies: true }), machine('barn', {}, false)];
+    expect(machinesWithoutQuotedReplies(pool, 'here')).toEqual(['attic computer']);
+    expect(machinesWithoutPlacements(pool, 'here')).toEqual(['shed computer']);
+    expect(machinesWithoutQuotedReplies(pool, 'here', true)).toEqual(['attic computer', 'shed computer']);
+    expect(machinesWithoutQuotedReplies(null, 'here')).toBeNull();
+    expect(machinesWithoutQuotedReplies(null, null)).toEqual([]);
+  });
+});
+
 describe('ChatPlacements', () => {
   const PROJECT = 'telegram:42', ROOT = 'telegram:9';
   let clock = 1_800_000_000_000;

@@ -3331,7 +3331,7 @@ describe('signed message actions', () => {
   const DEST = '87654321-4321-4321-8321-abcdefabcdef';
   const sourcePath = `/mobile/chat/app/${UUID}`;
 
-  async function actionsPage(actionFields: Record<string, unknown>, handler: Parameters<typeof boot>[0], messageFields = {}) {
+  async function actionsPage(actionFields: Record<string, unknown>, handler: Parameters<typeof boot>[0], messageFields = {}, later: Record<string, unknown>[] = []) {
     const idb = fakeIndexedDB();
     const bd = await import('../../dashboard/console/browser-device.js');
     const { keyPair, publicKey } = await bd.generateDeviceKey();
@@ -3343,7 +3343,7 @@ describe('signed message actions', () => {
         { id: DEST, platform: 'app', title: 'Notes', messageActions: { forward: { custodianMachineId: 'm1' } } },
       ] } };
       if (c.url.startsWith(sourcePath + '/messages')) return { status: 200, body: { conversationKey: UUID, messages: [
-        { eventId: 'e1', messageId: 'msg-1', role: 'agent', text: 'Original text', at: new Date().toISOString(), ...messageFields },
+        { eventId: 'e1', messageId: 'msg-1', role: 'agent', text: 'Original text', at: new Date().toISOString(), ...messageFields }, ...later,
       ] } };
       if (c.url.startsWith(sourcePath + '/events')) return { status: 200, body: { events: [], cursor: 'c1' } };
       return handler(c);
@@ -3368,23 +3368,69 @@ describe('signed message actions', () => {
     expect(calls.some(c => /\/(reply|reactions|forward)(\?|$)/.test(c.url))).toBe(false);
   });
 
-  // Decision A for PR 3881 (Dashboard, 2026-11-27): quoted sends are not carried by the durable
-  // outbox yet, so even with the reply capability on, a quoted send keeps the draft and sends nothing.
-  // Quoted sends return with the outbox replyTo work alongside PR 3818.
-  it('keeps a quoted reply draft and sends nothing while quoted sends wait for the durable outbox', async () => {
-    const { doc, menu, click } = await actionsPage({ reply: true });
-    menu();
-    click('Reply');
-    expect(doc.body.textContent).toContain('Replying to: Original text');
+  it('answers only the marked words, and the whole message when nothing is marked', async () => {
+    const { doc, menu, click } = await actionsPage({ reply: true, replyPart: true }, c => c.url !== sourcePath + '/reply' ? undefined
+      : { status: 200, body: { eventId: 'e2', messageId: 'msg-2', deliveryState: 'delivered' } });
     const input = doc.querySelector('textarea.chat-compose') as HTMLTextAreaElement;
-    input.value = 'Keep this reply';
-    input.dispatchEvent(new dom.window.Event('input'));
-    click('Send');
-    await vi.waitFor(() => expect(doc.body.textContent).toContain('Quoted reply is unavailable. You can keep your draft or remove the quote.'));
-    expect(input.value).toBe('Keep this reply');
-    expect(doc.body.textContent).toContain('Replying to: Original text');
-    expect(calls.some(c => c.url === sourcePath + '/reply')).toBe(false);
-    expect(calls.some(c => c.method === 'POST' && c.url === sourcePath)).toBe(false);
+    const targets = () => calls.filter(c => c.method === 'POST' && c.url === sourcePath + '/reply').map(c => JSON.parse(c.body!).replyTo);
+    const answer = async (from: number, to: number, button: string, quoted: string) => {
+      menu();
+      click('Reply to a part');
+      const field = doc.querySelector('textarea.chat-part-text') as HTMLTextAreaElement;
+      expect(field.value).toBe('Original text');
+      field.setSelectionRange(from, to);
+      field.dispatchEvent(new dom.window.Event('select'));
+      click(button);
+      expect(doc.body.textContent).toContain(`Replying to: ${quoted}`);
+      const before = targets().length;
+      input.value = 'Yes, that one';
+      input.dispatchEvent(new dom.window.Event('input'));
+      click('Send');
+      await vi.waitFor(() => expect(targets()).toHaveLength(before + 1));
+      await vi.waitFor(() => expect(input.value).toBe(''));
+    };
+    await answer(8, 13, 'Reply to marked words', 'text'); // the blank before it is not meant
+    await answer(0, 0, 'Reply to whole message', 'Original text');
+    expect(targets()).toEqual([{ eventId: 'e1', range: { start: 9, length: 4 } }, { eventId: 'e1' }]);
+    // A mark that cuts a visible character at either end asks for the whole message, as the server would quote it.
+    const { markedPart } = await import('../../dashboard/console/chat-message-actions.js');
+    const signs = 'ok \u{1F44D}\u{1F3FF} \u{1F1FA}\u{1F1F8} cafe\u0301 end';
+    for (const [from, to] of [[3, 5], [5, 7], [8, 10], [10, 12], [13, 17], [17, 22]]) expect(markedPart(signs, from, to), `${from}-${to}`).toBeNull();
+    for (const [from, to] of [[3, 7], [8, 12], [13, 18]]) expect(markedPart(signs, from, to)).toEqual({ start: from, length: to - from });
+  });
+
+  it('sends an answer with its message, once, and offers the text back when that message is gone', async () => {
+    let gone = false;
+    const { doc, menu, click, publicKey } = await actionsPage({ reply: true }, c => c.url !== sourcePath + '/reply' ? undefined
+      : gone ? { status: 409, body: { error: 'reply-source-unavailable', detail: 'The message you’re replying to isn’t available. Your text wasn’t sent.' } }
+        : { status: 200, body: { eventId: 'e2', messageId: 'msg-2', deliveryState: 'delivered' } });
+    const input = doc.querySelector('textarea.chat-compose') as HTMLTextAreaElement;
+    const answer = (text: string) => {
+      menu();
+      click('Reply');
+      expect(doc.body.textContent).toContain('Replying to: Original text');
+      input.value = text;
+      input.dispatchEvent(new dom.window.Event('input'));
+      click('Send');
+    };
+    const sent = () => calls.filter(c => c.method === 'POST' && c.url.startsWith(sourcePath) && !c.url.endsWith('/read'));
+    answer('Yes, that one');
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].url).toBe(sourcePath + '/reply');
+    expect(JSON.parse(sent()[0].body!)).toMatchObject({ text: 'Yes, that one', replyTo: { eventId: 'e1' } });
+    expect(verifySigned(sent()[0], publicKey).ok).toBe(true);
+    await vi.waitFor(() => expect(input.value).toBe(''));
+    expect(doc.body.textContent).not.toContain('Replying to:');
+    gone = true;
+    answer('And this one');
+    await vi.waitFor(() => expect(doc.body.textContent).toContain('The message you’re replying to isn’t available. Your text wasn’t sent.'));
+    expect(sent().map(c => c.url)).toEqual([sourcePath + '/reply', sourcePath + '/reply']);
+    // The way on stands under the message itself: the text goes back without the dead quote, then the saved copy goes.
+    click('Edit without the quote');
+    expect(input.value).toBe('And this one');
+    expect(doc.body.textContent).not.toContain('Replying to:');
+    await vi.waitFor(() => expect(doc.body.textContent).not.toContain('Edit without the quote'));
+    expect(input.value).toBe('And this one');
   });
 
   it('renders a history quote only after a fresh exact read confirms the preview', async () => {
@@ -3396,6 +3442,79 @@ describe('signed message actions', () => {
     await vi.waitFor(() => expect(doc.querySelector('blockquote')?.textContent).toBe('Current preview'));
     expect(doc.body.textContent).not.toContain('Stale history preview');
     expect(verifySigned(calls.find(c => c.url.includes('/reply-previews'))!, publicKey).ok).toBe(true);
+  });
+
+  it('asks before the text of a refused answer replaces another chosen quote, and then sends it without any', async () => {
+    const { doc, menu, click } = await actionsPage({ reply: true }, c => c.url === sourcePath + '/reply' ? { status: 409, body: { error: 'reply-source-unavailable', detail: 'Made-up refusal.' } }
+      : c.url === sourcePath && c.method === 'POST' ? { status: 200, body: { eventId: 'e3', messageId: 'msg-3', deliveryState: 'delivered' } } : undefined,
+    {}, [{ eventId: 'e2', messageId: 'msg-2', role: 'agent', text: 'Second text', at: new Date(Date.now() + 1000).toISOString() }]);
+    const input = doc.querySelector('textarea.chat-compose') as HTMLTextAreaElement;
+    menu(); click('Reply');
+    input.value = 'And this one';
+    input.dispatchEvent(new dom.window.Event('input'));
+    click('Send');
+    await vi.waitFor(() => expect(doc.body.textContent).toContain('Edit without the quote'));
+    const second = [...doc.querySelectorAll('.chat-bubble')].find(b => b.textContent!.includes('Second text'))!;
+    (second.querySelector('button[aria-label="Message options"]') as HTMLButtonElement).click();
+    click('Reply');
+    click('Edit without the quote');
+    click('Keep current draft');
+    expect(input.value).toBe('');
+    expect(doc.body.textContent).toContain('Replying to: Second text');
+    click('Edit without the quote');
+    click('Use saved text');
+    expect(input.value).toBe('And this one');
+    expect(doc.body.textContent).not.toContain('Replying to:');
+    calls.length = 0;
+    click('Send');
+    const posts = () => calls.filter(c => c.method === 'POST' && c.url.startsWith(sourcePath) && !c.url.endsWith('/read'));
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0].url).toBe(sourcePath);
+    expect(JSON.parse(posts()[0].body!)).not.toHaveProperty('replyTo');
+  });
+
+  it.each(['withdrawn', 'unreadable'])('takes the oldest of 51 quotes away while the chat stays open, when it is %s', async (how) => {
+    const start = Date.now() - 60_000;
+    const link = (i: number) => ({ reply: { state: 'available', eventId: `original-${i}`, preview: 'Stale' } });
+    let after = false;
+    const { doc } = await actionsPage({ reply: true }, c => {
+      if (!c.url.startsWith(sourcePath + '/reply-previews?')) return undefined;
+      const ids = new URLSearchParams(c.url.split('?')[1]).getAll('eventId');
+      expect(ids.length).toBeLessThanOrEqual(50);
+      if (after && how === 'unreadable') throw new Error('made-up lost read');
+      return { status: 200, body: { conversationKey: UUID, messages: ids.filter(id => !(after && id === 'e1'))
+        .map(id => ({ eventId: id, reply: { state: 'available', eventId: 'o-' + id, preview: `Quote of ${id}.` } })) } };
+    }, { at: new Date(start).toISOString(), ...link(1) }, Array.from({ length: 50 }, (_, i) => ({ eventId: `e${i + 2}`, messageId: `msg-${i + 2}`, role: 'agent', text: `Answer ${i + 2}`,
+      at: new Date(start + (i + 1) * 1000).toISOString(), ...link(i + 2) })));
+    const quotes = () => [...doc.querySelectorAll('blockquote')].map(q => q.textContent);
+    for (let i = 0; i < 10 && !quotes().includes('Quote of e1.'); i++) await flush(10_000);
+    expect(quotes()).toHaveLength(51);
+    after = true;
+    for (let i = 0; i < 12 && quotes().includes('Quote of e1.'); i++) await flush(10_000);
+    expect(quotes()).not.toContain('Quote of e1.');
+    if (how === 'withdrawn') expect(quotes()).toContain('Quote of e51.');
+  });
+
+  it('shows a quote as loading until it was asked for, and as unavailable when that fails', async () => {
+    let answer = () => {};
+    const { doc } = await actionsPage({ reply: true }, c => c.url === sourcePath + '/reply-previews?eventId=e1'
+      ? new Promise(resolve => { answer = () => resolve({ status: 500, body: { error: 'made-up' } }); }) : undefined,
+    { reply: { state: 'available', eventId: 'original', preview: 'Stale' } });
+    await vi.waitFor(() => expect(doc.body.textContent).toContain('Loading the quoted message…'));
+    answer();
+    await vi.waitFor(() => expect(doc.body.textContent).toContain('Original message unavailable'));
+    expect(doc.body.textContent).not.toContain('Loading the quoted message…');
+  });
+
+  it.each([false, undefined])('says beside a quote after a refresh when it is not proven which message was meant (verified %s)', async (verified) => {
+    const reply = { state: 'available', eventId: 'original', preview: 'Current preview', ...(verified === false ? { verified } : {}) };
+    const { doc } = await actionsPage({ reply: true }, c =>
+      c.url === sourcePath + '/reply-previews?eventId=e1' ? { status: 200, body: { conversationKey: UUID, messages: [{ eventId: 'e1', reply }] } } : undefined,
+    { reply });
+    await vi.waitFor(() => expect(doc.querySelector('blockquote')?.textContent).toBe('Current preview'));
+    const note = 'This quote couldn’t be confirmed.';
+    if (verified === false) expect(doc.body.textContent).toContain(note);
+    else expect(doc.body.textContent).not.toContain(note);
   });
 
   it('reads the current reaction and signs a revision-bound change', async () => {
