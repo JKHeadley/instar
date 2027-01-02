@@ -133,7 +133,10 @@ describe('SafeGitExecutor.sourceTreeReadOk', () => {
     expect(SOURCE_TREE_READ_TIER_VERBS.has('ls-files')).toBe(true);
     expect(SOURCE_TREE_READ_TIER_VERBS.has('check-ignore')).toBe(true);
     // Bounded — adding to this set requires a spec edit + side-effects review.
-    expect(SOURCE_TREE_READ_TIER_VERBS.size).toBeLessThanOrEqual(14);
+    expect(SOURCE_TREE_READ_TIER_VERBS.has('for-each-ref')).toBe(true);
+    expect(SOURCE_TREE_READ_TIER_VERBS.has('rev-list')).toBe(true);
+    expect(SOURCE_TREE_READ_TIER_VERBS.has('bundle')).toBe(false);
+    expect(SOURCE_TREE_READ_TIER_VERBS.size).toBeLessThanOrEqual(16);
   });
 
   it('readSync path honors sourceTreeReadOk — diff on a source tree passes', () => {

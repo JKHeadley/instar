@@ -1,0 +1,167 @@
+{
+  "ts": "2027-01-02T03:29:48.093Z",
+  "slug": "group-unpushed-work-in-nightly-copy",
+  "headCommit": "6830cb6c7b292169633f8ba8f08b99ced047f149",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SafeGitExecutor.ts matches SafeGitExecutor (destructive-git funnel)"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 562,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-no-direct-destructive.js",
+      "src/commands/server.ts",
+      "src/core/BackupManager.ts",
+      "src/core/BackupSecondCopy.ts",
+      "src/core/SafeGitExecutor.ts",
+      "src/core/backupUnpushed.ts",
+      "src/core/jobFilesForBackup.ts",
+      "src/data/awareness/no-data-loss.md",
+      "src/messaging/outbound-credential-guard.ts"
+    ],
+    "addedLines": 550,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dec7c4afbc012beb95ea19598c11a8a604b383f52e5f210f140e635ca22c12b1",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more folder in an existing pack, read only from the repositories. No setting and no timer, and reverting the commit brings back the old pack.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T03-29-25-857Z-group-unpushed-work-in-nightly-copy-e5247977.json",
+      "hash": "013fec57641ab1f3169dd15be811d2b878f5bcf4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-unpushed-work-in-nightly-copy.md",
+      "hash": "7e030f86d702909508323b2789152b3b34b3e1e5",
+      "stagedHash": "7e030f86d702909508323b2789152b3b34b3e1e5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 223
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 491
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 158
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 55
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 221
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 185
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 185
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 110
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2354
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-no-direct-destructive.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "21aab42799c312fbd4b22d0509cdb9a87633792b",
+        "stagedBlob": "bc87ae0c26b67f333489e916113f7de6f0616fb0"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "f7a3ba3ca86a8629559901dde95fc6cfe13554df",
+        "stagedBlob": "8c6f9b54695b658cfbf0224651565f061afdf85a"
+      },
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "45fc250f67fd76faa7ba7c653c18eb0fdf85993d",
+        "stagedBlob": "0037a3c99b745320f95fd0269fafc4f59a2f1c1d"
+      },
+      {
+        "path": "src/core/BackupSecondCopy.ts",
+        "added": 15,
+        "deleted": 7,
+        "baseBlob": "206efcc175192ea4fd3828a9496eb0ad2006b555",
+        "stagedBlob": "cf345cb4d14cb1b6824df024c9c4582913e77985"
+      },
+      {
+        "path": "src/core/SafeGitExecutor.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "49029060b044b8c27505835b78b0415275b0119a",
+        "stagedBlob": "d1c14cc0168a6ef9a5f312dbe9fab90d29881c2a"
+      },
+      {
+        "path": "src/core/backupUnpushed.ts",
+        "added": 507,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e2d3313a5055e1d0c389a1028150c7243f8ae3a5"
+      },
+      {
+        "path": "src/core/jobFilesForBackup.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "ee51f607bd38a3dc08b6b7a4d700bf6a22ea07a3",
+        "stagedBlob": "b9e7cbe6f7566e3f75d5c5a6dc2e37fd30959845"
+      },
+      {
+        "path": "src/data/awareness/no-data-loss.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "bdd9c87266f950b02b7ccc36130e22ccb69ccd4e",
+        "stagedBlob": "3e17dddeef4c2f6c785f0a66f50d23beee3e67cc"
+      },
+      {
+        "path": "src/messaging/outbound-credential-guard.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "6dcc19282d54c61025b4c9f472b19ba669f6bfab",
+        "stagedBlob": "41d159e94de37478bbab36dbbf70cd132e90471b"
+      }
+    ]
+  }
+}

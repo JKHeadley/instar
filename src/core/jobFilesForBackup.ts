@@ -19,6 +19,11 @@ const MAX_FILE_BYTES = 1_000_000;
 const MAX_TOTAL_BYTES = 20_000_000;
 const NOT_NEEDED = /^(?:__pycache__|node_modules)$|\.pyc$|\.bak|\.new$|candidate|\.log$/i;
 const KEY_FILE = /^\.env|\.(?:pem|key)$/i;
+export const excludedBackupName = (name: string): boolean => NOT_NEEDED.test(name) || KEY_FILE.test(name);
+export const isKeyFile = (name: string): boolean => KEY_FILE.test(name);
+/** A name and every name it can be a spare copy of: `a-new.key.bak` gives itself, `a` and `a-new.key`. */
+export const spareCopyNames = (name: string): string[] => [name,
+  ...[...name.matchAll(/[._-](?:bak|new|log)|candidate/gi)].map((m) => name.slice(0, m.index).replace(/[._-]+$/, '')).filter(Boolean)];
 const PROGRAM = /[^\s"'`()<>|;&=,]{1,300}\.(?:sh|py|mjs|cjs|js|ts|rb|pl|ps1|swift)\b/g;
 
 export interface JobFilePlan {

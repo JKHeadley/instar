@@ -264,7 +264,7 @@ export const NEVER_BACKUP_PATH_SEGMENTS: readonly string[] = Object.freeze([
  * and per restored file in restoreSnapshot (a pre-fix snapshot must not
  * re-import excluded state). llm-decision-quality-meter spec §5.3 / ACT-1201.
  */
-function isDeniedForBackup(relPath: string): boolean {
+export function isDeniedForBackup(relPath: string): boolean {
   if (path.isAbsolute(relPath) || relPath.split(/[\\/]/).includes('..')) return true;
   const normalized = path.normalize(relPath);
   if (BLOCKED_FILES.has(path.basename(normalized)) || BLOCKED_FILES.has(relPath)) return true;

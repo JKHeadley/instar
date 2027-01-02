@@ -746,7 +746,7 @@ const DESTRUCTIVE_GIT_VERBS = [
   'clean', 'clone', 'commit', 'fetch', 'gc', 'init', 'merge',
   'mv', 'pull', 'push', 'rebase', 'reset', 'restore', 'revert',
   'rm', 'stash', 'submodule', 'switch', 'tag', 'update-ref',
-  'worktree', 'prune', 'notes', 'replace', 'filter-branch',
+  'worktree', 'prune', 'notes', 'replace', 'filter-branch', 'bundle',
   // Object-database writers (EVO-029): classified write in SafeGitExecutor.
   'merge-tree', 'commit-tree', 'write-tree',
 ];

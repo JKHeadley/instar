@@ -32,6 +32,22 @@ Same-machine snapshots don't survive losing the machine. Without GitHub, an agen
 
 On the machine that holds the copy, `POST /backups/copies/<machine>/<snapshot>/open` checks the copy again and puts it among that machine's own snapshots. `POST /backups/<snapshot>/restore` then restores it as always: it replaces that machine's own files with the lost one's, after a safety snapshot of them. The answer names what was never in the copy: the settings file and the names of the stored secrets. They have to be given again or come from the shared secrets of the other machine.
 
+### Recovering work that was never pushed
+
+The newest three checked copies per sender live under `<stateDir>/state/machine-local/backup-copies/<sender>/<snapshot>.tgz`. Open one as above. Before restoring anything else, read `<stateDir>/backups/<snapshot>/unpushed/index.json`. In a separate clone that has all the commits listed under `requiresFromRemote`, run `git bundle verify /path/to/0.bundle` and then `git fetch /path/to/0.bundle refs/heads/main:refs/heads/recovered`, substituting the listed bundle and branch and choosing a fresh destination name. An empty repository works for a bundle with no prerequisites. Detached tips have recovery branch names. For a tracked edit, check out that work copy's recorded base in a clean worktree and run `git apply /path/to/0-0.patch`. The sheet records names and sizes of eligible untracked files only. Their contents cannot be restored.
+
+A saved edit is the net change against the last commit. A version that was staged and then changed again is not in it; the sheet counts that work copy as left out. A branch checked out in a work copy outside the allowed folders stays out with that copy. An older branch that no work copy points to any more cannot be told from the rest, and commits that a kept branch also reaches stay part of its history.
+
+With the local registry enabled, the worker checks healthy repositories owned on this machine in the agent home and explicitly declared roots. It reads local branch and remote tracking tips with `for-each-ref` and walks local history with `rev-list`. Both are classified reads permitted on the source checkout. The guarded bundle write runs only in a temporary repository. No fetch or push takes place. Draft refs stay out.
+
+Each branch or detached tip must have a complete checked history back to remote tracking commits or its roots. A shallow point in the local history or on a required base rules that branch out. A shared bad commit rules out every branch needing it. Other branches can still travel together in one bundle. The largest bundles stay out first when the total would exceed 200 MB.
+
+The worker checks the full content of each Git object, including intermediate messages and changes, plus deleted content, patch bytes and binary postimages. Each has a 10 MB decimal limit. A recognized credential, protected name or incomplete check excludes the affected branch or patch. Ordinary passwords, disguised values and encoded credentials can escape detection. Untracked contents stay out. Each copy lists up to 200 eligible names and sizes, counts additional eligible names in `extraNames` and counts exclusions in `excludedNames` without marking the copy incomplete for those exclusions.
+
+History has 90 seconds, including time reserved for bundle creation. Edits then have ten minutes together, newest directory, index or HEAD timestamp first. Individual Git calls have at most 20 seconds. These budgets limit Git work. The ordinary snapshot is already made. The sender waits for the worker to finish packing before offering it.
+
+`GET /backups` gives the latest pack counts under `secondCopy.unpushed`. A repository where only names were excluded stands in the sheet and in no total. A repository with any omission or only eligible untracked metadata counts as left out even when other branches were copied. The sheet lists the saved tips and counts refused branches. Its `reasons` and the combined status counts record occurrences of shallow history (`shallow`), `borrowed objects`, `no time`, `size`, `credential or excluded name`, `staged version` or `not readable`. One repository can have several omissions. Check delivery separately. Missing counts mean no result was available.
+
 ## What goes in
 
 What every snapshot holds, and now also `hooks/custom/`, the hooks somebody wrote for this agent. They go through the same look as the job programs: a file with a credential in its content stays out and is counted in the snapshot, never printed. They share the 20 MB that job programs already have, and come after them: a hook that no longer fits stays out and is counted. The limit of that look: it knows the common forms of keys and tokens. A password written as an ordinary word is not recognised.
@@ -46,4 +62,4 @@ What every snapshot holds, and now also `hooks/custom/`, the hooks somebody wrot
 
 - A person with one computer has no copy from this. For them the recommended outside services stay the answer, so both catalog rows stay on `gap`.
 - Opening one copy a month on the second machine and comparing it, without being asked.
-- Files outside the state folder, and files git doesn't track (`no-data-loss-on-machine-death.md`).
+- Other files outside the state folder and contents of files git doesn't track (`no-data-loss-on-machine-death.md`).
