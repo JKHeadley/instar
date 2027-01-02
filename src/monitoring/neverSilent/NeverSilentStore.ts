@@ -494,10 +494,15 @@ export class NeverSilentStore {
       && (o.state === 'pending' || o.state === 'told-pending'));
   }
 
-  /** Each message of a person this machine saw, never one an agent signed. */
-  personMessages(): Array<{ conversationKey: string; at: number; waiting: boolean }> {
-    return this.data.obligations.filter((o) => !o.signedByAgent)
-      .map((o) => ({ conversationKey: o.conversationKey, at: o.acceptedAt, waiting: o.state === 'pending' || o.state === 'told-pending' }));
+  /** Each message of a person this machine saw, never one an agent signed, and the last answer this machine knows of in that conversation. */
+  personMessages(): Array<{ conversationKey: string; at: number; waiting: boolean; answeredAt?: number }> {
+    // Only an answer: releasing one message leaves the others of the conversation open.
+    const answered = new Map<string, number>();
+    for (const o of this.data.obligations) if (o.state === 'answered' && o.closedAt) answered.set(o.conversationKey, Math.max(o.closedAt, answered.get(o.conversationKey) ?? 0));
+    return this.data.obligations.filter((o) => !o.signedByAgent).map((o) => ({
+      conversationKey: o.conversationKey, at: o.acceptedAt, waiting: o.state === 'pending' || o.state === 'told-pending',
+      ...(answered.has(o.conversationKey) ? { answeredAt: answered.get(o.conversationKey) } : {}),
+    }));
   }
 
   byIds(ids: string[]): Obligation[] { return this.data.obligations.filter((o) => ids.includes(o.id)); }
