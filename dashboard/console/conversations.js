@@ -14,6 +14,8 @@ import { machineControls } from './conversation-machines.js';
 import { renderSuggestions } from './conversation-suggestions.js';
 import { openMakeCard, sourceKeyFor, messageIdFor } from './make-card.js';
 import { mountSourceCards } from './conversation-source-cards.js';
+import { frontCouldNotReach } from './net-state.js';
+import { savedChats } from './saved-chats.js';
 import { conversationSession } from './conversation-session.js';
 
 const PAGE = '#/work/conversations';
@@ -55,6 +57,10 @@ function openNode(event) {
 
 function bearer() { try { return localStorage.getItem('instar_token') || ''; } catch { return ''; } }
 
+function unreachable(response) {
+  return frontCouldNotReach(response.status) || response.headers?.has?.('X-Instar-Saved-At');
+}
+
 async function read(path, signal, body, sameReader) {
   const pin = operatorSession(), proof = cardProofHeaders();
   if (!proof || (body !== undefined && !pin)) return { ok: false, status: 403, needsUnlock: true };
@@ -70,7 +76,11 @@ async function read(path, signal, body, sameReader) {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       cache: 'no-store', signal: deadline.signal,
     });
-    const data = await r.json().catch(() => ({}));
+    if (body === undefined && path !== '/work/projects' && unreachable(r)) return { ok: false, status: r.status, offline: true };
+    const data = await r.json().catch(error => {
+      if (r.ok && body === undefined && (deadline.signal.aborted || error?.name === 'TypeError')) throw error;
+      return {}; // Invalid JSON still goes through the ordinary model check.
+    });
     if (sameReader && !sameReader()) return { ok: false, aborted: true, status: 0 };
     // A projects-only refusal says nothing about access to the conversation graph.
     if (path === '/work/projects' && r.status === 403) return { ok: false, status: 403 };
@@ -81,8 +91,45 @@ async function read(path, signal, body, sameReader) {
     }
     return { ok: r.ok, status: r.status, data };
   } catch (error) {
-    return { ok: false, aborted: error?.name === 'AbortError', status: 0 };
+    return { ok: false, aborted: error?.name === 'AbortError', status: 0, offline: true };
   } finally { clearTimeout(timeout); signal?.removeEventListener('abort', onAbort); }
+}
+
+// An expired proof can itself abort the run that drew Unlock. Check its identity
+// and the mounted page so neither a later render nor a new route gets replaced.
+function stillHere(main) {
+  const run = runs.get(main), key = location.hash, page = main.firstElementChild;
+  return () => main.isConnected && runs.get(main) === run && location.hash === key && main.firstElementChild === page;
+}
+
+async function checkConnection(main, retry) {
+  const current = stillHere(main);
+  const deadline = new AbortController();
+  let slow = false;
+  const timer = setTimeout(() => { slow = true; deadline.abort(); }, 5000);
+  try {
+    const response = await fetch('/health', { cache: 'no-store', credentials: 'omit', signal: deadline.signal });
+    if (!unreachable(response)) return;
+  } catch { /* @silent-fallback-ok: a failure shows the offline view below, silence adds the way to saved chats. */ }
+  finally { clearTimeout(timer); }
+  if (!current()) return;
+  if (!slow) { failure(main, { offline: true }, retry); return; }
+  // An agent that is only slow can still take the PIN. Keep that step and add the other way beside it.
+  void offerSavedChats(main, () => main.querySelector('.need-card')?.append(
+    el('div', { class: 'more-actions' }, savedLink('btn-quiet btn-inline'))));
+}
+
+const savedLink = className => nav('Chats saved in this browser', '#/work/chats', className);
+
+async function offerSavedChats(main, show) {
+  const current = stillHere(main);
+  let saved;
+  try {
+    saved = savedChats(() => {});
+    const titles = await saved.list();
+    if (titles.length && current()) show();
+  } catch { /* @silent-fallback-ok: without verified history keep just the connection note and retry. */ }
+  finally { saved?.dispose(); }
 }
 
 function unlock(main, retry) {
@@ -96,6 +143,7 @@ function unlock(main, retry) {
         if (reading ? await askPin({ ...ask, adapter: 'session' }) : await signInToLook(ask)) retry();
       } }),
       reading ? el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Keep reading', onclick: retry }) : null)));
+  void checkConnection(main, retry);
 }
 
 /** Signed in for reading only: one quiet button where the controls for changes would stand. */
@@ -108,16 +156,19 @@ function changesNeedPin(retry) {
 
 function failure(main, result, retry) {
   if (result.needsUnlock) { unlock(main, retry); return; }
-  const text = result.status === 503 ? 'Conversations is not switched on here yet.'
-    : result.status === 404 ? 'This conversation is unavailable.'
-      : 'Conversations could not be loaded. Try again.';
+  const text = result.offline ? 'The agent could not be reached.'
+    : result.status === 503 ? 'Conversations is not switched on here yet.'
+      : result.status === 404 ? 'This conversation is unavailable.'
+        : 'Conversations could not be loaded. Try again.';
   // Switched off here (never released on this agent): the working Chats page is offered, not a dead end.
-  const off = result.status === 503 && result.data?.code === 'conversation-graph-off';
+  const off = !result.offline && result.status === 503 && result.data?.code === 'conversation-graph-off';
+  const action = off ? el('a', { class: 'btn-primary btn-inline', href: '#/work/chats', text: 'Open Chats' })
+    : el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Try again', onclick: retry });
   setKids(main, el('div', { class: 'conversations-page' },
     pageHead({ eyebrow: 'Conversations', headline: 'Your conversations' }),
     note(off ? 'This view of your conversations is not switched on here yet. Chats shows the same conversations, and you can read and reply there.' : text),
-    off ? el('a', { class: 'btn-primary btn-inline', href: '#/work/chats', text: 'Open Chats' })
-      : el('button', { type: 'button', class: 'btn-quiet btn-inline', text: 'Try again', onclick: retry })));
+    result.offline ? el('div', { class: 'more-actions' }, action) : action));
+  if (result.offline) void offerSavedChats(main, () => action.before(savedLink('btn-primary btn-inline')));
 }
 
 // Scope the one projects answer to this authorized render, including later pages.
