@@ -22,7 +22,7 @@ review-convergence: "2026-12-05T21:15:43.635Z"
 review-iterations: 6
 review-completed-at: "2026-12-05T21:15:43.635Z"
 review-report: "docs/specs/reports/orders-come-back-convergence.md"
-related-work-review-sha256: ab60f0e137b108b49e57c39988539e1cf00f74d8c6e29a6214bbf8c309b273e3
+related-work-review-sha256: 2174503b27a30b9a8107a24f13fe0e7b56c6b2c23fe945102e2f56aed8535cac
 cross-model-review: "codex-cli:gpt-6.2-astra"
 cross-model-review-reason: "gemini-not-authed; codex ran all six rounds and never returned a clean verdict; five round-6 design findings fixed after the cap, not re-reviewed"
 approved: true
@@ -260,6 +260,8 @@ All free text is clamped, stripped of control characters and passed through the 
 ### Routes
 
 `POST /orders` records an order and queues its notice (proposal 1); `POST /orders/:id/confirm` and `/dismiss` settle an order that an older version read out of a message; `POST /orders/:id/link` records `continues`, `supersedes` or `unrelatedTo`. `CommitmentTracker.record()` is extended to accept and persist the `order` block and `autoExpiryHold` in one save, so neither is dropped. `GET /orders?issuer=&assignee=&state=open|overdue|parked|closed&ref=`. `POST /orders/:id/{deliver,withdraw,reschedule,park,unpark,reassign}`, each requiring `reason` (deliver requires `evidence` instead), each built on `CommitmentTracker.mutate()`, refusing a closed order with 409, and forwarding to the row's owner machine as PATCH does. `GET /follow-through/digest?conversation=` returns what that conversation's digest says right now. `GET /follow-through/load`. `POST /follow-through/pass` runs the pass now, idempotently.
+
+When a lookup or action finds no current copy, it returns 503 with `order-not-readable` if the reader reports an unreadable computer or finds a matching record that the order moved. Otherwise a missing order returns 404 with `order-not-found`. A current copy takes precedence even if another computer could not be read. If this lookup error prevents a sent letter from closing the order, the receipt carries `orderNotClosed` and asks the sender to check again in a minute. A record of a move can remain after a closed order leaves the shared list, so another attempt may give the same answer.
 
 **Who may act.** Any session may call any of these routes; nothing is refused on identity, because identity on a shared token is only partly provable. Every action records its actor with `verified`. Actions by someone other than the issuer (for withdraw, reassign, park) or the assignee (for deliver, reschedule) are listed in the issuer's next digest as "by X, reason ...". A delivery that names nobody is treated as the assignee's own and is not listed, because most assignees close without naming themselves; an unnamed withdrawal or new date is listed. The identity decides who is told, never what is allowed. The daily list goes to the session that named itself as the issuer, also when its name is not proven: between sessions of one agent it never is, so a list kept back for that reason reached nobody. A wrong name costs one list of other orders in one of the agent's own sessions; it starts nothing and closes nothing.
 
