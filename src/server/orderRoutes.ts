@@ -68,9 +68,17 @@ export function registerOrderRoutes(router: Router, deps: OrderRouteDeps): void 
     } catch (err) { fail(res, err); } // @silent-fallback-ok — fail() answers 500 (or the validation status) with the error; an empty body is refused by create()'s validation.
   });
 
-  router.get('/projections/calibration', async (_req, res) => {
+  router.get('/projections/calibration', async (req, res) => {
     const svc = gate(res); if (!svc) return;
-    try { res.json(await svc.calibration()); }
+    try {
+      if (req.query.short === '1') {
+        const caller = deps.caller(req);
+        const key = caller.conversationKey ?? (typeof req.query.conversation === 'string' ? req.query.conversation.slice(0, 200) : '');
+        res.json({ calendarHistory: svc.historyLine(key, undefined, caller.session, true) });
+        return;
+      }
+      res.json(await svc.calibration());
+    }
     catch (err) { fail(res, err); }
   });
 

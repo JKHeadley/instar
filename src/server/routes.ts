@@ -122,7 +122,7 @@ import { pageProofOf } from './everydayCards.js';
 import { resolveCallerSession } from './callerConversation.js';
 import { registerOrderRoutes } from './orderRoutes.js';
 import { buildOrderRuntime, buildPeerOrderReader, buildPeerLedgerReader, locateFromPoolListing, type PeerOrderReaderDeps } from '../orders/orderWiring.js';
-import { captureRetryId, cleanOrderText, closeOrderLine, farDay, isClosed, ORDER_ID_RE, projectCommitmentDeadlines, readOrderDueAt } from '../orders/orderModel.js';
+import { captureRetryId, cleanOrderText, closeOrderLine, validEstimate, receipt, workerProgress, farDay, isClosed, ORDER_ID_RE, projectCommitmentDeadlines, readOrderDueAt } from '../orders/orderModel.js';
 import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
 import { agentItemReportRoute, measureReviewRoute, classifyRoute, designateRoute, moveNoticeRoute, agentWaitRoute, restoreCheckRoute, restoreRoute, restorePage } from './chiefOfStaffAgentItemRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
@@ -46077,11 +46077,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   ctx.checkInReminderTicker = ctx.commitmentTracker ? checkInReminderTicker : null;
 
   /** Set below: closes the order a letter answers with `closesOrder`, or says why it stays open. */
-  let closeOrderOfLetter: ((m: { orderId: string; messageId: string; phase: string; fromSession: string; to: { session?: string; machine?: string } }) => Promise<{ orderClosed: string } | { orderNotClosed: string }>) | null = null;
+  let estimateFromLetter: ((id: string, minutes: number, session: string, messageId: string) => Promise<void>) | undefined;
+  let closeOrderOfLetter: ((m: { orderId: string; estimateMinutes?: unknown; messageId: string; phase: string; fromSession: string; to: { session?: string; machine?: string } }) => Promise<{ orderClosed: string } | { orderNotClosed: string }>) | null = null;
   /** Set below: records the order of a letter sent with `orderDueAt`, or says why there is none. */
-  let recordOrderOfLetter: ((m: { messageId: string; fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string; dueAt: string }) => Promise<{ orderRecorded: string } | { orderNotRecorded: string }>) | null = null;
+  let recordOrderOfLetter: ((m: { received: boolean; messageId: string; fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string; dueAt: string }) => Promise<{ orderRecorded: string } | { orderNotRecorded: string }>) | null = null;
   /** Set below: stores the order of a letter before it leaves, so the letter can name it. Null: the way above, after the send. */
-  let holdOrderOfLetter: ((m: { fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string; dueAt: string }) => Promise<{ orderId: string; line: string; confirm: (sent: { messageId: string; told: boolean }) => Promise<void> } | null>) | null = null;
+  let holdOrderOfLetter: ((m: { fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string; dueAt: string }) => Promise<{ orderId: string; line: string; confirm: (sent: { messageId: string; told: boolean; received: boolean }) => Promise<void> } | null>) | null = null;
   // ── Orders come back (docs/specs/orders-come-back.md, proposal 1) ──
   // Built whenever a commitment store exists; every route and the timer read
   // `followThrough.enabled` live, so turning it off takes effect without a restart.
@@ -46280,9 +46281,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               ctx.messageRouter.forceLocalSender({ agent: ctx.config.projectName ?? 'self', session: 'order-pass', machine: 'local' } as never),
               { agent: ctx.config.projectName ?? 'self', session: to.session, machine: to.machineId } as never,
               'info' as MessageType, 'medium' as MessagePriority, msg.subject, msg.body, undefined,
-            ) as { phase?: string; delivered?: boolean; failureReason?: string };
+            ) as { phase?: string; delivered?: boolean; failureReason?: string; waitsInQueue?: boolean; heldUntil?: unknown };
             if (r.phase === 'failed' && r.delivered === false) return { ok: false, reason: r.failureReason ?? 'delivery failed', refused: true };
-            return { ok: true };
+            return { ok: true, received: !r.waitsInQueue && !r.heldUntil && r.delivered !== false && (r.phase === 'delivered' || r.phase === 'read') };
           } catch (err) {
             // A thrown send may have left this machine, so it is not marked refused: it counts as an attempt.
             return { ok: false, reason: err instanceof Error ? err.message : String(err) };
@@ -46321,10 +46322,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const caller = { session: m.fromSession, conversationKey: issuer, verified: false };
         const { block, view } = await runtime.service.create(orderOfLetter(m, assignee), caller, { unconfirmed: true, localOnly: true });
         if (isClosed(view)) return null;
+        const ask = view.unconfirmed && !workerProgress(block).handedIn;
+        const record = ask ? runtime.service.historyLine(assignee, block.kind, m.to.session) : undefined;
         return {
           orderId: block.orderId,
-          line: `This letter is order ${block.orderId}, due ${view.dueAt}. ${closeOrderLine(block.orderId)}`,
-          confirm: (sent) => runtime.service.confirmLetter(block.orderId, sent, caller),
+          line: `This letter is order ${block.orderId}, due ${view.dueAt}. ${closeOrderLine(block.orderId, record, ask)}`,
+          confirm: (sent) => runtime.service.confirmLetter(block.orderId, { ...sent, session: m.to.session, shown: !!record }, caller),
         };
       };
       const conversationOfReceiver = async (to: { session?: string; machine?: string }): Promise<string | null> => {
@@ -46336,10 +46339,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return typeof row?.conversationRef === 'string' ? row.conversationRef : null;
       };
       // Only the field closes an order, never a number in the text: a question about an order is not its result.
+      estimateFromLetter = async (id, minutes, session, messageId) => {
+        if (!runtime.enabled()) return;
+        await runtime.service.act(id, 'confirm', { estimateMinutes: minutes, eventId: 'note:' + messageId },
+          { session, conversationKey: conversationOfTmux(session) ?? undefined, verified: false });
+      };
       closeOrderOfLetter = async (m) => {
         if (ftCfg<boolean>('enabled', true) === false) return { orderNotClosed: 'orders are switched off on this agent' };
         const caller = { session: m.fromSession, conversationKey: conversationOfTmux(m.fromSession) ?? undefined, verified: false };
-        await runtime.service.closeByLetter(m.orderId, { messageId: m.messageId, phase: m.phase, receiverKey: await conversationOfReceiver(m.to) }, caller);
+        await runtime.service.closeByLetter(m.orderId, { estimateMinutes: m.estimateMinutes, messageId: m.messageId, phase: m.phase, receiverKey: await conversationOfReceiver(m.to) }, caller);
         return { orderClosed: m.orderId };
       };
       // The sender asked for an order with `orderDueAt`; a time in the text never makes one.
@@ -46358,6 +46366,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         );
         // The same letter finds the order it made before, whatever became of it.
         if (isClosed(out.view)) return { orderNotRecorded: `the same letter made order ${out.block.orderId} before, and that one is ${out.view.state}; change the text or the date for a new order` };
+        if (m.received && out.view.assigneeKey === assignee && !workerProgress(out.block).handedIn) {
+          try { await runtime.store.appendEvents(out.block.orderId, [receipt(out.block, out.view, selfId(), Date.now(), false)]); }
+          catch { /* @silent-fallback-ok — a receipt failure cannot undo a recorded order. */ }
+        }
         return { orderRecorded: out.block.orderId };
       };
       if (ordersBridge) {
@@ -46596,6 +46608,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(404).json({ error: 'CommitmentTracker not configured' });
       return;
     }
+    const estimateMinutes: unknown = req.body?.estimateMinutes;
+    if (estimateMinutes !== undefined && !validEstimate(estimateMinutes)) {
+      res.status(400).json({ error: 'estimateMinutes must be a positive safe integer in minutes' });
+      return;
+    }
     const { type, userRequest, agentResponse, topicId, source,
             configPath, configExpectedValue, behavioralRule,
             expiresAt, verificationMethod, verificationPath,
@@ -46773,8 +46790,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
 
     try {
+      const calibration = ctx.orderRuntime?.enabled() ? ctx.orderRuntime.service : undefined;
+      let session: string | undefined;
+      const sessionId = req.get('X-Instar-Session-Id');
+      if (sessionId && calibration) {
+        try { session = ctx.sessionManager.getSessionById(sessionId.slice(0, 80))?.tmuxSession; }
+        catch { /* @silent-fallback-ok — history can still use the conversation alone. */ }
+      }
       const commitment = ctx.commitmentTracker.record({
         type, userRequest, agentResponse, topicId, source,
+        ...(validEstimate(estimateMinutes) ? { estimateMinutes, estimateInformed: calibration?.sawPreview(sourceConversationKey ?? '', session) } : {}),
         configPath, configExpectedValue, behavioralRule,
         expiresAt, verificationMethod, verificationPath,
         beaconEnabled: effectiveBeaconEnabled, cadenceMs, nextUpdateDueAt,
@@ -46851,7 +46876,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       } catch { /* @silent-fallback-ok — an advisory hint must never fail the record */ }
       // What it waits for is already said: something outside, or a person.
       const waitNamed = commitment.owner === 'user' || (commitment.blockedOn ?? 'none') !== 'none';
-      res.status(201).json({ ...commitment, classReviewAdmission: {
+      res.status(201).json({ ...commitment, calendarHistory: calibration?.historyLine(sourceConversationKey ?? '', undefined, session, true), classReviewAdmission: {
         wouldRefuse: classReviewAdmission.wouldRefuse, reason: classReviewAdmission.reason,
       }, ...(dateMissing ? { dateMissing } : {}), ...(waitNamed ? {} : farDay([commitment.nextUpdateDueAt, commitment.softDeadlineAt, commitment.hardDeadlineAt], Date.now())), ...(derivedCardId ? { cardId: derivedCardId, cardPending: !linkedCardId } : {}), ...(noRequestMessage ? { cardReason: 'no-request-message' } : {}) });
     } catch (err) {
@@ -51851,22 +51876,28 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       let order: { orderRecorded: string } | { orderNotRecorded: string } | null = null;
       if (orderDue) {
         const failed = (err: unknown) => ({ orderNotRecorded: `the letter was sent, but its order was not recorded: ${operatorError(err, res.app?.locals?.stateDir)}` });
+        const received = !result.waitsInQueue && !result.heldUntil && result.delivered !== false && (result.phase === 'delivered' || result.phase === 'read');
         order = held
-          ? await held.confirm({ messageId: String(result.messageId), told: result.waitsInQueue === true || result.phase === 'delivered' || result.phase === 'read' }).then(() => ({ orderRecorded: held.orderId }), failed)
+          ? await held.confirm({ received, messageId: String(result.messageId), told: result.waitsInQueue === true || result.phase === 'delivered' || result.phase === 'read' }).then(() => ({ orderRecorded: held.orderId }), failed)
           : !recordOrderOfLetter
           ? { orderNotRecorded: 'this agent keeps no orders' }
           : await Promise.race([
-            recordOrderOfLetter({ messageId: String(result.messageId), fromSession, to, subject: String(subject), body: String(body), dueAt: orderDue.dueAt }).catch(failed),
+            recordOrderOfLetter({ received, messageId: String(result.messageId), fromSession, to, subject: String(subject), body: String(body), dueAt: orderDue.dueAt }).catch(failed),
             // A receiver on another machine is looked up there; the answer waits 5 s for it at most.
             new Promise<{ orderNotRecorded: string }>((r) => { setTimeout(() => r({ orderNotRecorded: 'not known yet: the receiver is still being looked up; read GET /orders' }), 5_000).unref?.(); }),
           ]);
       }
       // The letter stays sent whatever becomes of the closing; the answer says when the order is still open.
+      if (!closesOrder && estimateFromLetter && typeof req.body.orderId === 'string' &&
+          ORDER_ID_RE.test(req.body.orderId) && validEstimate(req.body.estimateMinutes)) {
+        try { await estimateFromLetter(req.body.orderId, req.body.estimateMinutes, fromSession, String(result.messageId)); }
+        catch { /* @silent-fallback-ok — an unavailable or reassigned order cannot undo the letter. */ }
+      }
       const closed = typeof closesOrder !== 'string' ? null
         : !closeOrderOfLetter ? { orderNotClosed: 'this agent keeps no orders' }
         : await Promise.race([
           // A held report has its reader and waits by design: the order closes now.
-          closeOrderOfLetter({ orderId: closesOrder, messageId: String(result.messageId), phase: result.heldUntil ? 'delivered' : result.phase, fromSession, to })
+          closeOrderOfLetter({ orderId: closesOrder, estimateMinutes: req.body.estimateMinutes, messageId: String(result.messageId), phase: result.heldUntil ? 'delivered' : result.phase, fromSession, to })
             .catch((err: unknown) => ({ orderNotClosed: `the letter was sent, but order ${closesOrder} is still open: ${operatorError(err, res.app?.locals?.stateDir)}` })),
           // An order held on another machine is closed there; the answer waits 5 s for it at most.
           new Promise<{ orderNotClosed: string }>((r) => { setTimeout(() => r({ orderNotClosed: `not known yet: read GET /orders/${closesOrder}` }), 5_000).unref?.(); }),
