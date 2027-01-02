@@ -88,6 +88,8 @@ export interface LadderEntry {
   subject: string;
   /**
    * `on`: the value meaning fully live, default `enabled: true`.
+   * `on: true` also says that the code takes a blank setting for off. Without it, a blank
+   * setting follows the development-agent gate and reads as running on a development agent.
    * `dryRunPath`: where its dry-run lives when not `<path>.dryRun`.
    * `dryRunDefault`: the code treats an absent dry-run as on, with no shipped key to read.
    * `runsEverywhere`: the code starts it on every machine and it has no enabled key, so
