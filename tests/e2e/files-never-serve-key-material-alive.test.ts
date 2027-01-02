@@ -33,6 +33,7 @@ import { generateClaudeMd } from '../../src/scaffold/templates.js';
 import { KEY_MATERIAL_GITIGNORE_PROJECT, KEY_MATERIAL_GITIGNORE_STATE } from '../../src/core/keyMaterialPaths.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { withWindowsPaths } from '../helpers/windowsPaths.js';
 
 function createMockSessionManager() {
   return { listRunningSessions: () => [], getSession: () => null };
@@ -127,6 +128,34 @@ describe('Files never serve key material — E2E lifecycle (feature is alive)', 
         expect([res.status, res.body.error], route).toEqual([403, 'Access to this path is not permitted']);
       }
     } finally { Object.assign(path, { sep }); windows.mockRestore(); }
+  });
+
+  it('with the path rules of Windows the default setting opens the files page, and protected entries and links to the outside stay refused', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'files-outside-e2e-'));
+    fs.writeFileSync(path.join(outside, 'elsewhere.md'), PRIVATE_KEY_MARKER);
+    fs.symlinkSync(path.join(outside, 'elsewhere.md'), path.join(tmpDir, 'docs', 'leaves.md'));
+    try {
+      await withWindowsPaths(async () => {
+        const get = (route: string, query: Record<string, string>) => request(app).get(`/api/files/${route}`).query(query).set(auth());
+        const names = (res: request.Response) => res.body.entries.map((e: { name: string }) => e.name);
+        expect(names(await get('list', {}))).toContain('docs');
+        expect(names(await get('list', { path: 'docs' }))).toEqual(['readme.md']);
+        expect((await get('read', { path: 'docs/readme.md' })).body.content).toBe('# e2e docs\n');
+        expect((await get('link', { path: 'docs/readme.md' })).status).toBe(200);
+        expect((await get('download', { path: 'docs/readme.md' })).status).toBe(200);
+        expect((await get('search', { q: 'readme' })).body.results.map((r: { path: string }) => r.path)).toEqual(['docs/readme.md']);
+        expect(names(await get('list', { path: '.instar' }))).not.toContain('identity.json');
+        for (const route of ['read', 'download', 'link']) {
+          const key = await get(route, { path: '.instar/identity.json' });
+          expect([key.status, key.body.error], route).toEqual([403, 'Access to this path is not permitted']);
+          const left = await get(route, { path: 'docs/leaves.md' });
+          expect([left.status, left.body.error], route).toEqual([403, 'Path resolves outside project root']);
+        }
+      });
+    } finally {
+      SafeFsExecutor.safeUnlinkSync(path.join(tmpDir, 'docs', 'leaves.md'), { operation: 'tests/e2e/files-never-serve-key-material-alive.test.ts' });
+      SafeFsExecutor.safeRmSync(outside, { recursive: true, force: true, operation: 'tests/e2e/files-never-serve-key-material-alive.test.ts' });
+    }
   });
 
   it('a fresh CLAUDE.md template carries the "Never served" row (Agent Awareness)', () => {
