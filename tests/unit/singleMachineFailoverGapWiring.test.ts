@@ -25,7 +25,7 @@ function pool(extra: {
   sendLetter?: (to: { machine: string; session: string }, subject: string, body: string) => Promise<{ phase: string }>;
   audit?: (event: string, detail: Record<string, unknown>) => void;
 } = {}) {
-  const w = { t: T0, leads: true, own: READY as any, ownReads: 0, telegram: true, dryRun: false, unsent: false };
+  const w = { t: T0, leads: true, own: READY as any, ownReads: 0, telegram: true, dryRun: false, unsent: false, locked: false };
   const machines = [{ machineId: 'm-self', nickname: 'Alpha', online: true }] as any[];
   const items = new Map<string, FailoverGapAttentionItemInput & { status: string; closedBy?: string }>();
   const opened: FailoverGapAttentionItemInput[] = [];
@@ -37,6 +37,7 @@ function pool(extra: {
     getCapacities: () => { w.ownReads += 1; return machines; },
     selfMachineId: () => 'm-self',
     ownReadiness: () => w.own,
+    lockedLoginsStopAllWork: () => w.locked,
     attention: () => w.telegram ? {
       unsent: () => w.unsent,
       get: (id) => items.get(id),
@@ -77,6 +78,36 @@ describe('can another machine take over? (the whole guard)', () => {
     expect(item.summary).toContain('Beta is set never to take over.');
     expect(item.summary).toContain('Gamma is not ready to answer you on Telegram. It cannot use an AI account right now.');
     expect(p.detector.status().machines.map((m) => [m.name, m.ready, m.reasons])).toEqual([['Beta', 'no', ['may-not-lead']], ['Gamma', 'no', ['telegram', 'model']]]);
+  });
+
+  it('a leading machine that cannot use an account itself never says that it answers as usual, to nobody', async () => {
+    const letters: string[] = [];
+    for (const reader of [undefined, () => ({ session: 'repair', machine: 'm-Beta' })]) {
+      const p = pool({ reader, sendLetter: async (_to, _subject, body) => { letters.push(body); return { phase: 'received' }; } });
+      p.w.own = { ...READY, lacks: ['model'] };
+      p.peer('Beta', { ...READY, lacks: ['model'] });
+      p.run(16);
+      await vi.waitFor(() => expect([...p.opened.map((i) => i.summary), ...letters]).toHaveLength(1));
+      const [text] = [...p.opened.map((i) => i.summary), ...letters];
+      expect(text).toContain('Alpha cannot use an AI account right now. If it stops, no other computer could answer you.');
+      expect(text).not.toContain('as usual');
+    }
+  });
+
+  it('while locked sign-ins stop all work the owner hears of those, and this line comes only if the gap outlasts them', () => {
+    for (const machines of [1, 2]) {
+      const p = pool();
+      p.w.own = { ...READY, lacks: ['model'] };
+      p.w.locked = true;
+      if (machines === 2) p.peer('Beta', { ...READY, mayLead: false });
+      p.run(180);
+      expect(p.opened).toHaveLength(0);
+      p.w.own = READY;
+      p.w.locked = false;
+      p.run(1);
+      expect(p.opened).toHaveLength(1);
+      if (machines === 2) expect(p.opened[0].summary).toContain('Alpha answers you as usual.');
+    }
   });
 
   it('one ready machine is enough, whatever the others say; the line closes itself and a later gap speaks again', () => {
