@@ -132,6 +132,13 @@ describe('server tick wording reaches existing agents (CMT-1130)', () => {
     expect(migrate(once)).toBe(once);
   });
 
+  it('upgrades the shipped practice guidance only once', () => {
+    const before = '  - Ships in dry-run (`commitments.checkInReminder`, dryRun defaulting TRUE). The creation-time gate that closes it is step 2.';
+    const once = migrate(doc(before));
+    expect(once).toContain('Every agent checks recorded dates');
+    expect(migrate(once)).toBe(once);
+  });
+
   it('leaves a customized line alone', () => {
     const custom = '  - Ships dark, my own note.';
     expect(migrate(doc(custom))).toContain(custom);

@@ -156,6 +156,8 @@ import { planCredentialIdentityRepair } from '../core/CredentialIdentityRepairPl
 import { TopicReachabilityVerifier } from '../monitoring/TopicReachabilityVerifier.js';
 import { probeTranscript } from '../monitoring/transcriptProber.js';
 import { SingleInstanceLock, installReleaseHandlers } from '../core/SingleInstanceLock.js';
+import { promisePassMode } from '../monitoring/promiseHandoff.js';
+import { nextPickupAt } from '../monitoring/lateNoticeCore.js';
 import { resolveDevAgentGate, resolveStateSyncStores } from '../core/devAgentGate.js';
 import { resolveFinalStateSyncStores } from '../core/resolveStateSyncStores.js';
 import { startBootSlowCallbackAttributor } from '../monitoring/BootSlowCallbackAttributor.js';
@@ -29079,10 +29081,14 @@ export async function startServer(options: StartOptions): Promise<void> {
           const act = agentActivityState.snapshot();
           const now = Date.now();
           const reminders = liveConfig.get<{ enabled?: boolean; tickEnabled?: boolean; dryRun?: boolean }>('commitments.checkInReminder', {}) ?? {};
+          const mode = promisePassMode(reminders, config);
           let commitments: ReturnType<typeof commitmentTracker.getAll> | undefined;
+          let pickupAt: number | null = null;
           try {
-            commitments = telegram && resolveDevAgentGate(reminders.enabled, config)
-              && reminders.tickEnabled !== false && reminders.dryRun === false ? commitmentTracker.getAll() : [];
+            // With the timer off nothing would run, so nothing may wake the server for it.
+            const rows = mode.pickupLive && reminders.tickEnabled !== false ? commitmentTracker.getAll() : [];
+            pickupAt = nextPickupAt(rows, now, _meshSelfId);
+            commitments = telegram && !mode.dryRun ? rows : [];
           } catch { /* @silent-fallback-ok — an unreadable reminder list keeps the server awake */ }
           return {
             now,
@@ -29094,7 +29100,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             holdsLease: coordinator.enabled ? coordinator.holdsLease() : false,
             inflightWork: (currentInboundByTopic?.size ?? 0) > 0,
             ...sleepWork({
-              now, runs: activeAutonomousJobs(config.stateDir), commitments, selfMachineId: _meshSelfId,
+              now, runs: activeAutonomousJobs(config.stateDir), commitments, pickupAt, selfMachineId: _meshSelfId,
               jobAt: nextLocalJobAt(scheduler), beaconAt: sleepBeacon?.nextFireAt() ?? null,
             }),
           };

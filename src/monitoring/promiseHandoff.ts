@@ -10,6 +10,7 @@
  * - `makeLateEpochStore`: the write-once "first live pass" timestamp that
  *   bounds the backlog window, one file per machine.
  */
+import { resolveDevAgentGate } from '../core/devAgentGate.js';
 import { createHash } from 'node:crypto';
 import type { Commitment, CommitmentTracker } from './CommitmentTracker.js';
 import type { Session } from '../core/types.js';
@@ -42,10 +43,32 @@ export function makeHandOffPromise(deps: HandOffDeps): (topicId: number, text: s
   };
 }
 
+export function promisePassMode(cfg: { enabled?: boolean; dryRun?: boolean } | undefined,
+  config: Parameters<typeof resolveDevAgentGate>[1]) {
+  const enabled = cfg?.enabled !== false;
+  const chat = enabled && resolveDevAgentGate(cfg?.enabled, config);
+  return { enabled, chat, dryRun: !chat || cfg?.dryRun !== false, pickupLive: enabled && cfg?.dryRun !== true };
+}
+
+export function promiseReceiver(configured: string | null | undefined, chief: number | null | undefined,
+  main: () => number | null | undefined,
+  app?: { store: { listConversations(opts: { limit: number }): {
+    conversations: { canonicalKey: string; ownerPerson: unknown }[]; nextCursor: string | null;
+  } } } | null): string | null {
+  if (typeof configured === 'string' && configured.trim()) return configured.trim();
+  if (chief && Number.isSafeInteger(Number(chief)) && chief > 1) return `telegram:${chief}`;
+  const topic = main();
+  if (topic) return `telegram:${topic}`;
+  const page = app?.store.listConversations({ limit: 2 });
+  if (!page || page.nextCursor || page.conversations.length !== 1) return null;
+  const only = page.conversations[0];
+  return only.ownerPerson == null ? only.canonicalKey : null;
+}
+
 export const LATE_EPOCH_FILE = 'late-notice-epoch.json';
 
-export function makeLateEpochStore(stateDir: string): { read: () => number | null; writeOnce: (ms: number) => number } {
-  const file = path.join(stateDir, 'state', LATE_EPOCH_FILE);
+export function makeLateEpochStore(stateDir: string, kind: 'late' | 'pickup' = 'late'): { read: () => number | null; writeOnce: (ms: number) => number } {
+  const file = path.join(stateDir, 'state', kind === 'pickup' ? 'promise-pickup-epoch.json' : LATE_EPOCH_FILE);
   const read = (): number | null => {
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf-8')) as { epoch?: unknown };

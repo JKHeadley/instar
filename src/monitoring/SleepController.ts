@@ -72,6 +72,7 @@ export function sleepWork(input: {
   selfMachineId?: string | null;
   jobAt: SleepInput['nextScheduledJobAt'];
   beaconAt: number | null;
+  pickupAt?: number | null;
 }) {
   const { now, runs, commitments, selfMachineId, jobAt, beaconAt } = input;
   const activeAutonomousRuns = runs.filter(({ startedAt, durationSeconds }) => {
@@ -79,7 +80,7 @@ export function sleepWork(input: {
     return !(durationSeconds != null && start + durationSeconds * 1000 <= now);
   }).length;
   if (!commitments || jobAt === undefined) return { activeAutonomousRuns, nextScheduledJobAt: undefined };
-  let next = Math.min(jobAt ?? Infinity, beaconAt ?? Infinity);
+  let next = Math.min(jobAt ?? Infinity, beaconAt ?? Infinity, input.pickupAt ?? Infinity);
   for (const commitment of commitments) {
     if (!commitment.checkInAt) continue;
     const at = Date.parse(commitment.checkInAt);
