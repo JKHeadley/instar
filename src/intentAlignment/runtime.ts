@@ -16,6 +16,8 @@ import { DP_INTENT_ALIGNMENT_JUDGE } from '../data/provenanceCoverage.js';
 import { LlmQueue } from '../monitoring/LlmQueue.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { auditWriter } from '../monitoring/ownedRepos/wiring.js';
+import { RepeatNotices } from './RepeatNotices.js';
+import { localDate } from '../orders/orderModel.js';
 import { IntentStore } from './IntentStore.js';
 import { SourceKeyStore } from './SealedQuotes.js';
 import { IntentIntake } from './IntentIntake.js';
@@ -38,7 +40,13 @@ const EST_CENTS: Record<Tier, number> = { fast: 0.3, frontier: 3 };
 /** A replica commitment view older than this is not fresh: "no matching commitment" is then unknown (§4). */
 export const COMMITMENT_FRESH_MS = 6 * 3_600_000;
 
-export interface IntentAlignmentConfig { enabled?: boolean; dailyBudgetCents?: number; repo?: string; timeZone?: string }
+export interface IntentAlignmentConfig {
+  enabled?: boolean;
+  dailyBudgetCents?: number;
+  repo?: string;
+  timeZone?: string;
+  repeatNotice?: { enabled?: boolean; dryRun?: boolean };
+}
 
 /** On for an agent with an owner channel, resolved through the development-agent gate (fleet rung flips the default). */
 export function intentAlignmentEnabled(config: { userIntentAlignment?: IntentAlignmentConfig; developmentAgent?: boolean } | undefined, hasOwnerChannel: boolean): boolean {
@@ -158,6 +166,7 @@ export interface IntentAlignmentRuntime {
   keys: SourceKeyStore;
   intake: IntentIntake;
   review: IntentReview;
+  repeats: RepeatNotices;
   catchUp: IntentCatchUp;
   exchange: SourceKeyExchange | null;
   enabled: () => boolean;
@@ -175,6 +184,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
   const now = d.now ?? Date.now;
   const cfg = (): IntentAlignmentConfig => d.liveConfig?.get<IntentAlignmentConfig | undefined>('userIntentAlignment', undefined) ?? d.config.userIntentAlignment ?? {};
   const enabled = () => resolveDevAgentGate(cfg().enabled, d.config);
+  const repeatEnabled = () => cfg().repeatNotice?.enabled === true;
   const seams = serverSeams;
   const store = new IntentStore({ stateDir: d.config.stateDir, machineId: d.machineId, now, emit: seams?.emit as never, loadReplicas: seams?.loadReplicas });
   const keys = new SourceKeyStore(d.config.stateDir, () => store.withdrawn(), () => d.clearJudgedText?.());
@@ -273,6 +283,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
   const intake = new IntentIntake({
     store, keys, identify: d.identity, scrub, ask, now, timeZone, isConfined: d.isConfined, enabled,
     onKeyCreated: (sk) => exchange?.queue(sk), fetchKey: exchange ? (sk) => exchange.fetch(sk) : undefined,
+    repeatMode: () => !repeatEnabled() ? undefined : cfg().repeatNotice?.dryRun === false ? 'live' : 'practice',
     jevShadow: d.jevShadow, log: (e, x) => console.log(`  [intent] ${e} ${JSON.stringify(x)}`),
   });
 
@@ -291,9 +302,12 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
 
   // Cached snapshots refreshed before each pass (the review's seams are synchronous).
   let projects: ProjectView[] = []; let commitments: { rows: CommitmentView[]; fresh: boolean } = { rows: [], fresh: false };
-  const cards = new Map<string, { state: string | null; carrier: string | null; project?: string }>();
+  let cards = new Map<string, { state: string | null; carrier: string | null; project?: string }>();
   let projectListStatus = { registry: 0, work: 0 };
-  const refresh = async () => {
+  let refreshed = false;
+  let refreshing: Promise<void> | undefined;
+  const refresh = () => refreshing ??= loadSnapshot().finally(() => { refreshing = undefined; });
+  async function loadSnapshot() {
     projectListStatus = { registry: 0, work: 0 };
     try {
       const [p, w] = await Promise.all([getLocal('/projects'), getLocal('/work/projects')]);
@@ -307,16 +321,18 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
       const rows = ((c.body as { commitments?: Array<Record<string, unknown>> })?.commitments ?? []) as unknown as Array<CommitmentView & { viewSource?: string; stalenessMs?: number }>;
       commitments = { rows, fresh: c.status === 200 && !rows.some((r) => r.viewSource === 'replica' && typeof r.stalenessMs === 'number' && r.stalenessMs > COMMITMENT_FRESH_MS) };
     } catch { commitments = { rows: commitments.rows, fresh: false }; }
-    cards.clear();
-    for (const r of commitments.rows) if (r.cardId && !cards.has(r.cardId)) {
+    const nextCards: typeof cards = new Map();
+    for (const r of commitments.rows) if (r.cardId && !nextCards.has(r.cardId)) {
       try {
         const v = await getLocal(`/work-board/cards/${encodeURIComponent(r.cardId)}`);
         const card = (v.body as { card?: Record<string, unknown> })?.card;
         const carrier = card ? ((card.carrier as { session?: string } | undefined)?.session ?? (typeof card.carrierSession === 'string' ? card.carrierSession : null)) : null;
-        cards.set(r.cardId, { state: card ? String(card.state ?? card.status ?? card.column ?? 'unknown') : null, carrier, ...(typeof card?.projectKey === 'string' ? { project: card.projectKey } : {}) });
-      } catch { cards.set(r.cardId, { state: null, carrier: null }); }
+        nextCards.set(r.cardId, { state: card ? String(card.state ?? card.status ?? card.column ?? 'unknown') : null, carrier, ...(typeof card?.projectKey === 'string' ? { project: card.projectKey } : {}) });
+      } catch { nextCards.set(r.cardId, { state: null, carrier: null }); }
     }
-  };
+    cards = nextCards;
+    refreshed ||= projectListStatus.registry > 0; // no answer yet: the next timer loads again
+  }
 
   const sessionFor = (conversationKey: string): string | null => {
     const tg = /^telegram:(-?\d+)$/.exec(conversationKey);
@@ -328,6 +344,8 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
   let summaryDoc: { id: string; url: string | null } | null = null;
   const lastPass = store.fold(false).passes.find((p) => p.kind === 'full');
   if (lastPass?.summaryDocId) summaryDoc = { id: lastPass.summaryDocId, url: lastPass.summaryUrl };
+  const sendHandoff = (s: string, subj: string, body: string, ep: string) =>
+    d.sendMessage ? d.sendMessage(s, subj, body, ep) : Promise.resolve(false);
   const review = new IntentReview({
     store, intake, keys, reads, ask, now, repo, enabled, evolution: d.evolution,
     holdsLease: () => (seams ? seams.holdsLease() : true),
@@ -341,7 +359,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
     cardState: (id) => cards.get(id)?.state ?? null,
     chiefOfStaffSession: () => d.chiefOfStaffSession?.() ?? null,
     chiefOfStaffChat: () => d.chiefOfStaffChat?.() ?? null,
-    sendHandoff: (s, subj, body, ep) => (d.sendMessage ? d.sendMessage(s, subj, body, ep) : Promise.resolve(false)),
+    sendHandoff,
     momentumHandoff: undefined, // Project Momentum typed requests (PR 4132) are not on main yet: "stuck, no handler".
     upsertSummary: async (title, md) => { if (!d.upsertDocument) return null; const r = await d.upsertDocument(summaryDoc?.id ?? null, title, md); if (r) summaryDoc = r; return r; },
     toChiefOfStaff: async (line, subject = 'Focus drift') => { const cos = d.chiefOfStaffSession?.(); if (cos && d.sendMessage) await d.sendMessage(cos, subject, line, `uf-${crypto.createHash('sha256').update(line).digest('hex').slice(0, 16)}`); },
@@ -365,6 +383,18 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
       feature: 'UserIntentAlignment', primary: 'a daily review re-checks every request the owner made against what is really live',
       fallback: 'the review is paused and probes once a day; the previous summary stays, with a banner', reason,
       impact: 'stuck requests are not routed or summarised until a review succeeds',
+    }),
+  });
+  let stopped = false;
+  const ownerDay = (iso: string) => localDate(Date.parse(iso), timeZone());
+  const repeats = new RepeatNotices({
+    store, intake, now, ask, sessionFor, sendHandoff, dayOf: ownerDay, confined: place => d.isConfined(place),
+    active: () => !stopped && enabled() && repeatEnabled() && (!seams || seams.holdsLease()),
+    practice: () => cfg().repeatNotice?.dryRun !== false,
+    canAfford: () => spentTodayCents() + EST_CENTS.frontier <= budgetCents(),
+    owner: r => ({
+      session: review.ownerSessionFor(r, r.link.card),
+      day: review.holderFor(r)?.day ?? ((due) => due ? ownerDay(due) : null)(r.expectedAt ?? r.dueAt),
     }),
   });
   const catchUp = new IntentCatchUp({
@@ -419,16 +449,27 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
   /** Apply replicated revokes: every machine destroys a tombstoned source's key. */
   const applyRevokes = () => { for (const sk of store.fold(true).tombstones) if (!keys.isRevokeSaved(sk)) keys.revoke(sk); };
 
+  const checkRepeats = async () => {
+    if (!repeatEnabled() || (seams && !seams.holdsLease())) return;
+    // A pending recipient must not fail validation against empty startup caches.
+    if (!refreshed) {
+      if (refreshing) return;
+      await refresh();
+    }
+    await repeats.tick();
+  };
   const timers: NodeJS.Timeout[] = [];
   if (d.timers !== false) {
-    timers.push(setInterval(() => { if (!enabled()) return; try { catchUp.step(); applyRevokes(); intake.wakeWaiting(() => budgetForOld(EST_CENTS.frontier)); } catch (e) { console.warn(`[intent] catch-up step failed: ${(e as Error)?.message}`); } void exchange?.flush(); }, 30_000));
+    timers.push(setInterval(() => { if (!enabled()) return; try { catchUp.step(); applyRevokes(); intake.wakeWaiting(() => budgetForOld(EST_CENTS.frontier)); } catch (e) { console.warn(`[intent] catch-up step failed: ${(e as Error)?.message}`); } void exchange?.flush();
+      void checkRepeats().catch(() => console.warn('[intent] repeat check failed')); // @silent-fallback-ok — the next tick tries again; the message itself is already recorded
+    }, 30_000));
     timers.push(setInterval(() => { if (!enabled()) return; void refresh().then(() => review.tick()).catch((e) => console.warn(`[intent] review tick failed: ${(e as Error)?.message}`)); }, 10 * 60_000));
     for (const t of timers) t.unref?.();
   }
 
   const rt: IntentAlignmentRuntime = {
-    store, keys, intake, review, catchUp, exchange, enabled, forgetConversation, spentTodayCents, budgetCents,
-    stop: () => { for (const t of timers) clearInterval(t); for (const u of unsub) u(); if (current === rt) current = null; },
+    store, keys, intake, review, repeats, catchUp, exchange, enabled, forgetConversation, spentTodayCents, budgetCents,
+    stop: () => { stopped = true; for (const t of timers) clearInterval(t); for (const u of unsub) u(); if (current === rt) current = null; },
     status: () => ({ enabled: enabled(), intake: intake.stats, review: review.stats, store: store.stats, catchUp: catchUp.stats, keys: exchange?.stats ?? null, budgetCents: budgetCents(), spentTodayCents: spentTodayCents(), queued: intake.queue.size() }),
   };
   current = rt;

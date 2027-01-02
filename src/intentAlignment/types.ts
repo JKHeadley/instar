@@ -57,6 +57,8 @@ export interface ReceiptRecord {
   at: string;
   aliases: string[];
   identity: IdentityStatus;
+  /** Only messages received while the optional check was on enter its queue. */
+  repeatCheck?: 'practice' | 'live';
   identityReason?: string;
   requester: string | null;
   role: RequesterRole | null;
@@ -187,7 +189,29 @@ export interface PassRecord {
   error?: string;
 }
 
+/** Only identifiers and delivery facts. The original receipts keep the sealed words. */
+export interface RepeatRecord {
+  t: 'repeat';
+  sourceKey: string;
+  at: string;
+  questions: string[];
+  ids: string[] | null;
+  /** Both questions came back without a usable answer: not the same as "no repeat". */
+  unanswered?: true;
+  /** A day passed before this could be asked or told: closed, nothing more is sent. */
+  expired?: true;
+  practice: boolean;
+  days: string[];
+  targets: Array<{
+    session: string;
+    attempts: number;
+    at: string;
+    status: 'pending' | 'sending' | 'accepted' | 'failed' | 'practice';
+  }>;
+}
+
 export type IntentRecord =
+  | RepeatRecord
   | ReceiptRecord | ReplyRecord | StateRecord | MergeRecord | EpisodeRecord | CursorRecord
   | TombstoneRecord | SpendRecord | PassRecord;
 
