@@ -142,6 +142,61 @@ describe('Projects on the Work door — production wiring', () => {
     } finally { clock.mockRestore(); }
   }, 60_000);
 
+  it('shows the home list after takeover without enrolling it, shared chats too', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'projects-away-'));
+    dirs.push(dir);
+    const stateDir = path.join(dir, '.instar');
+    for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
+    const config = {
+      projects: { home: 'oak' }, projectName: 'orchard', projectDir: dir, stateDir, port: 0, authToken: 'fixture-token',
+      sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
+      scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
+    } as unknown as InstarConfig;
+    const sessionManager = createMockSessionManager() as any;
+    sessionManager.on = () => undefined;
+    sessionManager.memoryAudienceKind = () => 'owner';
+    const tracker = new InitiativeTracker(stateDir);
+    await tracker.create({ id: 'local', title: 'Local garden', description: '', kind: 'project', telegramTopicId: '37', phases: [{ id: 'a', name: 'A' }] });
+    const at = Date.now() - 90_000_000;
+    const time = new Date(at).toISOString();
+    const plant = { id: 'plant', kind: 'project', status: 'paused', title: 'Plant row', description: 'Choose fruit',
+      telegramTopicId: '38', links: [], createdAt: time, updatedAt: time, pausedAt: time };
+    const machines = { oak: { status: 'active', name: 'Oak' }, elm: { status: 'active', name: 'Elm' } };
+    const coordinator = { enabled: false, isLeaseObserveOnly: false, managers: { identityManager: { loadRegistry: () => ({ machines }) } } } as any;
+    const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: tracker,
+      meshSelfId: 'elm', coordinator, meshSignedRead: async () => ({ status: 200, ok: true, result: {
+        home: 'oak', at, rows: [plant, { ...plant, id: 'second' }, { ...plant, id: 'ended', telegramTopicId: '39', status: 'completed' }],
+      } }) });
+    servers.push(server);
+    const app = server.getApp();
+    const auth = { Authorization: 'Bearer fixture-token', 'X-Instar-AgentId': 'orchard' };
+    const read = async () => (await request(app).get('/work/projects').set(auth).expect(200)).body;
+    const shown = await read();
+    expect(shown.projects.map((p: any) => p.key)).toEqual(['telegram:38']);
+    expect(shown.projects[0]).toMatchObject({ state: 'paused', goal: 'Choose fruit' });
+    expect(shown.projects[0]).not.toHaveProperty('actions');
+    expect(shown.projectsAsOf).toBe(at);
+    expect(shown.projects[0].stopCause).toBe('Last known (' + new Date(at).toLocaleString('en-US') + '). This project was paused.');
+    expect(shown.couldNotCheck).not.toContain('the project records of your other machines');
+    expect(tracker.list().map(r => r.id)).toEqual(['local']);
+    // What works by itself (the digest, the agent's own lists) never sees a copied record.
+    for (const own of ['/initiatives', '/initiatives/digest', '/projects']) {
+      expect(JSON.stringify((await request(app).get(own).set(auth).expect(200)).body), own).not.toMatch(/plant|Plant row/);
+    }
+    await request(app).post('/projects/plant/run-round').set(auth).send({}).expect(409);
+    await request(app).patch('/initiatives/plant').set(auth).send({ title: 'Edited' }).expect(409);
+    await request(app).post('/projects').set(auth).send({}).expect(409);
+    await request(app).post('/initiatives').set(auth).send({ kind: 'project' }).expect(409);
+    await request(app).post('/initiatives').set(auth).send({ kind: 'task' }).expect(400);
+    // A chat with more readers than the owner keeps its place in the owner's list, as on the home itself.
+    sessionManager.memoryAudienceKind = () => 'place';
+    const realNow = Date.now;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 11_000); // past the page's own cache
+    try { expect((await read()).projects.map((p: any) => p.key)).toEqual(['telegram:38']); } finally { clock.mockRestore(); }
+    await request(app).get('/work/projects').expect(401);
+  }, 60_000);
+
   it('is alive for the owner and honest about each source', async () => {
     const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'projects-e2e-'));
     dirs.push(dir);
@@ -163,9 +218,10 @@ describe('Projects on the Work door — production wiring', () => {
     await topicProject('beds', 'Raised Beds', '103', [{ type: 'topic', label: 'Garden', ref: 'work-goes-on-in:garden' }]);
     sessionManager.memoryAudienceKind = ({ telegramTopicId }: { telegramTopicId: number }) => telegramTopicId === 103 ? 'place' : 'open';
     const at = Date.now() - 60_000;
+    let recentDrainage = true;
     const contextLayers = { store: {
       keys: () => [],
-      read: (topic: string, layer: string) => layer === 'h1' ? {
+      read: (topic: string, layer: string) => layer === 'h1' && (topic !== '103' || recentDrainage) ? {
         data: { goal: topic === '101' ? 'Counted seedlings.' : 'Checked drainage.', origin: 'tool', basis: 'work-only' }, asOf: { at },
       } : null,
     } } as unknown as import('../../src/monitoring/contextLayers/contextLayersBoot.js').ContextLayers;
@@ -185,7 +241,14 @@ describe('Projects on the Work door — production wiring', () => {
       checksHere: () => false, requestGapMs: () => 0, restartedOn: () => ({}),
     } as unknown as ChiefOfStaffLoop;
     const board = emptyBoard();
-    const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker, chiefOfStaffLoop, contextLayers, workBoard: () => board });
+    const conversationKey = 'telegram:101', episodeKey = 'garden', atMs = Date.now() - 1000;
+    const entry = (recordType: string, body: object) => ({ origin: 'garden', data: { recordType, conversationKey,
+      writerRole: 'server', hlc: { physical: atMs, logical: 1, node: 'garden' }, body: { conversationKey, episodeKey, ...body } } });
+    const projectMomentumUnion = () => ({ complete: true, entries: [
+      entry('stop-record', { lastTurnEndMs: atMs - 1000, closedAtMs: null }),
+      entry('wake-intent', { id: 'resume', attempt: 1, state: 'declined', reason: 'next-action-not-allowed', refusedAt: atMs }),
+    ] });
+    const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker, chiefOfStaffLoop, projectMomentumUnion, contextLayers, workBoard: () => board });
     servers.push(server);
     const app = server.getApp();
 
@@ -209,6 +272,19 @@ describe('Projects on the Work door — production wiring', () => {
     expect(r.body.projects).toMatchObject([{ key: 'telegram:101', earlier: [{ key: 'telegram:102', title: 'Pots' }] },
       { key: 'telegram:103', state: 'quiet', workElsewhere: { project: 'Garden' } }]);
     expect(r.body.projects[1]).not.toHaveProperty('lastWork');
+    expect(r.body.projects[0]).toMatchObject({ state: 'moving', stopCause: 'The automatic restart was deferred.' });
+    expect(r.body.projects[1].stopCause).toBe('I couldn’t check the reason.');
+    // Without recent work the row stays quiet even when the topic becomes visible.
+    recentDrainage = false;
+    sessionManager.memoryAudienceKind = () => 'open';
+    const realNow = Date.now;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 11_000);
+    try {
+      const fresh = await request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'projects-e2e').expect(200);
+      const beds = fresh.body.projects.find((p: { key: string }) => p.key === 'telegram:103');
+      expect(beds).toMatchObject({ state: 'quiet', workElsewhere: { project: 'Garden' } });
+      expect(beds).not.toHaveProperty('stopCause');
+    } finally { clock.mockRestore(); }
     expect(r.body.projects[0].lastWork).toEqual({ text: 'Counted seedlings.', at: new Date(at).toISOString() });
     // Every project row carries its state words and, for "Not known yet", the tracker's reason (null otherwise).
     for (const p of r.body.projects) { expect(typeof p.stateWords).toBe('string'); expect(p).toHaveProperty('why'); }

@@ -5,6 +5,7 @@
  */
 import { NativeModuleHealer } from '../memory/NativeModuleHealer.js';
 import { unixSocketPath } from '../core/unixSocketPath.js';
+import { serveProjectList } from '../server/projectListCopy.js';
 import { createPoolRouteGetHandler } from '../core/poolRouteGet.js';
 import { applyDiskStewardAck, applyDiskStewardPrune } from '../server/diskStewardRoutes.js';
 import { installPoolRouteGet, signedPoolRouteGet } from '../server/poolPeerFetch.js';
@@ -33709,6 +33710,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             },
             // test-machine-version-self-heal A3: the lead's skew rows and out-of-line episodes for a takeover or a pool view.
             // pool-account-view-signed-read: this machine's account list for a peer's pool view.
+            'project-list-pull': (cmd, sender) => serveProjectList(config.projects, meshSelfId, coordinator,
+              initiativeTracker, sender, cmd),
             'subscription-pool-pull': () => _servePoolReads().subscriptionPool(),
             // pool-route-get: one of this machine's allowlisted read-only routes for a peer's pool view.
             'pool-route-get': (cmd, sender) => _servePoolReads().routeGet((cmd as { path?: unknown }).path, sender, (cmd as { have?: unknown }).have),

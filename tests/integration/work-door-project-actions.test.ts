@@ -135,6 +135,8 @@ describe('the owner phone pauses, checks an item and finishes a project', () => 
       state: 'quiet', workElsewhere: { project: '🌊 Harbour Lights' },
     });
     const other = await send(c.app, c.pair({ userId: 'mo', role: 'msp' }), 'GET', '/mobile/work/projects');
+    expect(other.text).not.toContain('stopCause');
+    expect(owner.body.projects.find((p: { key: string }) => p.key === 'telegram:102').stopCause).toBe('I couldn’t check the reason.');
     expect(other.text).not.toContain('workElsewhere');
     expect(other.text).not.toContain('Harbour Lights');
   });
@@ -156,6 +158,7 @@ describe('the owner phone pauses, checks an item and finishes a project', () => 
     expect(paused.status, JSON.stringify(paused.body)).toBe(200);
     expect(paused.body.project).toMatchObject({ state: 'paused', paused: { via: 'app' }, actions: { pause: 'resume' } });
     const read = await send(c.app, owner, 'GET', '/mobile/work/projects');
+    expect(read.body.projects[0].stopCause).toBeUndefined();
     expect(read.body.projects[0].paused.via).toBe('app');
     const resumed = await tap(c.app, owner, { action: 'project-pause', target: CK, value: 'resume' }, '/mobile/work/projects/pause', { key: CK, value: 'resume' }, `project-pause ${CK} resume none`);
     expect(resumed.status).toBe(200);
