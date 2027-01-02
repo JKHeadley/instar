@@ -134,12 +134,33 @@ export class ChatSearch {
   revealAnswer() {
     const panel = this.view?.searchPanel;
     if (!panel?.open) return;
-    const top = panel.getBoundingClientRect().top + panel.firstElementChild.offsetHeight;
-    // Keep both search buttons whole when they and the answer fit together.
-    const bottom = Math.min(panel.getBoundingClientRect().bottom, panel.ownerDocument.defaultView.innerHeight);
-    const end = this.results.firstElementChild || this.status;
-    const fits = !this.modes.hidden && end.getBoundingClientRect().bottom - this.modes.getBoundingClientRect().top + 2 <= bottom - top;
-    panel.scrollTop += (fits ? this.modes : this.status).getBoundingClientRect().top - top - 2;
+    const bounds = panel.getBoundingClientRect();
+    const win = panel.ownerDocument.defaultView;
+    const viewport = win.visualViewport;
+    const top = Math.max(bounds.top + panel.firstElementChild.offsetHeight, viewport?.offsetTop ?? 0);
+    const bottom = Math.min(bounds.bottom, viewport ? viewport.offsetTop + viewport.height : win.innerHeight);
+    const room = bottom - top;
+    if (room <= 0) return;
+
+    const hit = this.results.firstElementChild;
+    const form = this.input.form;
+    // Measure in the usual order first. Open filters can separate the field and answer
+    // by more than a screen, so scrolling alone cannot always show both.
+    this.el.classList.remove('answer-first');
+    const start = form.getBoundingClientRect().top;
+    let end = (hit || this.status).getBoundingClientRect().bottom;
+    if (end - start > room) {
+      if (hit) {
+        // Keep the previous first-match placement when the form cannot fit too.
+        const modesFit = !this.modes.hidden && end - this.modes.getBoundingClientRect().top + 2 <= room;
+        panel.scrollTop += (modesFit ? this.modes : this.status).getBoundingClientRect().top - top - 2;
+        return;
+      }
+      this.el.classList.add('answer-first');
+      end = this.status.getBoundingClientRect().bottom;
+    }
+    if (start < top) panel.scrollTop += start - top;
+    else if (end > bottom) panel.scrollTop += Math.min(start - top, end - bottom);
   }
 
   selectTarget(target) {

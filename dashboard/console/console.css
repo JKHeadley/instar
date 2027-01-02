@@ -1408,6 +1408,9 @@ a.machine-line-link:hover { border-color: var(--accent); color: var(--text); }
   /* The open conversation fits the window: the messages scroll, the composer stays on the first screen. */
   .chats-page .chat-open { min-height: 0; height: calc(100dvh - var(--topbar-h, 56px) - 72px); }
   .chats-page .chat-messages { height: auto; flex: 1 1 auto; min-height: 200px; }
+  /* An open search keeps its height, so the field and its answer stay whole; only the messages yield space. */
+  .chats-page .chat-open > .chat-search-panel[open] { flex-shrink: 0; }
+  .chats-page .chat-open:has(> .chat-search-panel[open]) > .chat-messages { min-height: 0; }
   .chats-page:not(.has-open) .chat-view { min-height: calc(100dvh - var(--topbar-h, 56px) - var(--s-10) - var(--s-10)); display: flex; align-items: center; justify-content: center; border: 1px dashed var(--hairline); border-radius: var(--r-lg); }
 }
 .chat-note { color: var(--text); }
@@ -1420,6 +1423,10 @@ a.machine-line-link:hover { border-color: var(--accent); color: var(--text); }
 .chat-search-panel { overflow-anchor: none; max-height: 36dvh; overflow-y: auto; }
 /* Room below a short answer, so it can stand at the top of the panel, also when the panel reaches past the window's edge. */
 .chat-search-panel .chat-search.active { padding-bottom: 24dvh; }
+.chat-search-panel .chat-search.answer-first:has(> [role="status"]:not(:empty)) { display: flex; flex-direction: column; }
+.chat-search-panel .answer-first > .chat-search-form { order: -3; }
+.chat-search-panel .answer-first > [role="status"] { order: -2; }
+.chat-search-panel .answer-first > .chat-search-modes { order: -1; }
 .chat-search-all[hidden] { display: none; }
 .chat-search-panel > summary { position: sticky; top: 0; z-index: 1; background: var(--surface-solid); cursor: pointer; line-height: 44px; color: var(--accent); }
 .chat-day-form { display: flex; gap: var(--s-2); min-height: 44px; }
