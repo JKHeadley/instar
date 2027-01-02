@@ -1,0 +1,149 @@
+{
+  "ts": "2027-01-02T13:07:17.845Z",
+  "slug": "group-finished-orders-and-note-walk",
+  "headCommit": "bfe141cf033e03c1f98be4a18fd5ac589b5a44a5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 264,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/attribution/AttributionAudit.ts",
+      "src/core/attribution/AttributionBudget.ts",
+      "src/core/attribution/attributionRuntime.ts",
+      "src/core/attribution/attributionScope.ts",
+      "src/core/attribution/prefilter.ts",
+      "src/orders/FollowThroughPass.ts",
+      "src/orders/OrderService.ts",
+      "src/orders/OrderStore.ts",
+      "src/orders/orderWiring.ts"
+    ],
+    "addedLines": 129,
+    "deletedLines": 135
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d437ef37cb23c7b8337973cae8ff58ab618f6682038f95f82f3b654a44f5a30a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The pass over the orders runs where it ran before, and the daily check stays and does less."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two small corrections. One keeps the closing of an order that falls into a takeover. One removes a daily walk through old notes that reported mostly wrong findings. Nobody gets a message, no right is given and no setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T13-06-52-946Z-group-finished-orders-and-note-walk-707210cb.json",
+      "hash": "fd8cf6991000b4a0dbf353342c17455064be359b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-finished-orders-and-note-walk.md",
+      "hash": "b34cfc9b3080d1d7d46cb6ce56ed48a68a1eb0c9",
+      "stagedHash": "b34cfc9b3080d1d7d46cb6ce56ed48a68a1eb0c9"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/attribution/AttributionAudit.ts",
+        "added": 57,
+        "deleted": 64,
+        "baseBlob": "34c021f7c6e3c696d97f064146c3346f6472d5f8",
+        "stagedBlob": "0f8996d07bf33b1e5e25cd6d04defabb8166f7d4"
+      },
+      {
+        "path": "src/core/attribution/AttributionBudget.ts",
+        "added": 7,
+        "deleted": 5,
+        "baseBlob": "272a07d1cd9a2884b5a59a011076c7b5ab5b5efd",
+        "stagedBlob": "03c87c356184ae2a047de982052ef2221aa81978"
+      },
+      {
+        "path": "src/core/attribution/attributionRuntime.ts",
+        "added": 4,
+        "deleted": 14,
+        "baseBlob": "29d22221f701d079af5f45bec328b6c922843406",
+        "stagedBlob": "7059851087c48a178b6d9e472416fdb83439f5e3"
+      },
+      {
+        "path": "src/core/attribution/attributionScope.ts",
+        "added": 0,
+        "deleted": 23,
+        "baseBlob": "ba17e0602f604a794d189362627f64e6ff0ab1ea",
+        "stagedBlob": "b062dd074a626326a0d896bf9e39025f8c94086a"
+      },
+      {
+        "path": "src/core/attribution/prefilter.ts",
+        "added": 1,
+        "deleted": 3,
+        "baseBlob": "abd63808baabba768661a0fd5dfb40996ed953a1",
+        "stagedBlob": "0a2b05e6064f31f9e20769ddb5783d42daae6bfd"
+      },
+      {
+        "path": "src/orders/FollowThroughPass.ts",
+        "added": 13,
+        "deleted": 8,
+        "baseBlob": "3deac722ceb3176924c62af94df577ef6abd64b0",
+        "stagedBlob": "8c74f21dd3d472d7d19431ff93e0526d3651189f"
+      },
+      {
+        "path": "src/orders/OrderService.ts",
+        "added": 21,
+        "deleted": 8,
+        "baseBlob": "5d4cc707e9e6810b3d338322250580cf79ba4768",
+        "stagedBlob": "a83f09f4f4d6784900254252cba1c5b09ba764e5"
+      },
+      {
+        "path": "src/orders/OrderStore.ts",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "03e44c63bebf67d66df45e8803a51c5d336cea21",
+        "stagedBlob": "18926abede1a39551cbe2f5848e260af8c06a336"
+      },
+      {
+        "path": "src/orders/orderWiring.ts",
+        "added": 15,
+        "deleted": 5,
+        "baseBlob": "b0079880a379d41155a23d78b275ba8e128b5acc",
+        "stagedBlob": "279baedbfbfce0c90df6dd64e18e97449b66ee14"
+      }
+    ]
+  }
+}

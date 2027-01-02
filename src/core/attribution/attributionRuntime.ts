@@ -28,7 +28,7 @@ import { AttributionBudget, type BudgetUse } from './AttributionBudget.js';
 import { AttributionJudge } from './AttributionJudge.js';
 import { AttributionLedger, type AttributionSurface, type LedgerRow } from './AttributionLedger.js';
 import { AttributionService, canRetryFinding, type CheckContext, type CheckResult, type ClaimFinding } from './AttributionService.js';
-import { isInScope, listScopeFiles, realpathLoose, withoutManagedRegion, type ScopeOptions } from './attributionScope.js';
+import { isInScope, realpathLoose, withoutManagedRegion, type ScopeOptions } from './attributionScope.js';
 import { ChannelReaders } from './channelReaders.js';
 import type { SourceChannel } from './marker.js';
 import { ownerWordsHere, ownerWordsPage, parseOwnerWordsPage, type OwnerWordRow, type OwnerWordsPage } from './ownerWords.js';
@@ -176,7 +176,7 @@ export class AttributionRuntime {
   private readonly peers: PeerFanout;
   private readonly judges: Record<'write' | 'send', AttributionJudge>;
   private readonly auditJudges: Record<AuditSlice, AttributionJudge>;
-  private readonly auditRunUse: Record<AuditSlice, number> = { newBlocks: 0, sampled: 0, retries: 0 };
+  private readonly auditRunUse: Record<AuditSlice, number> = { newBlocks: 0, retries: 0 };
   private activeSlice: AuditSlice = 'newBlocks';
   private lastDegradationAt = 0;
   private lineagePendingFile: string;
@@ -212,7 +212,7 @@ export class AttributionRuntime {
       },
       onFailure: (message) => this.reportJudgeFailure(message),
     }));
-    this.auditJudges = { newBlocks: auditJudge('newBlocks'), sampled: auditJudge('sampled'), retries: auditJudge('retries') };
+    this.auditJudges = { newBlocks: auditJudge('newBlocks'), retries: auditJudge('retries') };
 
     this.resolver = new SourceResolver({
       machineName: deps.machineName,
@@ -243,7 +243,6 @@ export class AttributionRuntime {
     this.audit = new AttributionAudit({
       stateDir,
       machine: deps.machineName,
-      listFiles: () => listScopeFiles(this.scope()),
       check: (text, context, slice) => this.auditCheck(text, context, slice),
       firstCommitHolding,
       ledger: this.ledger,
@@ -252,22 +251,16 @@ export class AttributionRuntime {
       isEnabled: () => this.enabled,
       report: ({ reason, impact }) => this.reportDegradation(reason, impact),
       scrub: scrubString,
-      counters: { sample: (miss) => { this.budget.count('sampleJudged'); if (miss) this.budget.count('sampleMisses'); } },
       suggest: (item) => this.suggestFor(item),
       machinesAnswering: () => this.machinesAnswering(),
       callsUsed: (slice) => this.auditRunUse[slice],
       beforeRun: async () => {
         this.auditRunUse.newBlocks = 0;
-        this.auditRunUse.sampled = 0;
         this.auditRunUse.retries = 0;
         await this.retryPendingLineage();
       },
       ...(now ? { now: () => now().getTime() } : {}),
     });
-    this.audit.sampleStats = () => {
-      const { counters } = this.budget.snapshot();
-      return { sampled: counters.sampleJudged, misses: counters.sampleMisses };
-    };
   }
 
   get enabled(): boolean {
@@ -395,7 +388,7 @@ export class AttributionRuntime {
     return this.checkAndCount(text, context);
   }
 
-  /** Filter only automatic records. Explicit checks and daily audits still look for missing sources. */
+  /** Filter only automatic records. Explicit checks still look for missing sources. */
   private shouldRecord(text: string, surface: AttributionSurface, recentConversation?: string): boolean {
     // Use the full note block or send context seen by the judge. Keep even incomplete marker
     // prefixes for the normal parser, including marks without a known name or credit verb.
@@ -692,9 +685,6 @@ export class AttributionRuntime {
       pins: this.pins.size,
       filter: {
         skipped: counters.prefilterSkipped,
-        sampled: counters.sampleJudged,
-        misses: counters.sampleMisses,
-        estimatedMissRate: counters.sampleJudged ? counters.sampleMisses / counters.sampleJudged : null,
       },
       audit: this.audit.snapshot(),
       report,

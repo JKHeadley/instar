@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-finished-orders-and-note-walk",
+  "sessionId": "4c0578b2-1409-4da4-9cc0-3ec30b755cf4",
+  "timestamp": "2027-01-02T13:06:52.946Z",
+  "artifactPath": "upgrades/side-effects/group-finished-orders-and-note-walk.md",
+  "artifactSha256": "c1965f6db9ecc3598dd00fc02f57a07ccd9413b6ebf9e984a4d298a5b8091c60",
+  "coveredFiles": [
+    "src/core/attribution/AttributionAudit.ts",
+    "src/core/attribution/AttributionBudget.ts",
+    "src/core/attribution/attributionRuntime.ts",
+    "src/core/attribution/attributionScope.ts",
+    "src/core/attribution/prefilter.ts",
+    "src/orders/FollowThroughPass.ts",
+    "src/orders/OrderService.ts",
+    "src/orders/OrderStore.ts",
+    "src/orders/orderWiring.ts",
+    "tests/e2e/attribution-feature-alive.test.ts",
+    "tests/unit/attribution/AttributionAudit.test.ts",
+    "tests/unit/attribution/attributionRuntime.test.ts",
+    "tests/unit/attribution/writeDiff.test.ts",
+    "tests/unit/orders-pass.test.ts",
+    "tests/unit/orders-store-service.test.ts",
+    "tests/unit/orders-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two small corrections. One keeps the closing of an order that falls into a takeover. One removes a daily walk through old notes that reported mostly wrong findings. Nobody gets a message, no right is given and no setting is added.",
+  "eli16Path": "upgrades/side-effects/finished-orders-and-note-walk.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-finished-orders-and-note-walk.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d437ef37cb23c7b8337973cae8ff58ab618f6682038f95f82f3b654a44f5a30a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T13:06:53.746Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The pass over the orders runs where it ran before, and the daily check stays and does less."
+  }
+}
