@@ -60,7 +60,7 @@ export interface OrderServiceDeps {
   /** Send one order-write to a peer. */
   forward?: (machineId: string, payload: OrderWritePayload) => Promise<ForwardOutcome>;
   /** Every peer's order rows (empty when single-machine). */
-  readPeers?: (opts: { ref?: string }) => Promise<{ copies: PoolOrderCopy[]; unreadable: string[] }>;
+  readPeers?: (opts: { ref?: string; fresh?: boolean }) => Promise<{ copies: PoolOrderCopy[]; unreadable: string[] }>;
   /** Is this a conversation this agent knows (or could know)? */
   conversationKnown: (key: string) => boolean;
   /** Ask the lease holder's pass to run now (best effort). */
@@ -255,7 +255,7 @@ export class OrderService {
         const patch = validatePeerPatch(p.patch);
         if (!patch.ok) return { kind: 'refused', code: 'order-write-bad-patch', message: `patch refused: ${patch.reason}`, status: 400 };
         const events = checkedEvents.map((e) => (e.actor.verified && !proven ? { ...e, actor: { ...e.actor, verified: false } } : e));
-        const r = await this.d.store.appendEvents(p.orderId, events, patch.value, { patchOnlyWithNewEvents: true });
+        const r = await this.d.store.appendEvents(p.orderId, events, patch.value, { patchOnlyWithNewEvents: true, requireLive: true });
         return { kind: 'applied', block: r.block };
       }
       if (p.op === 'adopt-mark') {
@@ -284,6 +284,17 @@ export class OrderService {
    * holder, else every reachable copy.
    */
   async act(orderId: string, kind: Exclude<OrderEventKind, 'create' | 'adopt' | 'expire-unconfirmed'>, body: Record<string, unknown>, caller: OrderCaller): Promise<{ block: OrderBlock; view: OrderView }> {
+    const eventId = newEventId();
+    try {
+      return await this.actOnce(orderId, kind, body, caller, eventId, false);
+    } catch (err) {
+      if (!(err instanceof OrderError) || err.code !== 'order-adopted') throw err;
+      // Recheck the action against the new holder once, bypassing the cached pool listing.
+      return this.actOnce(orderId, kind, body, caller, eventId, true);
+    }
+  }
+
+  private async actOnce(orderId: string, kind: Exclude<OrderEventKind, 'create' | 'adopt' | 'expire-unconfirmed'>, body: Record<string, unknown>, caller: OrderCaller, eventId: string, fresh: boolean): Promise<{ block: OrderBlock; view: OrderView }> {
     const callerEventId = typeof body.eventId === 'string' && /^[\w:-]{4,120}$/.test(body.eventId) ? body.eventId : null;
     // `adopt:` ids are written by the server; a caller holding one could make a later adoption a no-op.
     if (callerEventId && callerEventId.startsWith('adopt:')) throw new OrderError('order-event-id-reserved', 'eventId may not start with "adopt:"', 400);
@@ -294,7 +305,7 @@ export class OrderService {
     }
     const ev: OrderEvent = {
       ...(kind === 'deliver' || kind === 'confirm' ? { run: this.observe(caller) } : {}),
-      eventId: callerEventId ?? newEventId(),
+      eventId: callerEventId ?? eventId,
       originMachineId: this.d.selfMachineId(),
       kind,
       at: new Date(this.nowMs()).toISOString(),
@@ -328,8 +339,10 @@ export class OrderService {
       patch.expectedResult = er; patch.kind = body.kind as OrderKind;
     }
 
-    const current = await this.read(orderId);
+    const current = await this.read(orderId, fresh);
     if (!current) throw new OrderError('order-not-found', `no order ${orderId}`, 404);
+    // On the second try one holder may have taken this very action already.
+    if (fresh && !callerEventId && current.block.history.some((e) => e.eventId === ev.eventId)) return current;
     if (worker) {
       if (current.view.unconfirmed || isClosed(current.view)) throw new OrderError('order-not-open', 'Only an open confirmed order can be started', 409);
       if (!caller.session || caller.conversationKey !== current.view.assigneeKey) {
@@ -340,7 +353,7 @@ export class OrderService {
       if (start && (start.estimateMinutes !== undefined || late || body.estimateMinutes === undefined)) return current;
       ev.worker = start ? 'late' : 'start';
       ev.assignment = assignment;
-      ev.eventId = workerEventId(ev.worker, assignment, callerEventId ?? newEventId());
+      ev.eventId = workerEventId(ev.worker, assignment, callerEventId ?? eventId);
       if (validEstimate(body.estimateMinutes)) ev.estimateMinutes = body.estimateMinutes;
     }
     if (callerEventId && !worker) {
@@ -368,7 +381,7 @@ export class OrderService {
     const local = this.d.store.findLocal(orderId);
     const extra = kind === 'confirm' && !worker ? { ...patch, creationNotice: 'pending' as const } : undefined;
     if (local && !local.block.adoptedBy) {
-      const r = await this.d.store.appendEvents(orderId, [ev], extra as never, { patchOnlyWithNewEvents: true });
+      const r = await this.d.store.appendEvents(orderId, [ev], extra as never, { patchOnlyWithNewEvents: true, requireLive: true });
       if (callerEventId && !worker) this.assertStoredIsOurs(r.block, ev, orderId, kind === 'confirm' ? patch : null);
       if (!worker) this.d.triggerPass?.();
       return { block: r.block, view: r.view };
@@ -404,16 +417,24 @@ export class OrderService {
   }
 
   /** The merged view of one order across machines, with the machines that hold a live copy. */
-  async read(orderId: string): Promise<{ block: OrderBlock; view: OrderView; holders: string[] } | null> {
+  async read(orderId: string, fresh = false): Promise<{ block: OrderBlock; view: OrderView; holders: string[] } | null> {
     const copies: PoolOrderCopy[] = [];
     const local = this.d.store.findLocal(orderId);
     if (local) copies.push({ block: local.block, machineId: this.d.selfMachineId(), local: true });
+    let incomplete = false;
     if (!local || local.block.adoptedBy) {
-      const peers = await this.d.readPeers?.({}) ?? { copies: [], unreadable: [] };
+      const peers = await this.d.readPeers?.(fresh ? { fresh } : {}) ?? { copies: [], unreadable: [] };
+      incomplete = peers.unreadable.length > 0;
       copies.push(...peers.copies.filter((c) => c.block.orderId === orderId));
     }
     const live = copies.filter((c) => !c.block.adoptedBy);
-    if (!live.length) return null;
+    if (!live.length) {
+      // A matching adoption marker is evidence of an order even if every peer answered.
+      if (incomplete || copies.length) {
+        throw new OrderError('order-not-readable', "The machine that keeps this order can't be read yet. Ask again in a minute.", 503);
+      }
+      return null;
+    }
     const block = live.length > 1 ? mergeOrderCopies(live.map((c) => c.block)) : live[0].block;
     return { block, view: replayOrder(block), holders: live.map((c) => c.machineId) };
   }

@@ -138,6 +138,9 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
       const caps = await request(app).post('/orders').set(auth()).send({ assignee: 'telegram:22', softDeadlineAt: new Date().toISOString(), expectedResult: 'x', kind: 'routine' });
       expect(caps.status).toBe(400); // a real refusal from the service, not a 503 stub
       expect(caps.body.error).toBe('order-unknown-issuer');
+      const missing = await request(app).get('/orders/ord_0123456789abcdef0123').set(auth());
+      expect(missing.status).toBe(404);
+      expect(missing.body.error).toBe('order-not-found');
     } finally {
       await server.stop();
     }

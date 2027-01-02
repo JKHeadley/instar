@@ -59,8 +59,8 @@ export interface FollowThroughDeps {
   startConversation?: (conversationKey: string, brief: string, opts?: { since?: string }) => Promise<{ started: boolean; reason: string }>;
   /** Why no session may be started right now (quota pause, owner pause), or null. */
   startBlocked?: (conversationKey: string) => string | null;
-  /** Tell a peer its copy was adopted; true once the peer accepted the marker. */
-  markAdoptedOnPeer?: (machineId: string, orderId: string) => Promise<boolean>;
+  /** Tell a peer its copy was adopted; return its last copy, or true for an id-only reply. */
+  markAdoptedOnPeer?: (machineId: string, orderId: string) => Promise<boolean | OrderBlock>;
   /** The Chief of Staff conversation key, if this agent has one. */
   chiefOfStaffKey?: () => string | null;
   digestHour: number;
@@ -155,8 +155,8 @@ export class FollowThroughPass {
 
   /**
    * Merge copies of one order by id, adopt copies held only elsewhere into this
-   * (the lease holder's) store, and mark peer copies adopted. Adoption markers
-   * are left out of everything.
+   * (the lease holder's) store, and mark peer copies adopted. A marker alone never makes
+   * an order live. Its local history is folded in when taking the order back.
    */
   private async settleCopies(copies: PoolOrderCopy[], report: FollowThroughReport): Promise<Array<{ block: OrderBlock; view: OrderView }>> {
     const byId = new Map<string, PoolOrderCopy[]>();
@@ -174,14 +174,19 @@ export class FollowThroughPass {
       try {
         if (!local) {
           this.d.store.create(block, { userRequest: `Order adopted from ${remote.map((r) => r.machineId).join(', ')}` });
-          block = (await this.d.store.replaceBlock(orderId, block)).block;
+          block = (await this.d.store.replaceBlock(orderId, block, true)).block;
           report.adopted++;
         } else if (list.length > 1) {
-          block = (await this.d.store.replaceBlock(orderId, block)).block;
+          block = (await this.d.store.replaceBlock(orderId, block, true)).block;
         }
         for (const r of remote) {
-          const ok = await this.d.markAdoptedOnPeer?.(r.machineId, orderId);
-          if (ok === false) report.errors.push(`${orderId}: adoption marker not yet accepted by ${r.machineId}`);
+          const reply = await this.d.markAdoptedOnPeer?.(r.machineId, orderId);
+          if (reply && typeof reply !== 'boolean') {
+            // The peer may have accepted a closing after the pool read, right up to the mark. Its reply always
+            // holds the mark itself: that alone is no reason for another write.
+            const have = new Set(block.history.map((e) => e.eventId));
+            if (reply.history.some((e) => e.kind !== 'adopt' && !have.has(e.eventId))) block = (await this.d.store.replaceBlock(orderId, mergeOrderCopies([block, reply]), true)).block;
+          } else if (reply === false) report.errors.push(`${orderId}: adoption marker not yet accepted by ${r.machineId}`);
         }
       } catch (err) {
         report.errors.push(`${orderId}: adoption failed: ${err instanceof Error ? err.message : String(err)}`);

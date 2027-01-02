@@ -269,6 +269,25 @@ describe('order routes', () => {
     type: 'handoff', priority: 'medium', subject: 'made-up answer', body: 'It is done, see the made-up page.', ...extra,
   });
 
+  it('reports a missing live copy on lookup, delivery and the receipt of a sent letter', async () => {
+    const { app, ctx } = await boot({ enabled: true });
+    const id = (await letter(app, 'Check the orchard.', { orderDueAt: later(4) })).body.orderRecorded as string;
+    const svc = (ctx as { orderRuntime?: { service: OrderService } }).orderRuntime!.service;
+    expect((await svc.applyForwarded({ op: 'adopt-mark', orderId: id, hop: 1, origin: 'orchard' })).kind).toBe('applied');
+    const detail = "The machine that keeps this order can't be read yet. Ask again in a minute.";
+    const lookup = await request(app).get(`/orders/${id}`).set(auth);
+    expect(lookup.status).toBe(503);
+    expect(lookup.body).toEqual({ error: 'order-not-readable', detail });
+    const delivery = await request(app).post(`/orders/${id}/deliver`).set(auth).send({ evidence: 'fruit counted' });
+    expect(delivery.status).toBe(503);
+    expect(delivery.body.error).toBe('order-not-readable');
+    const sent = await reply(app, { closesOrder: id, report: true });
+    expect(sent.status).toBe(201);
+    expect(sent.body.orderNotClosed).toContain(`order ${id} is still open`);
+    expect(sent.body.orderNotClosed).toContain(detail);
+    expect(sent.body).not.toHaveProperty('orderClosed');
+  });
+
   it('the letter with the result closes its order and is the evidence, once', async () => {
     const { app, tracker } = await boot({ enabled: true });
     const id = (await letter(app, 'A made-up task.', { orderDueAt: later(4) })).body.orderRecorded as string;
