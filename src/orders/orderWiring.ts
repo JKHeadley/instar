@@ -83,17 +83,17 @@ const MAX_PEER_ORDERS = 20_000;
 
 /**
  * Fan-out read, page by page. A 404 (an older peer without the route) or a 503 (the feature
- * off there) counts as holding no orders; any other failure names the peer as
+ * off there) counts as holding no orders. A starting peer or other failure counts as
  * unreadable so the digest's coverage line says so.
  */
-export function buildPeerOrderReader(d: PeerOrderReaderDeps): (opts: { ref?: string }) => Promise<{ copies: PoolOrderCopy[]; unreadable: string[] }> {
+export function buildPeerOrderReader(d: PeerOrderReaderDeps): (opts: { ref?: string; fresh?: boolean }) => Promise<{ copies: PoolOrderCopy[]; unreadable: string[] }> {
   const cacheMs = d.cacheMs ?? 60_000;
   const cache = new Map<string, { at: number; value: { copies: PoolOrderCopy[]; unreadable: string[] } }>();
   const now = d.now ?? Date.now;
   return async (opts) => {
     const key = opts.ref ?? '';
     const hit = cache.get(key);
-    if (hit && now() - hit.at < cacheMs) return hit.value;
+    if (!opts.fresh && hit && now() - hit.at < cacheMs) return hit.value;
     const peers = d.peers().slice(0, d.maxPeers ?? 16);
     const copies: PoolOrderCopy[] = [];
     const unreadable: string[] = [];
@@ -106,7 +106,13 @@ export function buildPeerOrderReader(d: PeerOrderReaderDeps): (opts: { ref?: str
         for (;;) {
           const r = await d.fetchPeer(p, `/orders?scope=local&after=${encodeURIComponent(after)}${ref}`);
           if (!r) { unreadable.push(p.machineId); return; }
-          if (after === '' && (r.status === 404 || r.status === 503)) return; // on a later page the rest is missing
+          if (after === '' && r.status === 404) return;
+          if (after === '' && r.status === 503) {
+            // Older disabled routes can also send an empty response.
+            const problem = await r.json().catch(() => null) as { error?: unknown } | null; // @silent-fallback-ok — only an explicit startup reply changes legacy 503 handling
+            if (problem?.error === 'starting') unreadable.push(p.machineId);
+            return;
+          }
           if (r.status !== 200) { unreadable.push(p.machineId); return; }
           const body = await r.json() as { schemaVersion?: unknown; orders?: unknown; more?: unknown };
           if (body.schemaVersion !== 1 || !Array.isArray(body.orders)) { unreadable.push(p.machineId); return; }
@@ -245,7 +251,11 @@ export function buildOrderRuntime(d: OrderRuntimeDeps): OrderRuntime {
     markAdoptedOnPeer: d.forward
       ? async (machineId, orderId) => {
           const out = await d.forward!(machineId, { op: 'adopt-mark', orderId, hop: 1, origin: d.selfMachineId(), adoptedBy: d.selfMachineId() });
-          return out.kind === 'applied';
+          if (out.kind !== 'applied' || out.block.orderId !== orderId) return false;
+          // A peer with no remaining row acknowledges just the id.
+          if (Object.keys(out.block).length === 1) return true;
+          const checked = validatePeerBlock(out.block, now());
+          return checked.ok ? checked.value : false;
         }
       : undefined,
     chiefOfStaffKey: d.chiefOfStaffKey,

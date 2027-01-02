@@ -407,7 +407,7 @@ describe('AttributionRuntime', () => {
     await runtime.checkWrite(edit('- Justin corrected me'));
     expect((runtime.status().counters as { checks: number }).checks).toBe(1);
     fs.writeFileSync(memory, '# Notes\n- Justin corrected me\n');
-    await runtime.runAudit();
+    await runtime.runAudit([memory]);
     expect(runtime.status().sessionLine).toEqual(expect.stringContaining('credit someone'));
   });
 
@@ -424,7 +424,7 @@ describe('AttributionRuntime', () => {
     fs.writeFileSync(memory, '# Notes\n- Justin corrected me: never spawn on the laptop\n');
     const span = 'Justin corrected me: never spawn on the laptop';
     const runtime = make(async (prompt) => (prompt.includes('You rank logged messages') ? '{"ranked":[0]}' : claims([credit({ span })])));
-    const report = await runtime.runAudit();
+    const report = await runtime.runAudit([memory]);
     expect(report!.unsourced[0].suggestions).toHaveLength(1);
     expect(fs.readFileSync(path.join(stateDir, 'attribution', 'report.json'), 'utf8')).not.toContain(secret);
   });

@@ -68,13 +68,14 @@ describe('buildPeerOrderReader', () => {
     history: [{ eventId: 'ev_1', originMachineId: 'm_peer', kind: 'create', at: '2026-12-05T12:00:00.000Z', actor: { conversationKey: 'telegram:1', verified: true } }],
   };
 
-  it('treats 404 and 503 as holding no orders and other failures as unreadable', async () => {
+  it('distinguishes a starting peer from a missing or disabled orders route', async () => {
     const reader = buildPeerOrderReader({
-      peers: () => [{ machineId: 'a', url: 'u' }, { machineId: 'b', url: 'u' }, { machineId: 'c', url: 'u' }, { machineId: 'd', url: 'u' }, { machineId: 'e', url: 'u' }],
+      peers: () => [{ machineId: 'a', url: 'u' }, { machineId: 'b', url: 'u' }, { machineId: 'c', url: 'u' }, { machineId: 'd', url: 'u' }, { machineId: 'e', url: 'u' }, { machineId: 'f', url: 'u' }],
       fetchPeer: async (p) => {
         if (p.machineId === 'a') return { status: 200, json: async () => ({ schemaVersion: 1, orders: [good, { orderId: 'bad' }] }) };
         if (p.machineId === 'b') return { status: 404, json: async () => ({}) };
         if (p.machineId === 'c') return { status: 503, json: async () => ({}) };
+        if (p.machineId === 'f') return { status: 503, json: async () => ({ error: 'starting' }) };
         if (p.machineId === 'd') return { status: 500, json: async () => ({}) };
         return null;
       },
@@ -82,7 +83,7 @@ describe('buildPeerOrderReader', () => {
     const out = await reader({});
     expect(out.copies.map((c) => c.machineId)).toEqual(['a']);
     // 'a' also sent a malformed copy, so it is named in the coverage line (SEC-203).
-    expect(out.unreadable).toEqual(['a', 'd', 'e']);
+    expect(out.unreadable).toEqual(['a', 'd', 'e', 'f']);
   });
 
   it('skips a peer copy that fails the block shape checks (SEC-203)', async () => {
