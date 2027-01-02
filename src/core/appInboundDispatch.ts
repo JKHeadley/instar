@@ -80,7 +80,7 @@ export interface AppDispatchSessions {
   waitForClaudeReady?(tmuxSession: string, timeoutMs?: number): Promise<boolean>;
   injectMessage(tmuxSession: string, text: string, opts?: { conversationId?: string; onSubmitted?: () => void }): boolean;
   killSession?(sessionId: string): boolean;
-  spawnInteractiveSession(initialMessage?: string, name?: string, options?: { memoryPlaceKey?: string; bootstrapConversationIds?: number[]; framework?: string; defaultModel?: string; thinkingMode?: string; effort?: string; triggeredBy?: string; admissionKind?: 'automatic' | 'operator'; agyOwnerInbound?: boolean }): Promise<string>;
+  spawnInteractiveSession(initialMessage?: string, name?: string, options?: { pickupStopped?: () => boolean; memoryPlaceKey?: string; bootstrapConversationIds?: number[]; framework?: string; defaultModel?: string; thinkingMode?: string; effort?: string; triggeredBy?: string; admissionKind?: 'automatic' | 'operator'; agyOwnerInbound?: boolean }): Promise<string>;
 }
 
 export interface AppDispatchAdmission {
@@ -404,7 +404,7 @@ export type AppStartRefusal = 'not-served' | 'gone' | 'other-session' | 'relay' 
  * session whose name matches, and one session would then serve two conversations (part 2 §2.1).
  */
 export type AppStartOptions = { reason?: 'engine-switch' | 'new' }
-  | { reason: 'pickup'; internalNotice: string; recheck: () => boolean };
+  | { reason: 'pickup'; internalNotice: string; recheck: () => boolean; pickupStopped?: () => boolean };
 
 /**
  * Start an app conversation's session with no new message. After an engine switch the orchestrator
@@ -470,7 +470,7 @@ export function createAppSessionStarter(deps: AppInboundDispatchDeps, start: App
     const name = await deps.sessions.spawnInteractiveSession(bootstrap, undefined, {
       bootstrapConversationIds: [alias], memoryPlaceKey: `app:${conversationKey}`, ...engine,
       // A session someone started from New session is theirs, as the dashboard's other creates are.
-      ...(reason === 'pickup' ? { admissionKind: 'automatic' as const } : {}),
+      ...(opts.reason === 'pickup' ? { admissionKind: 'automatic' as const, pickupStopped: opts.pickupStopped } : {}),
       ...(reason === 'new' ? { triggeredBy: 'dashboard-operator' } : {}),
     });
     if (!name) return refuse(conversationKey, 'spawn-failed', 'the session did not start');

@@ -1711,7 +1711,7 @@ let _pinShare: import('../core/PinShare.js').PinShareProvider | null = null;
 let _appPoolStatusRows: () => { appOwned: Array<{ key: string; epoch: number; status: string }>; appRecent: Array<{ key: string; owner: string; epoch: number; status: string }> } = () => ({ appOwned: [], appRecent: [] });
 /** session-swap-any-conversation §3.3: starts an app conversation's session with no new message (null until wired). */
 /** The Slack respawner SessionRefresh uses, shared with the profile orchestrator (spec §3.2; null until wired). */
-let _slackConversationRespawner: ((sessionName: string, routingKey: string, followUpPrompt: string | undefined, accountSwap?: { configHome?: string; accountId?: string }, pickupReleased?: () => boolean) => Promise<string>) | null = null;
+let _slackConversationRespawner: ((sessionName: string, routingKey: string, followUpPrompt: string | undefined, accountSwap?: { configHome?: string; accountId?: string }, pickupReleased?: () => boolean, pickupStopped?: () => boolean) => Promise<string>) | null = null;
 /** Whether the app reply relay is installed and current (null until app conversations are wired). */
 let _appRelayReady: (() => { ready: true } | { ready: false; reason: string }) | null = null;
 /** Work Board (docs/specs/work-board-asks.md): the runtime, null while off or before app conversations are wired. */
@@ -1957,6 +1957,7 @@ export async function spawnSessionForTopic(
      *  block (never as the person's latest message, never with a `[telegram:N]` tag). Ignored
      *  when a real latest message drives the spawn. */
     internalNotice?: string;
+    pickupStopped?: () => boolean;
     /** Chief of Staff §2.4 step 3: the caller already holds the conversation lock (it is NOT
      *  reentrant), so spawn through the unlocked entry point. Never set outside that lock. */
     unlocked?: boolean;
@@ -2397,6 +2398,7 @@ export async function spawnSessionForTopic(
     ...(spawnOpts?.avoidAccountId ? { avoidAccountId: spawnOpts.avoidAccountId } : {}),
     ...(spawnOpts?.cwd ? { cwd: spawnOpts.cwd } : {}),
     ...(review?.text || spawnOpts?.awaitInitialInjection ? { awaitInitialInjection: true } : {}),
+    ...(spawnOpts?.pickupStopped ? { pickupStopped: spawnOpts.pickupStopped } : {}),
     ...(spawnOpts?.answerTap ? { answerTap: true } : {}),
     ...(review?.text ? { onBootstrapHandoff: review.accepted } : {}),
     ...(spawnOpts?.onFirstMessage ? { onFirstMessage: spawnOpts.onFirstMessage } : {}),
@@ -2510,6 +2512,7 @@ async function respawnSessionForTopic(
     avoidAccountId?: string;
     /** Orders follow-through: hand the new session this internal notice instead of a latest message. */
     internalNotice?: string;
+    pickupStopped?: () => boolean;
     /** SEC-106 decision 7: threaded explicitly to spawnSessionForTopic. */
     firstMessageLabel?: { signedByAgent: string; senderName?: string } },
 ): Promise<void> {
@@ -2583,6 +2586,7 @@ async function respawnSessionForTopic(
         ...(options?.awaitInitialInjection ? { awaitInitialInjection: true } : {}),
         ...(options?.answerTap ? { answerTap: true } : {}),
         ...(options?.onFirstMessage ? { onFirstMessage: options.onFirstMessage } : {}),
+        ...(options?.pickupStopped ? { pickupStopped: options.pickupStopped } : {}),
         ...(options?.internalNotice ? { internalNotice: recoveryPrompt && !(typeof latestMessage === 'string' && latestMessage.length > 0) ? `${recoveryPrompt}\n\n${options.internalNotice}` : options.internalNotice } : {}),
         ...(labelled ? { firstMessageLabel: options!.firstMessageLabel, ...(recoveryPrompt ? { recoveryPreamble: recoveryPrompt } : {}) } : {}),
       }
@@ -27432,7 +27436,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // the parsed channel/thread → registerChannelSession). SessionRefresh
         // kills first; for a fresh respawn it already removed the resume entry.
         slackRespawner: (_slackConversationRespawner = slackRef
-          ? async (sessionName: string, routingKey: string, followUpPrompt: string | undefined, accountSwap?: { configHome?: string; accountId?: string }, pickupReleased?: () => boolean): Promise<string> => {
+          ? async (sessionName: string, routingKey: string, followUpPrompt: string | undefined, accountSwap?: { configHome?: string; accountId?: string }, pickupReleased?: () => boolean, pickupStopped?: () => boolean): Promise<string> => {
               // session-swap-any-conversation §3.1: the conversation's profile, and a resume record
               // only from the same engine (an old record only on the agent default).
               const respawnProfile = conversationSpawnProfile(`slack:${routingKey}`);
@@ -27476,7 +27480,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   ...(bootstrapIds ? { bootstrapConversationIds: bootstrapIds } : {}),
                   ...(accountSwap?.configHome ? { configHome: accountSwap.configHome } : {}),
                   ...(accountSwap?.accountId ? { subscriptionAccountId: accountSwap.accountId } : {}),
-                  ...(pickupReleased ? { admissionKind: 'automatic' as const } : {}),
+                  ...(pickupReleased ? { admissionKind: 'automatic' as const, pickupStopped } : {}),
                   ...respawnProfile.options,
                 },
               );
@@ -30978,18 +30982,18 @@ export async function startServer(options: StartOptions): Promise<void> {
             const outcome = _claimOwnershipForAutonomousSpawn(stopId, sessionKey);
             return outcome === 'dark' && _sessionPoolStage() !== 'dark' ? 'error' : outcome;
           },
-          spawn: async (internalNotice, recheck) => {
+          spawn: async (internalNotice, recheck, pickupStopped) => {
             if (app) {
               const o = conversationSpawnProfile(profileKey).options;
               return !!await _appSessionStarter?.(id, {
                 framework: o.framework ?? null, model: o.defaultModel ?? null,
                 thinkingMode: o.thinkingMode ?? null, effort: o.effort ?? null,
-              }, { reason: 'pickup', internalNotice, recheck });
+              }, { reason: 'pickup', internalNotice, recheck, pickupStopped });
             }
             if (!recheck()) return false;
             if (!_slackConversationRespawner || !repairedSlackRelayReadiness(config).ready) return false;
             if (_spawnAdmission && !_spawnAdmission.admit({ sessionKey, callsite: 'slack-recovery-spawn' }).allow) return false;
-            return startSlackPickup(id, released => _slackConversationRespawner!('', id, internalNotice, undefined, released));
+            return startSlackPickup(id, released => _slackConversationRespawner!('', id, internalNotice, undefined, released, pickupStopped));
           },
         };
       };
@@ -31014,10 +31018,10 @@ export async function startServer(options: StartOptions): Promise<void> {
         // Silent: the pass never tells the person a session came back (nothing it sends reaches the person).
         // The brief goes in as an internal notice, never as the person's latest message (a latest
         // message is framed as the user's Telegram message and the session would answer it there).
-        respawn: (session, topicId, brief) => respawnSessionForTopic(sessionManager, tg, session, topicId, undefined, topicMemory, undefined, undefined, { internalNotice: brief }),
-        spawn: async (topicId, brief) => {
+        respawn: (session, topicId, brief, pickupStopped) => respawnSessionForTopic(sessionManager, tg, session, topicId, undefined, topicMemory, undefined, undefined, { internalNotice: brief, pickupStopped }),
+        spawn: async (topicId, brief, pickupStopped) => {
           const name = (await tg.resolveTopicName(topicId)) ?? `topic-${topicId}`;
-          tg.registerTopicSession(topicId, await spawnSessionForTopic(sessionManager, tg, name, topicId, undefined, topicMemory, undefined, undefined, undefined, { internalNotice: brief }), name);
+          tg.registerTopicSession(topicId, await spawnSessionForTopic(sessionManager, tg, name, topicId, undefined, topicMemory, undefined, undefined, undefined, { internalNotice: brief, pickupStopped }), name);
         },
       });
     }

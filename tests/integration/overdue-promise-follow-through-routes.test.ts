@@ -14,6 +14,7 @@ import path from 'node:path';
 import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
+import { buildTopicStartPath } from '../../src/orders/orderBridge.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -167,6 +168,43 @@ describe('overdue promise follow-through — routes', () => {
       'handoff', 'high', expect.any(String), expect.stringContaining('telegram:3'));
     expect(sends).toEqual([]);
     expect(onTopicMessage).not.toHaveBeenCalled();
+  });
+
+  it('an app stop during startup leaves the promise open with one letter and no retry', async () => {
+    const key = 'app:abcdabcd-abcd-4abc-8abc-abcdabcdabcd';
+    const send = vi.fn(async (..._args: unknown[]) => ({ delivered: true }));
+    let stopped = false;
+    const spawn = vi.fn(async (_brief: string, _recheck: () => boolean, check?: () => boolean) => {
+      stopped = true;
+      if (check?.()) throw Object.assign(new Error('cancelled'), { code: 'PICKUP_STOPPED' });
+      return true;
+    });
+    const pickupTarget = () => ({
+      session: () => null, standDown: () => null, stopped: () => stopped,
+      bindingMatches: () => true, claim: () => 'dark' as const, spawn,
+    });
+    context.ordersBridge = { pickupTarget, startConversation: buildTopicStartPath({
+      pickupTarget, sessionForTopic: () => null, isAlive: () => false, claim: () => 'error',
+      spawn: async () => {}, respawn: async () => {},
+    }) };
+    context.messageRouter = { forceLocalSender: (from: unknown) => from, send };
+    const transport = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string | URL, init?: RequestInit) =>
+      String(input).endsWith('/sessions?scope=pool') ? Promise.resolve(Response.json({
+        sessions: [{ conversationRef: 'telegram:6', tmuxSession: 'chief' }], pool: { failed: [] },
+      })) : transport(input, init));
+    const c = tracker.record({
+      type: 'one-time-action', source: 'agent', userRequest: 'Study the clay.', agentResponse: 'Check the kiln.',
+      sourceConversationKey: key, sourceVerified: true, nextUpdateDueAt: new Date(Date.now() + 3600_000).toISOString(),
+    } as never);
+    for (let i = 0; i < 2; i++) {
+      expect((await api('/commitments/check-in-reminder/pass', { method: 'POST', body: '{}' })).body.errors).toEqual([]);
+    }
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(tracker.get(c.id)?.status).toBe('pending');
+    expect(send).toHaveBeenCalledOnce();
+    expect(String(send.mock.calls[0][5])).toContain('A person ended this. Leave it ended; the promise is still open.');
+    expect(sends).toEqual([]);
   });
 
   it('the pass starts verified app and Slack promises once and sends one internal letter for stops', async () => {
