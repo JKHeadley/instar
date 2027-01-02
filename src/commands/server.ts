@@ -169,7 +169,7 @@ import { JOB_LEASE_POOL_AUTHORITY_READY } from '../scheduler/JobLeaseClaimStore.
 import { resolveRelayUnknownSenderTrustMode } from '../threadline/relayUnknownSenderTrust.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { OwnershipNudgeReceiver, parseOwnershipNudge, sendOwnershipNudges } from '../core/OwnershipNudge.js';
-import { resolveEncryptToPinnedMode, encryptToPinnedModeName } from '../threadline/encryptToPinned.js';
+import { resolveEncryptToPinnedMode, InvitePins } from '../threadline/encryptToPinned.js';
 import { resolveRefuseDowngradeMode } from '../threadline/refuseDowngrade.js';
 import { MarkedPairingInviteFlow } from '../threadline/PairingPendingAcceptMarkers.js';
 import { resolveAntiThrashKnobs, readingValidity } from '../core/SwapAntiThrash.js';
@@ -24852,6 +24852,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     let threadlineShutdown: (() => Promise<void>) | undefined;
     const reportTextOutbox = new ReportTextOutbox({ stateDir: config.stateDir, version: startupVersion, receiver: () => REPORT_TEXT_COLLECTOR_KEY,
       report: (id) => feedback?.get(id) ?? null, maySend: () => config.feedback?.enabled === true });
+    let outboundPins: InvitePins | undefined;
     let threadlineRelayClient: import('../threadline/client/ThreadlineClient.js').ThreadlineClient | undefined;
     let threadlinePairingInvites: import('../threadline/ThreadlineBootstrap.js').ThreadlineBootstrapResult['pairingInvites'];
     // Relay connection-LOSS reader, captured so /threadline/health can report WHY
@@ -24895,7 +24896,29 @@ export async function startServer(options: StartOptions): Promise<void> {
     // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
     await (async () => {
     try {
+      const { enforceForServer: invitePolicy } = await import('../threadline/pairingPolicyServer.js');
+      const pinMachines = coordinator.managers.identityManager;
+      const pinSelf = coordinator.identity?.machineId ?? cjOwnMachineId ?? '';
       const threadline = await bootstrapThreadline({
+        createInvitePins: trust => {
+          outboundPins = new InvitePins({
+            stateDir: config.stateDir, self: pinSelf, trust,
+            enabled: () => liveConfig.get<boolean | undefined>('multiMachine.stateSync.threadlinePairing.enabled',
+              (config.multiMachine?.stateSync as { threadlinePairing?: { enabled?: boolean } } | undefined)?.threadlinePairing?.enabled),
+            allowed: () => {
+              const policy = invitePolicy(config.stateDir);
+              return !!pinSelf && policy.pairing === 'allow' && !policy.catchUp.replicationCatchUpRequired
+                && !!journalSyncApplier && failureReplicationTransport.replicationEnabled && !failureReplicationTransport.failureOnly;
+            },
+            active: id => pinMachines.isMachineActive(id),
+            sign: text => signEd25519(text, pinMachines.loadSigningKey()),
+            verify: (id, text, signature) => {
+              const pem = pinMachines.getSigningPublicKeyPem(id);
+              return !!pem && verifyEd25519(text, signature, pem);
+            },
+          });
+          return outboundPins;
+        },
         pairingPolicyGuard: serverPairingPolicyGuard,
         // Relay acquisition follows the policy tick's last result, re-read fresh on acquire.
         relayAcquireGate: createPolicyRelayPredicate(() => _pairingPolicyTick?.last() ?? null, () => peekPairingPolicy(config.stateDir)),
@@ -25173,34 +25196,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         });
       }
 
-      // Rollout step 5b, item 7: enforce encrypt-to-pinned on a MULTI-machine agent needs
-      // pairing replication, or a machine that takes the relay over has no pin. Startup note only.
-      try {
-        const { encryptToPinnedMultiMachineNote, isThreadlinePairingReplicationEnabled } = await import('../threadline/pairingReplicationWiring.js');
-        const note = encryptToPinnedMultiMachineNote({
-          encryptToPinnedMode: encryptToPinnedModeName(resolveEncryptToPinnedMode(
-            {
-              enabled: liveConfig.get<boolean | undefined>('threadline.encryptToPinned.enabled', undefined),
-              dryRun: liveConfig.get<boolean | undefined>('threadline.encryptToPinned.dryRun', undefined),
-            },
-            config as { developmentAgent?: boolean; threadline?: { encryptToPinned?: { enabled?: boolean; dryRun?: boolean } } },
-          )),
-          activeMachineCount: coordinator.enabled ? coordinator.managers.identityManager.getActiveMachines().length : 1,
-          pairingReplicationEnabled: isThreadlinePairingReplicationEnabled(config),
-        });
-        if (note) {
-          console.warn(pc.yellow(`  [threadline] ${note}`));
-          // Encryption ships on (Justin 2026-10-20), so this now applies to every multi-machine
-          // agent that has not turned pairing replication on: surface it, not just log it.
-          DegradationReporter.getInstance().report({
-            feature: 'Threadline.encryptToPinned',
-            primary: 'every machine of this agent encrypts ordinary chat to peers paired by invite',
-            fallback: 'only the machine that made the pairing always encrypts; another machine that takes the relay uses the older rule',
-            reason: 'pairing replication (multiMachine.stateSync.threadlinePairing) is off on a multi-machine agent',
-            impact: note,
-          });
-        }
-      } catch { /* @silent-fallback-ok — an advisory startup note must never endanger boot */ }
+      // The authenticated health response reads actual invite coverage on demand.
 
       // a2a-required-acknowledgment: the service exists before the relay client does.
       _requiredAckRelayClient = () => threadlineRelayClient as import('../threadline/client/ThreadlineClient.js').ThreadlineClient | null;
@@ -33193,7 +33189,12 @@ export async function startServer(options: StartOptions): Promise<void> {
               const { applyRemoteCare } = await import('../monitoring/machineMaintenance/DrainRehearsal.js');
               return applyRemoteCare(cmd, sender);
             },
-            'session-status': () => {
+            'session-status': (cmd, _sender, env) => {
+              let inviteAdvert;
+              if (cmd.type === 'session-status' && cmd.invitePins) {
+                try { inviteAdvert = outboundPins?.advertise(env.sender, cmd.invitePins); }
+                catch { /* @silent-fallback-ok: omit the optional advert on signing failure, preserving presence */ }
+              }
               const base = machinePoolRegistry?.getCapacity(meshSelfId) ?? { machineId: meshSelfId };
               // COHERENCE-JOURNAL-SPEC §3.4 rule 5: advertise this machine's OWN
               // durably-flushed stream heads so a peer can compute deltas. {}
@@ -33221,7 +33222,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               // copy on the self beat was stamped up to 30 s ago, which would let a
               // receiver's 60 s freshness check pass a ~90 s-old report.
               const liveLoadReport = _machineLoadSampler?.read() ?? null;
-              return { ...base, serverDownRecovery:currentRecoveryStatus(), ..._appPoolStatusRows(), ...(liveLoadReport ? { loadReport: liveLoadReport } : {}), journalAdvert, peerSightings, ...(commitmentsAdvert ? { commitmentsAdvert } : {}), ...(preferencesAdvert ? { preferencesAdvert } : {}) };
+              return { ...base, ...(inviteAdvert ? { inviteAdvert } : {}), serverDownRecovery:currentRecoveryStatus(), ..._appPoolStatusRows(), ...(liveLoadReport ? { loadReport: liveLoadReport } : {}), journalAdvert, peerSightings, ...(commitmentsAdvert ? { commitmentsAdvert } : {}), ...(preferencesAdvert ? { preferencesAdvert } : {}) };
             },
             // A2A cross-machine route (docs/specs/a2a-cross-machine-route.md).
             // Both verbs are ALWAYS registered; with the gate off both refuse.
@@ -33356,6 +33357,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             'journal-sync': (cmd, _sender, env) => {
               const c = cmd as import('../core/MeshRpc.js').MeshCommand & { type: 'journal-sync' };
               if (!journalSyncApplier) return { ok: false, reason: 'journal disabled' };
+              if (c.invitePins) return { inviteKeys: outboundPins?.serve(env.sender, c.invitePins) };
               if (c.request) {
                 if (!isFailureReplicationKindAllowed(failureReplicationTransport, c.request.kind)) return { ok: false, reason: 'journal kind disabled' };
                 // §3.4 rule 5 serve-batch byte cap (coherenceJournal.replication
@@ -37177,7 +37179,17 @@ export async function startServer(options: StartOptions): Promise<void> {
             log: (line) => console.log(pc.dim(`  [peer-presence] ${line}`)),
             onPeerRecorded: (m) => onPeerBack(m), // ws re-arm + queued-commitment re-fire; no-op when dark
             fetchPeerCapacity: async (machineId, url) => {
-              const res = await meshClient.send({ machineId, url }, { type: 'session-status' }, 0);
+              const pins = outboundPins;
+              const offer = pins?.begin(machineId);
+              const res = await meshClient.send({ machineId, url }, { type: 'session-status', ...(offer ? { invitePins: offer } : {}) }, 0);
+              if (pins && offer && res.ok) {
+                const advert = (res.result as { inviteAdvert?: unknown } | undefined)?.inviteAdvert;
+                // A delayed page must not stall capacity or ordinary journal streams.
+                void pins.receive(machineId, offer, advert, async page => {
+                  const reply = await meshClient.send({ machineId, url }, { type: 'journal-sync', invitePins: page }, 0);
+                  return reply.ok ? (reply.result as { inviteKeys?: unknown } | undefined)?.inviteKeys : undefined;
+                }).catch(() => { /* @silent-fallback-ok: retain verified pages across a failed transport */ });
+              }
               if (res.ok && res.result && typeof res.result === 'object') {
                 observeRecoveryPeer(machineId,(res.result as {serverDownRecovery?:unknown}).serverDownRecovery);
                 // The journal advert is the one slice that needs closure context

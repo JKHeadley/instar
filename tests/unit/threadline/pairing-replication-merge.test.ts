@@ -6,7 +6,7 @@
  * CoherenceJournal (own stream), JournalSyncApplier (peer apply + commit observer),
  * ReplicatedPeerStreamReader, the no-clobber union reader, and AgentTrustManager.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -41,12 +41,14 @@ import { DroppedOriginRegistry } from '../../../src/core/RollbackUnmerge.js';
 import type { HlcTimestamp } from '../../../src/core/HybridLogicalClock.js';
 import type { OriginRecord } from '../../../src/core/UnionReader.js';
 import { AgentTrustManager } from '../../../src/threadline/AgentTrustManager.js';
+import { MessageEncryptor, deriveX25519PublicKey } from '../../../src/threadline/client/MessageEncryptor.js';
+import { ThreadlineClient, ENCRYPT_TO_LOOKUP_FAILED } from '../../../src/threadline/client/ThreadlineClient.js';
+import * as pinModule from '../../../src/threadline/encryptToPinned.js';
 import { createEncryptToPinnedResolver, createEncryptToPinnedCounters, type EncryptToPinnedMode } from '../../../src/threadline/encryptToPinned.js';
 import { assertCanShareCredential } from '../../../src/threadline/CredentialShareGate.js';
 import {
   applyReplicatedPairingInheritance,
   attachThreadlinePairingReplication,
-  encryptToPinnedMultiMachineNote,
   isThreadlinePairingReplicationEnabled,
   type PairingReplicationWiring,
 } from '../../../src/threadline/pairingReplicationWiring.js';
@@ -284,9 +286,701 @@ describe('inheritance wired on merge', () => {
     tick = 5000;
   });
   afterEach(() => {
+    if (vi.isFakeTimers()) vi.useRealTimers();
     try { journal.close(); } catch { /* best effort */ }
     trust.flush();
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/threadline/pairing-replication-merge.test.ts' });
+  });
+
+  function machines(invited = peer(), standby = false, second?: crypto.KeyObject) {
+    expect(pinModule).toHaveProperty('InvitePins');
+    const otherDir = path.join(dir, 'origin');
+    fs.mkdirSync(path.join(otherDir, 'threadline'), { recursive: true });
+    const origin = new AgentTrustManager({ stateDir: otherDir, machineId: PEER_A });
+    expect(origin.markInviteVerified(invited.fp, { peerIdentityPub: invited.key, via: 'fixture' })).toBe(true);
+    origin.flush();
+    const switches = { send: undefined as boolean | undefined, receive: undefined as boolean | undefined,
+      allow: true, active: true, now: Date.now() };
+    const pair = crypto.generateKeyPairSync('ed25519');
+    const common = {
+      active: (id: string) => id === SELF || (switches.active && id === PEER_A) || (!!second && id === PEER_C),
+      now: () => switches.now,
+      sign: (text: string) => crypto.sign(null, Buffer.from(text), pair.privateKey).toString('base64'),
+      verify: (id: string, text: string, sig: string) => {
+        const key = id === PEER_A ? pair.publicKey : id === PEER_C ? second : undefined;
+        return !!key && crypto.verify(null, Buffer.from(text), key, Buffer.from(sig, 'base64'));
+      },
+    };
+    const restartOrigin = (list: AgentTrustManager | undefined) =>
+      new pinModule.InvitePins({ ...common, self: PEER_A, trust: list, stateDir: otherDir,
+        enabled: () => switches.send, allowed: () => true });
+    const sender = restartOrigin(origin);
+    const restart = () => new pinModule.InvitePins({ ...common, self: SELF, trust, stateDir: dir,
+      enabled: () => switches.receive, allowed: () => switches.allow });
+    const receiver = standby ? new pinModule.InvitePins({ ...common, self: SELF, trust: undefined, stateDir: dir,
+      enabled: () => switches.receive, allowed: () => switches.allow }) : restart();
+    const sync = async (target = receiver, source = sender) => {
+      const offer = target.begin(PEER_A)!;
+      await target.receive(PEER_A, offer, source.advertise(SELF, offer), async page => source.serve(SELF, page));
+    };
+    return { sender, receiver, invited, origin, switches, sync, restart, restartOrigin, verify: common.verify };
+  }
+
+  it('a relay successor can use a delayed invite pin without inheriting trust when sharing is unset', async () => {
+    const probe = peer();
+    const send = createEncryptToPinnedResolver({ trustManager: trust, mode: () => ENFORCE,
+      counters: createEncryptToPinnedCounters(), outboundInvite: fp => fp === probe.fp ? Buffer.from(probe.key, 'hex') : null });
+    expect(send(probe.fp, 'send')).toEqual(Buffer.from(probe.key, 'hex'));
+    const { receiver, invited, sync, sender, switches } = machines();
+    const resolve = createEncryptToPinnedResolver({ trustManager: trust, mode: () => ENFORCE,
+      counters: createEncryptToPinnedCounters(), outboundInvite: fp => receiver.resolve(fp) });
+    expect(resolve(invited.fp, 'send')).toBeNull();
+    const offer = receiver.begin(PEER_A)!;
+    await receiver.receive(PEER_A, offer, sender.advertise(SELF, offer), async () => undefined);
+    expect(receiver.health()).toMatchObject({ state: 'degraded', missing: 1 });
+    expect(resolve(invited.fp, 'send')).toBeNull();
+    expect(resolve(peer().fp, 'send')).toBeNull();
+    await sync();
+    expect(resolve(invited.fp, 'send')).toEqual(Buffer.from(invited.key, 'hex'));
+    expect(receiver.health()).toMatchObject({ state: 'covered', missing: 0 });
+    expect(resolve(invited.fp, 'check')).toBeNull();
+    switches.receive = true;
+    wiring = makeWiring(GATE_ON);
+    await sync();
+    expect(resolve(invited.fp, 'send')).toEqual(Buffer.from(invited.key, 'hex'));
+    expect(trust.getProfileByFingerprint(invited.fp)).toBeNull();
+    expect(reader.listRecordKeys(THREADLINE_PAIRING_STORE_KEY)).toHaveLength(0);
+  });
+
+  it('two old polls and an unsolicited pull disclose no invite while ordinary records progress', () => {
+    const { sender, receiver, invited, switches } = machines();
+    for (let i = 0; i < 2; i++) {
+      expect(sender.advertise(SELF)).toBeUndefined();
+      const other = peer();
+      applyPeer(PEER_A, other, 1000 + i, 'sas');
+      expect(reader.listRecordKeys(THREADLINE_PAIRING_STORE_KEY)).toHaveLength(i + 1);
+    }
+    const offer = receiver.begin(PEER_A)!;
+    expect(sender.serve(SELF, { offer, token: 'absent', offset: 0 })).toBeUndefined();
+    const ticket = sender.advertise(SELF, offer)!;
+    expect(JSON.stringify(ticket)).not.toContain(invited.key);
+    const page = { offer: receiver.begin(PEER_A)!, token: ticket.token, offset: 0 };
+    expect(sender.serve(PEER_C, page)).toBeUndefined();
+    expect(sender.serve(SELF, page)).toEqual([invited.key]);
+    switches.send = false;
+    expect(sender.serve(SELF, page)).toBeUndefined();
+    expect(sender.advertise(SELF, offer)).toBeUndefined();
+    switches.send = undefined;
+    switches.now += 16_000;
+    expect(sender.advertise(SELF, offer)).toBeUndefined();
+    switches.receive = false;
+    expect(receiver.begin(PEER_A)).toBeUndefined();
+  });
+
+  it('a refusal before receipt or use invalidates evidence until a fresh exchange', async () => {
+    const { receiver, sender, switches, sync, invited } = machines();
+    const tampered = receiver.begin(PEER_A)!;
+    await receiver.receive(PEER_A, tampered, sender.advertise(SELF, tampered), async () => [peer().key]);
+    expect(receiver.resolve(invited.fp)).toBeNull();
+    const offer = receiver.begin(PEER_A)!;
+    await receiver.receive(PEER_A, offer, sender.advertise(SELF, offer), async page => {
+      const keys = sender.serve(SELF, page);
+      switches.allow = false;
+      return keys;
+    });
+    switches.allow = true;
+    expect(receiver.resolve(invited.fp)).toBeNull();
+    await sync();
+    expect(receiver.resolve(invited.fp)).toEqual(Buffer.from(invited.key, 'hex'));
+    switches.allow = false;
+    expect(receiver.resolve(invited.fp)).toBeNull();
+    switches.allow = true;
+    expect(receiver.resolve(invited.fp)).toBeNull();
+    await sync();
+    switches.active = false;
+    expect(receiver.resolve(invited.fp)).toBeNull();
+    switches.active = true;
+    expect(receiver.resolve(invited.fp)).toBeNull();
+    await sync();
+    expect(receiver.resolve(invited.fp)).toEqual(Buffer.from(invited.key, 'hex'));
+  });
+
+  function ordinaryClient(resolve: ReturnType<typeof createEncryptToPinnedResolver>) {
+    const client = new ThreadlineClient({ acquireAllowed: () => true, name: 'fixture', stateDir: dir });
+    client.setEncryptToResolver(resolve);
+    const sent: unknown[] = [];
+    Object.assign(client, { identity: { fingerprint: 'fixture' }, relayClient: { sendMessage: (e: unknown) => sent.push(e) } });
+    return { client, sent };
+  }
+
+  it('disabled sharing leaves ordinary delivery available and reports missing coverage while withdrawals still refuse', async () => {
+    const { receiver, switches, origin, sync, invited } = machines();
+    const other = peer();
+    expect(origin.markInviteVerified(other.fp, { peerIdentityPub: other.key, via: 'fixture' })).toBe(true);
+    await sync();
+    expect(origin.markVerificationFailed(invited.fp, 'withdrawn')).toBe(true);
+    await sync();
+    switches.receive = false;
+    const { client, sent } = ordinaryClient(createEncryptToPinnedResolver({ trustManager: trust, mode: () => ENFORCE,
+      counters: createEncryptToPinnedCounters(), outboundInvite: fp => receiver.resolve(fp) }));
+    client.sendAuto(other.fp, 'ordinary');
+    expect(() => client.sendAuto(invited.fp, 'blocked')).toThrow();
+    expect(sent).toHaveLength(1);
+    expect(receiver.health()).toMatchObject({ state: 'degraded', missing: 1, withdrawn: 1 });
+    switches.receive = undefined;
+    expect(receiver.resolve(other.fp)).toBeNull();
+    await sync();
+    expect(receiver.resolve(other.fp)).toEqual(Buffer.from(other.key, 'hex'));
+    expect(receiver.resolve(invited.fp)).toBe(false);
+  });
+
+  it('a signed standby reply preserves an existing pin until origin opt-out and cannot restore it', async () => {
+    const { sync, restart, restartOrigin, switches, invited, verify } = machines(peer(), true);
+    await sync();
+    const holder = restart();
+    const standby = restartOrigin(undefined);
+    const offer = holder.begin(PEER_A)!;
+    const reply = standby.advertise(SELF, offer)!;
+    expect(reply).toMatchObject({ token: 'cannot-say', marks: [], offer });
+    const text = JSON.stringify(['threadline-invite-pin/v1', PEER_A, SELF, offer, reply.token, []]);
+    expect(verify(PEER_A, text, reply.signature)).toBe(true);
+    const pull = vi.fn(async () => undefined);
+    await holder.receive(PEER_A, offer, reply, pull);
+    expect(pull).not.toHaveBeenCalled();
+    expect(holder.resolve(invited.fp)).toEqual(Buffer.from(invited.key, 'hex'));
+    switches.send = false;
+    await sync(holder, standby);
+    expect(holder.resolve(invited.fp)).toBeNull();
+    switches.send = undefined;
+    await sync(holder, standby);
+    expect(holder.resolve(invited.fp)).toBeNull();
+    await sync(holder);
+    expect(holder.resolve(invited.fp)).toEqual(Buffer.from(invited.key, 'hex'));
+    const current = holder.begin(PEER_A)!;
+    await holder.receive(PEER_A, current, { ...reply, offer: current }, pull);
+    expect(holder.resolve(invited.fp)).toBeNull();
+    await sync(holder);
+    expect(holder.resolve(invited.fp)).toEqual(Buffer.from(invited.key, 'hex'));
+    await holder.receive(PEER_A, holder.begin(PEER_A)!, reply, pull);
+    expect(holder.resolve(invited.fp)).toBeNull();
+  });
+
+  function failDecisions() {
+    const rename = fs.renameSync;
+    return vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (String(to).endsWith('outbound-invite-decisions.json')) throw new Error('fixture write failed');
+      rename(from, to);
+    });
+  }
+
+  it('a publication waits for a durable retry so a cleared profile still withdraws after restart', async () => {
+    const { sender, receiver, origin, invited, sync, restartOrigin } = machines();
+    const failed = failDecisions();
+    try {
+      expect(sender.advertise(SELF, receiver.begin(PEER_A)!)).toBeUndefined();
+      expect(sender.health().state).toBe('degraded');
+    } finally { failed.mockRestore(); }
+    await sync();
+    expect(receiver.resolve(invited.fp)).toEqual(Buffer.from(invited.key, 'hex'));
+    const empty = vi.spyOn(origin, 'listProfiles').mockReturnValue([]);
+    try { await sync(receiver, restartOrigin(origin)); }
+    finally { empty.mockRestore(); }
+    expect(receiver.resolve(invited.fp)).toBe(false);
+  });
+
+  it('a failed withdrawal write retires the old page across restart and retries unchanged decisions', async () => {
+    const { receiver, origin, invited, sync, sender, restart } = machines();
+    await sync();
+    expect(receiver.resolve(invited.fp)).toEqual(Buffer.from(invited.key, 'hex'));
+    expect(origin.markVerificationFailed(invited.fp, 'withdrawn')).toBe(true);
+    origin.flush();
+    expect(sender.advertise(SELF, receiver.begin(PEER_A)!)!.marks[0].withdrawn).toBe(true);
+    const failed = failDecisions();
+    try {
+      await sync();
+      expect(receiver.resolve(invited.fp)).toBe(false);
+      expect(receiver.resolve(peer().fp)).toBeNull();
+      expect(receiver.health().state).toBe('degraded');
+    } finally { failed.mockRestore(); }
+    const again = restart();
+    expect(again.resolve(invited.fp)).toBe(false);
+    await sync(again);
+    expect(again.health().state).toBe('withdrawn');
+    fs.writeFileSync(path.join(dir, 'threadline', 'outbound-invite-marks.json'), '{');
+    expect(restart().resolve(invited.fp)).toBe(false);
+  });
+
+  it('a failed page rename during opt-out invalidates only that origin across restart until fresh delivery', async () => {
+    const pair = crypto.generateKeyPairSync('ed25519');
+    const { receiver, invited, switches, sync, restart, restartOrigin } = machines(peer(), false, pair.publicKey);
+    const other = peer();
+    const stateDir = path.join(dir, 'second');
+    fs.mkdirSync(path.join(stateDir, 'threadline'), { recursive: true });
+    const list = new AgentTrustManager({ stateDir, machineId: PEER_C });
+    expect(list.markInviteVerified(other.fp, { peerIdentityPub: other.key, via: 'fixture' })).toBe(true);
+    list.flush();
+    const second = new pinModule.InvitePins({ stateDir, self: PEER_C, trust: list,
+      enabled: () => undefined, allowed: () => true, active: id => id === SELF || id === PEER_C,
+      now: () => switches.now, verify: () => false,
+      sign: text => crypto.sign(null, Buffer.from(text), pair.privateKey).toString('base64') });
+    const offer = receiver.begin(PEER_C)!;
+    await receiver.receive(PEER_C, offer, second.advertise(SELF, offer), async page => second.serve(SELF, page));
+    await sync();
+    const check = (target: typeof receiver, available: boolean) => {
+      expect(target.resolve(other.fp)).toEqual(Buffer.from(other.key, 'hex'));
+      expect(target.resolve(invited.fp)).toEqual(available ? Buffer.from(invited.key, 'hex') : null);
+    };
+    check(receiver, true);
+    const folder = path.join(dir, 'threadline');
+    const file = path.join(folder, 'outbound-invite-marks.json');
+    const original = fs.readFileSync(file, 'utf8');
+    const rename = fs.renameSync;
+    const failed = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (String(to) === file) throw new Error('fixture page rename failed');
+      rename(from, to);
+    });
+    switches.send = false;
+    try { await sync(); } finally { failed.mockRestore(); }
+    check(receiver, false);
+    expect(fs.readFileSync(file, 'utf8')).toBe(original);
+    const holder = restart();
+    check(holder, false);
+    expect(fs.readdirSync(folder).filter(name => name.includes('outbound-invite-marks.json')))
+      .toEqual(['outbound-invite-marks.json']);
+    switches.send = undefined;
+    await sync(holder, restartOrigin(undefined));
+    check(holder, false);
+    await sync(holder);
+    check(holder, true);
+    check(restart(), true);
+  });
+
+  it('the next page discloses no keys when the writer opts out during a pull', async () => {
+    const { sender, receiver, origin, switches, invited } = machines();
+    for (let i = 0; i < 32; i++) {
+      const p = peer();
+      expect(origin.markInviteVerified(p.fp, { peerIdentityPub: p.key, via: 'fixture' })).toBe(true);
+    }
+    origin.flush();
+    const offer = receiver.begin(PEER_A)!;
+    const pages: number[] = [];
+    await receiver.receive(PEER_A, offer, sender.advertise(SELF, offer), async page => {
+      pages.push(page.offset);
+      if (page.offset) switches.send = false;
+      const keys = sender.serve(SELF, page);
+      if (page.offset) expect(keys).toBeUndefined();
+      return keys;
+    });
+    expect(pages).toEqual([0, 32]);
+    expect(receiver.resolve(invited.fp)).toBeNull();
+  });
+
+  it('a withdrawal during opt-out survives restart, catch-up and delayed replay', async () => {
+    const { sender, receiver, switches, sync, invited, origin, restart } = machines();
+    await sync();
+    const old = receiver.begin(PEER_A)!;
+    const stale = sender.advertise(SELF, old)!;
+    switches.receive = false;
+    expect(receiver.resolve(invited.fp)).toBeNull();
+    expect(origin.markVerificationFailed(invited.fp, 'withdrawn')).toBe(true);
+    origin.flush();
+    switches.receive = undefined;
+    const next = restart();
+    expect(next.resolve(invited.fp)).toBeNull();
+    await sync(next);
+    const again = restart();
+    const offer = again.begin(PEER_A)!;
+    await again.receive(PEER_A, offer, stale, async () => [invited.key]);
+    expect(again.resolve(invited.fp)).toBe(false);
+    await sync(again);
+    expect(again.resolve(invited.fp)).toBe(false);
+    expect(trust.getProfileByFingerprint(invited.fp)).toBeNull();
+  });
+
+  it('a restarted standby encrypts to the invited key after the holder has been offline for over a minute', async () => {
+    const recipient = generateIdentityKeyPair();
+    const key = recipient.publicKey.toString('hex');
+    const { invited, sync, switches, restart } = machines({ key, fp: key.slice(0, 32) }, true);
+    await sync();
+    switches.now += 90_000;
+    const successor = restart();
+    successor.begin(PEER_A); // No response from the former holder.
+    const client = new ThreadlineClient({ acquireAllowed: () => true, name: 'fixture', stateDir: dir });
+    client.setEncryptToResolver(createEncryptToPinnedResolver({ trustManager: trust, mode: () => ENFORCE,
+      counters: createEncryptToPinnedCounters(), outboundInvite: fp => successor.resolve(fp) }));
+    const own = generateIdentityKeyPair();
+    const wire: Parameters<MessageEncryptor['decrypt']>[0][] = [];
+    Object.assign(client, {
+      encryptor: new MessageEncryptor(own.privateKey, own.publicKey),
+      relayClient: { sendMessage: (envelope: typeof wire[number]) => wire.push(envelope) },
+    });
+    expect(client.hasEncryptedSendPath(invited.fp)).toBe(false);
+    client.send(invited.fp, 'parcel');
+    expect(wire).toHaveLength(1);
+    const reader = new MessageEncryptor(recipient.privateKey, recipient.publicKey);
+    expect(reader.decrypt(wire[0], own.publicKey, deriveX25519PublicKey(own.privateKey)).content).toBe('parcel');
+    expect(trust.getProfileByFingerprint(invited.fp)).toBeNull();
+  });
+
+  it('a delayed withdrawal wins over an older page still in flight and its replay after restart', async () => {
+    const { sender, receiver, origin, invited, sync, restart } = machines();
+    const old = receiver.begin(PEER_A)!;
+    const ticket = sender.advertise(SELF, old)!;
+    let replay!: string[];
+    await receiver.receive(PEER_A, old, ticket, async page => {
+      replay = sender.serve(SELF, page)!;
+      expect(replay).toEqual([invited.key]);
+      expect(origin.markVerificationFailed(invited.fp, 'withdrawn')).toBe(true);
+      origin.flush();
+      await sync();
+      return replay;
+    });
+    expect(receiver.resolve(invited.fp)).toBe(false);
+    const again = restart();
+    const current = again.begin(PEER_A)!;
+    await again.receive(PEER_A, current, ticket, async () => replay);
+    expect(again.resolve(invited.fp)).toBe(false);
+  });
+
+  it('a damaged page cache preserves a withdrawal without blocking an unrelated send', async () => {
+    const { invited, origin, sync, restart } = machines();
+    const other = peer();
+    expect(origin.markInviteVerified(other.fp, { peerIdentityPub: other.key, via: 'fixture' })).toBe(true);
+    origin.flush();
+    await sync();
+    expect(origin.markVerificationFailed(invited.fp, 'withdrawn')).toBe(true);
+    origin.flush();
+    await sync();
+    fs.writeFileSync(path.join(dir, 'threadline', 'outbound-invite-marks.json'), '{');
+    const again = restart();
+    const resolve = createEncryptToPinnedResolver({ trustManager: trust, mode: () => ENFORCE,
+      counters: createEncryptToPinnedCounters(), outboundInvite: fp => again.resolve(fp) });
+    expect(resolve(invited.fp, 'send')).toBe(ENCRYPT_TO_LOOKUP_FAILED);
+    expect(resolve(other.fp, 'send')).toBeNull();
+    expect(again.health()).toMatchObject({ state: 'degraded', missing: 1, withdrawn: 1 });
+    const { client, sent } = ordinaryClient(resolve);
+    expect(() => client.sendAuto(invited.fp, 'blocked')).toThrow();
+    client.sendAuto(peer().fp, 'ordinary');
+    expect(sent).toHaveLength(1);
+    await sync(again);
+    expect(again.resolve(other.fp)).toEqual(Buffer.from(other.key, 'hex'));
+    expect(again.health()).toMatchObject({ state: 'covered', missing: 0 });
+    expect(again.resolve(invited.fp)).toBe(false);
+  });
+
+  function fleet() {
+    expect(pinModule).toHaveProperty('InvitePins');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const at = (hour: number) => vi.setSystemTime(Date.parse(VERIFIED_AT) + hour * 3_600_000);
+    at(0);
+    const { fp, key } = peer();
+    const keys = new Map([PEER_A, SELF, PEER_C].map(id => [id, crypto.generateKeyPairSync('ed25519')] as const));
+    function machine(id: string) {
+      const stateDir = path.join(dir, id);
+      fs.mkdirSync(path.join(stateDir, 'threadline'), { recursive: true });
+      const list = new AgentTrustManager({ stateDir, machineId: id });
+      const pins = new pinModule.InvitePins({ self: id, stateDir, trust: list,
+        enabled: () => undefined, allowed: () => true, active: other => keys.has(other),
+        sign: data => crypto.sign(null, Buffer.from(data), keys.get(id)!.privateKey).toString('base64'),
+        verify: (other, data, sig) => crypto.verify(null, Buffer.from(data), keys.get(other)!.publicKey, Buffer.from(sig, 'base64')),
+      });
+      const confirm = () => {
+        expect(list.markInviteVerified(fp, { peerIdentityPub: key, via: 'fixture' })).toBe(true);
+        list.flush();
+      };
+      const own = peer();
+      const words = (finish = true, clearFailed = false) => {
+        const pairing = list.startStaticPairing(fp, {
+          ownIdentityPub: Buffer.from(own.key, 'hex'), ownFp: own.fp, clearFailed, peerIdentityPub: Buffer.from(key, 'hex'),
+        });
+        expect(pairing.outcome).toBe('started');
+        if (finish && pairing.outcome === 'started') {
+          expect(list.markMutualVerified(fp, { pairingId: pairing.pairingId, operatorConfirm: true })).toBe(true);
+        }
+        list.flush();
+      };
+      return { id, pins, list, confirm, words };
+    }
+    type Machine = ReturnType<typeof machine>;
+    const sync = async (source: Machine, target: Machine, withPage = true) => {
+      const offer = target.pins.begin(source.id)!;
+      const ticket = source.pins.advertise(target.id, offer)!;
+      expect(ticket).toBeDefined();
+      await target.pins.receive(source.id, offer, ticket, async page => withPage ? source.pins.serve(target.id, page) : undefined);
+      return ticket.marks[0].at;
+    };
+    const a = machine(PEER_A), b = machine(SELF), c = machine(PEER_C);
+    a.confirm();
+    const withdraw = (pause = false) => {
+      expect(pause ? a.list.demoteInvitePairing(fp, 'duplicate') : a.list.markVerificationFailed(fp, 'removed')).toBe(true);
+      a.list.flush();
+    };
+    const start = async (pause = false, confirmHour = 2) => {
+      await sync(a, c);
+      at(1);
+      withdraw(pause);
+      await sync(a, c);
+      expect(c.pins.resolve(fp)).toBe(false);
+      at(confirmHour);
+      b.confirm();
+    };
+    return { a, b, c, fp, key: Buffer.from(key, 'hex'), start, sync, withdraw, at, machine };
+  }
+
+  it('a later confirmation supplies the invite key on takeover and on return to the paused machine', async () => {
+    const { a, b, c, fp, key, start, sync } = fleet();
+    await start(true);
+    await sync(b, c);
+    await sync(b, a);
+    expect(c.pins.resolve(fp)).toEqual(key);
+    expect(c.pins.health()).toMatchObject({ state: 'covered', withdrawn: 0 });
+    expect(a.pins.resolve(fp)).toEqual(key);
+    expect(a.list.getProfileByFingerprint(fp)?.pairingState).toBe('invite-accepted');
+  });
+
+  it('a later confirmation restores other holders while an explicit local unpairing still refuses', async () => {
+    const { a, b, c, fp, key, start, sync } = fleet();
+    await start();
+    await sync(b, c);
+    await sync(b, a);
+    expect(c.pins.resolve(fp)).toEqual(key);
+    expect(a.pins.resolve(fp)).toBe(false);
+  });
+
+  it('a later explicit withdrawal supersedes a pause even when the holder missed a reconfirmation', async () => {
+    const { a, b, c, fp, key, start, sync, withdraw, at } = fleet();
+    await start(true);
+    await sync(b, c);
+    expect(c.pins.resolve(fp)).toEqual(key);
+    at(3);
+    withdraw();
+    expect(await sync(a, c)).toBe(Date.now());
+    expect(c.pins.resolve(fp)).toBe(false);
+    at(4);
+    b.confirm();
+    await sync(b, c);
+    expect(c.pins.resolve(fp)).toEqual(key);
+    at(5);
+    a.confirm();
+    expect(Reflect.get(a.list.getProfileByFingerprint(fp)!, 'verificationFailedAt')).toBeUndefined();
+    at(6);
+    withdraw();
+    await sync(a, c);
+    expect(c.pins.resolve(fp)).toBe(false);
+  });
+
+  it('profile edits cannot renew an explicit withdrawal or a previously published legacy withdrawal', async () => {
+    const { a, b, c, fp, key, sync, withdraw, at } = fleet();
+    await sync(a, c);
+    at(1);
+    withdraw();
+    const event = Date.now();
+    at(2);
+    b.confirm();
+    await sync(b, c);
+    at(3);
+    const profile = a.list.getProfileByFingerprint(fp)!;
+    profile.updatedAt = new Date().toISOString();
+    expect(await sync(a, c)).toBe(event);
+    expect(c.pins.resolve(fp)).toEqual(key);
+    Reflect.deleteProperty(profile, 'verificationFailedAt');
+    expect(await sync(a, c)).toBe(event);
+    expect(c.pins.resolve(fp)).toEqual(key);
+  });
+
+  it('a tie, an undated pause or a conflicting key cannot authorize a send', async () => {
+    const { a, b, c, fp, start, sync, at } = fleet();
+    await start(true, 1);
+    await sync(b, c);
+    expect(c.pins.resolve(fp)).toBe(false);
+    at(3);
+    b.confirm();
+    await sync(b, a);
+    const local = a.list.getProfileByFingerprint(fp)!;
+    expect(a.pins.resolve(fp)).toBeTruthy();
+    const original = local.invitePausedAt;
+    for (const invalid of [undefined, 'invalid']) {
+      local.invitePausedAt = invalid;
+      expect(a.pins.resolve(fp)).toBe(false);
+    }
+    local.invitePausedAt = original;
+    local.peerIdentityPub = fp + peer().key.slice(32);
+    expect(a.pins.resolve(fp)).toBe(false);
+  });
+
+  it('a later withdrawal blocks even a locally confirmed invite until a newer local pairing', async () => {
+    const { a, b, fp, sync, withdraw, at } = fleet();
+    await sync(a, b);
+    at(1);
+    b.confirm();
+    at(2);
+    withdraw();
+    await sync(a, b);
+    expect(b.pins.resolve(fp)).toBe(false);
+    for (const invalid of [undefined, 'invalid']) {
+      b.list.getProfileByFingerprint(fp)!.verifiedAt = invalid;
+      expect(b.pins.resolve(fp)).toBe(false);
+    }
+    at(3);
+    b.confirm();
+    expect(b.pins.resolve(fp)).toBeNull();
+  });
+
+  it('a signed confirmation without its key leaves the withdrawal in force and coverage missing', async () => {
+    const { a, b, c, fp, key, start, sync, at, machine } = fleet();
+    await start();
+    await sync(b, c, false);
+    expect(c.pins.resolve(fp)).toBe(false);
+    expect(c.pins.health()).toMatchObject({ state: 'degraded', missing: 1 });
+    at(3);
+    a.confirm();
+    await sync(a, c, false);
+    const again = machine(PEER_C);
+    expect(again.pins.resolve(fp)).toBe(false);
+    await sync(a, again);
+    expect(again.pins.resolve(fp)).toEqual(key);
+  });
+
+  it('a cleared profile withdraws at first observation and keeps that time after restart', async () => {
+    const { a, b, c, fp, sync, at, machine } = fleet();
+    await sync(a, c);
+    at(1);
+    b.confirm();
+    await sync(b, c);
+    at(2);
+    const cleared = Date.now();
+    const empty = vi.spyOn(a.list, 'listProfiles').mockReturnValue([]);
+    try { expect(await sync(a, c)).toBe(cleared); } finally { empty.mockRestore(); }
+    expect(c.pins.resolve(fp)).toBe(false);
+    at(3);
+    const again = machine(PEER_A);
+    const absent = vi.spyOn(again.list, 'listProfiles').mockReturnValue([]);
+    try { expect(await sync(again, c)).toBe(cleared); } finally { absent.mockRestore(); }
+  });
+
+  it('words alone never advertise an invitation or block ordinary routing after removal', () => {
+    const { b, c, fp } = fleet();
+    b.words();
+    const marks = () => b.pins.advertise(c.id, c.pins.begin(b.id))?.marks;
+    expect(marks()).toEqual([]);
+    expect(b.pins.resolve(fp)).toBeNull();
+    expect(b.list.markVerificationFailed(fp, 'removed')).toBe(true);
+    expect(b.pins.resolve(fp)).toBeNull();
+    expect(marks()).toEqual([]);
+  });
+
+  it('confirming a published invitation by words keeps both holders pinned at the confirmation time', async () => {
+    const { a, c, fp, key, at, sync } = fleet();
+    await sync(a, c);
+    at(1);
+    a.words();
+    const confirmed = Date.now();
+    expect(a.pins.resolve(fp)).toEqual(key);
+    at(2);
+    expect(await sync(a, c)).toBe(confirmed);
+    expect(c.pins.resolve(fp)).toEqual(key);
+    expect(a.pins.resolve(fp)).toEqual(key);
+  });
+
+  it('a holder verified by words uses a matching remote invitation only for sends', async () => {
+    const { a, b, fp, key, at, sync } = fleet();
+    b.words();
+    const resolve = createEncryptToPinnedResolver({ trustManager: b.list, mode: () => ENFORCE,
+      counters: createEncryptToPinnedCounters(), outboundInvite: id => b.pins.resolve(id) });
+    expect(resolve(fp, 'check')).toBeNull();
+    at(1);
+    a.confirm();
+    await sync(a, b);
+    expect(b.pins.resolve(fp)).toEqual(key);
+    expect(resolve(fp, 'send')).toEqual(key);
+    expect(resolve(fp, 'check')).toBeNull();
+    expect(b.list.markVerificationFailed(fp, 'mismatch')).toBe(true);
+    expect(b.pins.resolve(fp)).toBe(false);
+  });
+
+  it('unfinished words and unfinished invite acceptance both allow the matching inherited key', async () => {
+    const { a, b, c, fp, key, sync } = fleet();
+    b.words(false);
+    expect(c.list.recordInviteAccepted(fp, { peerIdentityPub: key.toString('hex') })).toBe(true);
+    await sync(a, b);
+    await sync(a, c);
+    expect(b.pins.resolve(fp)).toEqual(key);
+    expect(c.pins.resolve(fp)).toEqual(key);
+  });
+
+  it('starting a words check preserves the published key and its original time on both holders', async () => {
+    const { a, c, fp, key, at, sync } = fleet();
+    const original = await sync(a, c);
+    at(1);
+    a.words(false);
+    expect(a.pins.resolve(fp)).toEqual(key);
+    expect(await sync(a, c)).toBe(original);
+    expect(c.pins.resolve(fp)).toEqual(key);
+  });
+
+  it('only a later words confirmation lifts a withdrawal without supplying a withdrawn key', async () => {
+    const { a, b, fp, at, sync, withdraw } = fleet();
+    await sync(a, b);
+    at(1);
+    withdraw();
+    await sync(a, b);
+    b.words();
+    expect(b.pins.resolve(fp)).toBe(false);
+    at(2);
+    const pairingId = b.list.getProfileByFingerprint(fp)!.pairingId!;
+    expect(b.list.markMutualVerified(fp, { pairingId, operatorConfirm: true })).toBe(true);
+    expect(b.pins.resolve(fp)).toBeNull();
+  });
+
+  it('a failed words check withdraws a published invitation and a pending retry preserves the withdrawal', async () => {
+    const { a, c, fp, at, sync } = fleet();
+    await sync(a, c);
+    at(1);
+    a.words(false);
+    expect(a.list.markVerificationFailed(fp, 'mismatch')).toBe(true);
+    const failed = Date.now();
+    expect(a.pins.resolve(fp)).toBe(false);
+    at(2);
+    expect(await sync(a, c)).toBe(failed);
+    expect(c.pins.resolve(fp)).toBe(false);
+    at(3);
+    a.words(false, true);
+    expect(await sync(a, c)).toBe(failed);
+    expect(a.pins.resolve(fp)).toBe(false);
+    expect(c.pins.resolve(fp)).toBe(false);
+  });
+
+  it('a retry started before any sync keeps the failed words check until a later confirmation', async () => {
+    const { a, c, fp, key, at, sync } = fleet();
+    await sync(a, c);
+    at(1);
+    a.words(false);
+    expect(a.list.markVerificationFailed(fp, 'mismatch')).toBe(true);
+    const failed = Date.now();
+    at(2);
+    a.words(false, true);
+    expect(a.pins.resolve(fp)).toBe(false);
+    expect(await sync(a, c)).toBe(failed);
+    expect(a.pins.resolve(fp)).toBe(false);
+    expect(c.pins.resolve(fp)).toBe(false);
+    at(3);
+    const pairingId = a.list.getProfileByFingerprint(fp)!.pairingId!;
+    expect(a.list.markMutualVerified(fp, { pairingId, operatorConfirm: true })).toBe(true);
+    const confirmed = Date.now();
+    expect(await sync(a, c)).toBe(confirmed);
+    expect(a.pins.resolve(fp)).toEqual(key);
+    expect(c.pins.resolve(fp)).toEqual(key);
+  });
+
+  it('an invite key conflict refuses locally before the next advert and withdraws on takeover', async () => {
+    const { a, c, fp, at, sync } = fleet();
+    await sync(a, c);
+    at(1);
+    expect(a.list.inheritReplicatedVerification(fp, { peerIdentityPub: peer().key })).toBe(false);
+    expect(a.list.getProfileByFingerprint(fp)).toMatchObject({ pairingMethod: 'invite', pairingState: 'pending-verification' });
+    expect(a.pins.resolve(fp)).toBe(false);
+    await sync(a, c);
+    expect(c.pins.resolve(fp)).toBe(false);
   });
 
   it('gate off: no wiring, a received record is NOT inherited', () => {
@@ -573,14 +1267,5 @@ describe('applyReplicatedPairingInheritance — local authority', () => {
     } finally {
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/threadline/pairing-replication-merge.test.ts' });
     }
-  });
-});
-
-describe('item 7: startup note', () => {
-  it('only for enforce + more than one machine + replication off', () => {
-    expect(encryptToPinnedMultiMachineNote({ encryptToPinnedMode: 'enforce', activeMachineCount: 2, pairingReplicationEnabled: false })).toMatch(/threadlinePairing\.enabled is off/);
-    expect(encryptToPinnedMultiMachineNote({ encryptToPinnedMode: 'enforce', activeMachineCount: 2, pairingReplicationEnabled: true })).toBeNull();
-    expect(encryptToPinnedMultiMachineNote({ encryptToPinnedMode: 'enforce', activeMachineCount: 1, pairingReplicationEnabled: false })).toBeNull();
-    expect(encryptToPinnedMultiMachineNote({ encryptToPinnedMode: 'watch', activeMachineCount: 3, pairingReplicationEnabled: false })).toBeNull();
   });
 });

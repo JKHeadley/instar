@@ -164,6 +164,8 @@ export interface AgentTrustProfile {
   invitePausedReason?: string;
   /** When the pause was recorded (ISO-8601). An inherited verification ends the pause only if it is later. */
   invitePausedAt?: string;
+  /** Time of the explicit withdrawal, independent of later edits to the profile. */
+  verificationFailedAt?: string;
   /** Read-only view for threadline-core's InviteTrust: `paused: <reason>` while paused. */
   readonly via?: string;
   /**
@@ -834,6 +836,7 @@ export class AgentTrustManager implements InviteTrust {
     profile.verifiedAt = now;
     profile.invitePausedReason = undefined; // an operator's 12-word confirm also ends a pause
     profile.invitePausedAt = undefined;
+    profile.verificationFailedAt = undefined;
     if (typeof args.peerAcked === 'boolean') profile.peerAcked = args.peerAcked;
 
     // Raise to 'trusted' if below; never to 'autonomous' (FD6).
@@ -989,6 +992,7 @@ export class AgentTrustManager implements InviteTrust {
     // waits for (a2a-pairing-invite-link §4.4.2), so the new invite's Finish may complete.
     profile.invitePausedReason = undefined;
     profile.invitePausedAt = undefined;
+    profile.verificationFailedAt = undefined;
     profile.pairingId = undefined;
     profile.sasFingerprint = undefined;
     profile.pairingMethod = 'invite';
@@ -1029,6 +1033,7 @@ export class AgentTrustManager implements InviteTrust {
     profile.peerIdentityPub = key;
     profile.invitePausedReason = undefined; // a completed pairing ends a pause
     profile.invitePausedAt = undefined;
+    profile.verificationFailedAt = undefined;
     // The same pairingId v2 uses (HKDF over the two identity keys), so the credential gate can
     // check our own key has not rotated since verification (CredentialShareGate check 3).
     profile.pairingId = args.ownIdentityPub
@@ -1095,6 +1100,7 @@ export class AgentTrustManager implements InviteTrust {
     const now = new Date().toISOString();
 
     profile.pairingState = 'verification-failed';
+    profile.verificationFailedAt = now;
     profile.verifiedAt = undefined;
     profile.peerAcked = undefined;
     // The person unpaired (D8/D11): the encryptedSeen mark goes with the pairing, here and, through

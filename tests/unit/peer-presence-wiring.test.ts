@@ -28,8 +28,7 @@ describe('server-boot wiring: PeerPresencePuller (HTTP presence transport)', () 
     expect(ctorIdx).toBeGreaterThan(0);
     const block = src.slice(ctorIdx, ctorIdx + 900);
     // fetchPeerCapacity must issue the read-class session-status command...
-    expect(block).toContain("{ type: 'session-status' }");
-    expect(block).toContain('meshClient.send(');
+    expect(block).toMatch(/meshClient\.send\(\{[^}]*\}, \{ type: 'session-status'[ ,]/);
     // ...and the record path must delegate to the real pool registry.
     expect(block).toContain('machinePoolRegistry?.recordHeartbeat({ ...obs, fullCapacityReport: true })');
   });

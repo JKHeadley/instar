@@ -39,7 +39,9 @@ import { AgentServer } from '../../src/server/AgentServer.js';
 import { ExternalOperationGate } from '../../src/core/ExternalOperationGate.js';
 import { buildStandingPeerSend } from '../../src/threadline/StandingPeerSend.js';
 import { StateManager } from '../../src/core/StateManager.js';
+import * as pinModule from '../../src/threadline/encryptToPinned.js';
 import { AgentTrustManager } from '../../src/threadline/AgentTrustManager.js';
+import { HandshakeManager } from '../../src/threadline/HandshakeManager.js';
 import {
   assertCanShareCredential,
   evaluateOutboundCredentialShare,
@@ -153,6 +155,7 @@ describe('Secure A2A Verified Pairing E2E lifecycle (feature is alive)', () => {
       sessionManager: createMockSessionManager() as never,
       state: new StateManager(stateDir),
       unifiedTrust: { trustManager } as never,
+      handshakeManager: new HandshakeManager(stateDir, 'e2e'),
       operationGate: new ExternalOperationGate({ stateDir }),
       threadLog: new ThreadLog(stateDir),
       listenerManager: new ListenerSessionManager(stateDir, AUTH),
@@ -241,6 +244,36 @@ describe('Secure A2A Verified Pairing E2E lifecycle (feature is alive)', () => {
       force: true,
       operation: 'tests/e2e/threadline-verified-pairing-alive.test.ts',
     });
+  });
+
+  it('authenticated health distinguishes a missing invite at takeover from recovery', async () => {
+    expect(pinModule).toHaveProperty('InvitePins');
+    const invited = makePeer();
+    const other = path.join(tmpDir, 'outbound-origin');
+    fs.mkdirSync(path.join(other, 'threadline'), { recursive: true });
+    const origin = new AgentTrustManager({ stateDir: other });
+    const key = invited.idPub.toString('hex');
+    expect(origin.markInviteVerified(invited.fp, { peerIdentityPub: key, via: 'fixture' })).toBe(true);
+    origin.flush();
+    const pair = crypto.generateKeyPairSync('ed25519');
+    const common = {
+      active: () => true, enabled: () => undefined, allowed: () => true,
+      sign: (text: string) => crypto.sign(null, Buffer.from(text), pair.privateKey).toString('base64'),
+      verify: (_id: string, text: string, sig: string) =>
+        crypto.verify(null, Buffer.from(text), pair.publicKey, Buffer.from(sig, 'base64')),
+    };
+    const a = new pinModule.InvitePins({ ...common, self: 'a', stateDir: other, trust: origin });
+    const b = new pinModule.InvitePins({ ...common, self: 'b', stateDir, trust: trustManager });
+    const health = async () => (await request(app).get('/threadline/health')
+      .set('Authorization', `Bearer ${AUTH}`).expect(200)).body.outboundInvitePins;
+    expect(await health()).toMatchObject({ state: 'unknown', known: 0 });
+    const first = b.begin('a')!;
+    await b.receive('a', first, a.advertise('b', first), async () => undefined);
+    expect(await health()).toMatchObject({ state: 'degraded', missing: 1 });
+    const next = b.begin('a')!;
+    await b.receive('a', next, a.advertise('b', next), async page => a.serve('b', page));
+    expect(await health()).toMatchObject({ state: 'covered', missing: 0 });
+    expect(trustManager.getProfileByFingerprint(invited.fp)).toBeNull();
   });
 
   it('GET /threadline/pairing is ALIVE (200, not 503/404) when enabled', async () => {

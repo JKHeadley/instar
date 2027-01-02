@@ -79,6 +79,7 @@ import { unreadableMessages } from './unreadableMessages.js';
 // ── Types ────────────────────────────────────────────────────────────
 
 export interface ThreadlineBootstrapConfig {
+  createInvitePins?: (trust: AgentTrustManager | undefined) => import('./InvitePins.js').InvitePins;
   /** Agent name */
   agentName: string;
   /** Agent description */
@@ -566,6 +567,9 @@ export async function bootstrapThreadline(
     }
   }
 
+  // A quiet standby must receive the page before the holder disappears.
+  // It has no trust manager and never publishes a local snapshot.
+  const outbound = relayWanted ? config.createInvitePins?.(trustManager) : undefined;
   if (relayEnabled) {
     const relayUrl = config.relayUrl
       ?? process.env.THREADLINE_RELAY_URL
@@ -608,6 +612,7 @@ export async function bootstrapThreadline(
     // (encrypt when the relay gave us its keys).
     relayClient.setEncryptToResolver(createEncryptToPinnedResolver({
       trustManager: pinnedTrust,
+      outboundInvite: outbound ? fp => outbound.resolve(fp) : undefined,
       mode: encryptToPinnedMode,
       counters: encryptToPinnedCounters,
     }), createEncryptToPinnedClientOptions({ mode: encryptToPinnedMode, counters: encryptToPinnedCounters }));

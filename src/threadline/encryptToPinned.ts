@@ -116,6 +116,8 @@ export function resetEncryptToPinnedCounters(): void {
   Object.assign(encryptToPinnedCounters, createEncryptToPinnedCounters());
 }
 
+export { InvitePins } from './InvitePins.js';
+
 type TrustReader = Pick<AgentTrustManager, 'getProfileByFingerprint'>;
 
 /** The pinned identity key of an invite-paired peer that is mutual-verified here, or
@@ -136,6 +138,7 @@ export type EncryptToUse = 'send' | 'check';
  */
 export function createEncryptToPinnedResolver(deps: {
   trustManager: TrustReader | undefined;
+  outboundInvite?: (fp: string) => Buffer | false | null;
   mode: () => EncryptToPinnedMode;
   counters?: EncryptToPinnedCounters;
 }): (fp: string, use?: EncryptToUse) => EncryptToResolverResult {
@@ -145,8 +148,12 @@ export function createEncryptToPinnedResolver(deps: {
     if (!mode.enabled) return null;
     let key: Buffer | null;
     try {
-      key = invitePinnedKey(deps.trustManager, fp);
+      const inherited = use === 'send' ? deps.outboundInvite?.(fp.toLowerCase()) : null;
+      if (inherited === false) return mode.dryRun ? null : ENCRYPT_TO_LOOKUP_FAILED;
+      // The check path feeds credential eligibility. Only an ordinary send gains a key.
+      key = inherited ?? invitePinnedKey(deps.trustManager, fp);
     } catch {
+      // @silent-fallback-ok: enforce refuses lookup errors and watch keeps its existing routing.
       if (use === 'send') counters.lookupErrors++;
       // Enforce fails closed (spec D9); watch keeps today's behaviour.
       return mode.dryRun ? null : ENCRYPT_TO_LOOKUP_FAILED;
