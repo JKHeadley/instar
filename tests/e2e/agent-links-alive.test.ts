@@ -123,6 +123,10 @@ describe('permanent agent links — production wiring', () => {
     const card = await request(app).post('/agent-links').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'links-e2e').send({ target: 'card', ref: 'wc_0123456789abcdef' });
     expect(card.status).toBe(200);
     expect(parseAgentLink(card.body.url.split('#')[1])).toMatchObject({ target: 'card', ref: 'wc_0123456789abcdef' });
+    const ref = 'ac'.repeat(16);
+    const need = await request(app).post('/agent-links').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'links-e2e')
+      .send({ target: 'needs', ref }).expect(200);
+    expect(parseAgentLink(need.body.url.split('#')[1])).toEqual({ id: computeCanonicalId(pub), target: 'needs', ref, comment: null });
     const bad = await request(app).post('/agent-links').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'links-e2e').send({ target: 'settings' });
     expect(bad.status).toBe(400);
     // Without the token the builder is refused (Bearer gate).

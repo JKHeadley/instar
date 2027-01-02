@@ -59,6 +59,19 @@ let server: TestServer | null = null;
 afterEach(async () => { if (server) { await server.close(); server = null; } });
 
 describe('console served beside the legacy dashboard', () => {
+  it('serves the single-request modules and includes both in the offline shell', async () => {
+    server = await boot();
+    const worker = await get(server.url, '/dashboard/console/offline.js');
+    expect(worker.status).toBe(200);
+    for (const name of ['need-request.js', 'needs-link.js']) {
+      const path = '/dashboard/console/' + name;
+      const res = await get(server.url, path);
+      expect(res.status).toBe(200);
+      expect(worker.body).toContain(path);
+      expect(worker.body).toContain(createHash('sha256').update(res.body).digest('base64'));
+    }
+  });
+
   it('GET /dashboard/console/ serves the console page with the dashboard headers', async () => {
     server = await boot();
     const res = await get(server.url, '/dashboard/console/');

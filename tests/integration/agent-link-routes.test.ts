@@ -8,6 +8,8 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import express from 'express';
 import request from 'supertest';
+import { mountNeedsRoutes } from '../../src/server/needsRoutes.js';
+import { needRef } from '../../src/core/AgentLinks.js';
 import { createAgentLinkRoutes } from '../../src/server/agentLinkRoutes.js';
 import { computeCanonicalId } from '../../src/identity/types.js';
 
@@ -70,6 +72,46 @@ describe('POST /agent-links', () => {
     expect((await request(app).post('/agent-links').send({ target: 'card', ref: '../api' })).status).toBe(400);
     expect((await request(app).post('/agent-links').send({ target: 'card', ref, comment: 'p:12345678-1234-1234-1234-123456789abc' })).status).toBe(400);
   });
+  it('builds stable links from visible request rows without disclosing account names', async () => {
+    const k = key();
+    write(path.join(dir, 'identity.json'), k);
+    const items = ['violet-loom', 'amber-loom'].map((account, i) => ({
+      id: 'account:' + account, topicId: 31 + i, status: 'OPEN', priority: 'HIGH',
+      category: 'decision', title: 'Choose fabric ' + i, updatedAt: new Date().toISOString(),
+    }));
+    mountNeedsRoutes(app, {
+      bearerOk: () => true, boardFor: () => ({ status: 503, body: {} }),
+      agentName: () => 'Weaver', machineId: () => 'loom',
+      read: async p => p === '/attention?scope=pool&status=OPEN' ? { status: 200, body: { items } } : { status: 503, body: {} },
+    });
+    const read = async () => (await request(app).get('/needs').expect(200)).body.items as { id: string; linkRef: string }[];
+    const rows = await read();
+    expect(rows).toHaveLength(2);
+    expect(new Set(rows.map(row => row.linkRef)).size).toBe(2);
+    expect(needRef(items[0].id)).toBe('18def44719ce1e335905a0bf247d0d2c');
+    const again = await read();
+    for (const { id, linkRef } of rows) {
+      expect(items.map(i => needRef('attention:' + i.id))).toContain(linkRef);
+      expect(again).toContainEqual(expect.objectContaining({ id, linkRef }));
+      const result = await request(app).post('/agent-links').send({ target: 'needs', ref: linkRef }).expect(200);
+      const fragment = 'v=1&i=' + computeCanonicalId(k.pub) + '&t=needs&r=' + linkRef;
+      expect(result.body).toEqual({ url: 'https://instar.sh/a#' + fragment, appUrl: 'instar://a#' + fragment });
+      expect(JSON.stringify(result.body)).not.toContain('loom');
+    }
+  });
+
+  it('rejects noncanonical request references and respects the live links switch', async () => {
+    write(path.join(dir, 'identity.json'), key());
+    const ref = 'ab'.repeat(16);
+    const post = (fields: object) => request(app).post('/agent-links').send({ target: 'needs', ...fields });
+    await post({ ref }).expect(200);
+    await post({ ref: ref.toUpperCase() }).expect(400);
+    await post({ ref: 'account:violet-loom' }).expect(400);
+    await post({ ref, comment: 'p:12345678-1234-1234-1234-123456789abc' }).expect(400);
+    enabled = false;
+    await post({ ref }).expect(404, { error: 'agent-links-off' });
+  });
+
   it('adds the split-identity warning with the machines named', async () => {
     write(path.join(dir, 'identity.json'), key());
     split = ['laptop'];

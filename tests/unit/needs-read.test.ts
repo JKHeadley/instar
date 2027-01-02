@@ -3,6 +3,8 @@
  * from exactly what Home counts, filtered per viewer, honest about what it could not check.
  */
 import express from 'express';
+import { needRef } from '../../src/core/AgentLinks.js';
+import type { NeedsDeps } from '../../src/server/needsRoutes.js';
 import request from 'supertest';
 import path from 'node:path';
 import { summarizeHealth } from '../../src/monitoring/healthIssues.js';
@@ -731,5 +733,189 @@ describe('independent owner reads', () => {
     expect((await earlier).items.some(row => row.title === 'Choose a date')).toBe(true);
     reads['/work-board'] = { status: 500, body: {} };
     expect((await list.owner(undefined, 'v1')).items.some(row => row.title === 'Choose a date')).toBe(true);
+  });
+});
+
+describe('opening one request', () => {
+  const open = '/attention?scope=pool&status=OPEN';
+  const history = '/attention?scope=pool';
+  const notice = (id: string) => ({ id, title: 'Choose yarn ' + id, priority: 'HIGH', category: 'decision', status: 'OPEN', updatedAt: iso(-1) });
+  function fixture(extra: Record<string, NeedsSelfRead>, deps: Partial<NeedsDeps> = {}) {
+    const app = express();
+    const seen: string[] = [];
+    const reads = { [open]: attention([]), [history]: attention([]), ...extra };
+    app.use((req, _res, next) => {
+      if (req.get('x-member')) Object.assign(req, {
+        instarPrincipal: { kind: 'device', deviceId: 'reader' },
+        instarDevicePerson: { ok: true, role: 'team', tier: 'member', userId: 'reader', name: 'Reader', telegramUserId: null },
+      });
+      next();
+    });
+    mountNeedsRoutes(app, { read: reader(reads, seen), consoleDir: CONSOLE, now: () => NOW,
+      bearerOk: req => !req.get('x-member'), agentName: () => 'Weaver', machineId: () => 'loom',
+      boardFor: () => ({ status: 200, body: board([]) }), ownerCardCandidate: () => ({ legacy: true }), ...deps });
+    const get = (ref?: string, strict = false) => request(app).get(strict ? '/mobile/needs' : '/needs')
+      .set('X-Instar-Needs-Contract', strict ? 'in-place-v2' : 'v1').query(ref === undefined ? {} : { ref });
+    return { get, reads, seen };
+  }
+
+  it('finds the first and later pages under both contracts and refreshes a cached miss', async () => {
+    const entries = Array.from({ length: NEEDS_MAX_ITEMS + 1 }, (_, i) => notice('thread-' + i));
+    const { get } = fixture({ [open]: attention(entries) });
+    for (const strict of [false, true]) {
+      const first = (await get(undefined, strict).expect(200)).body;
+      const later = (await get(undefined, strict).query({ cursor: first.continuation.nextCursor }).expect(200)).body;
+      for (const item of [first.items[0], later.items[0]]) {
+        expect(item.linkRef).toMatch(/^[a-f0-9]{32}$/);
+        expect((await get(item.linkRef, strict).expect(200)).body).toEqual({
+          schemaVersion: strict ? 2 : 1, generatedAt: iso(0), viewer: { role: 'owner' }, request: { state: 'open', item },
+        });
+      }
+    }
+    entries.push(notice('new'));
+    expect((await get(needRef('attention:new'))).body.request.state).toBe('open');
+  });
+
+  it('opens only the named account when two repairs share a title', async () => {
+    const entries = ['plum', 'mint'].map(account => ({ ...notice(account), title: 'Repair sign-in', description: 'Check ' + account,
+      category: 'subscription-relogin', machineId: 'loom', conditionKey: 'subscription-relogin:' + account + ':loom' }));
+    const { get } = fixture({ [open]: attention(entries) });
+    const rows = (await get()).body.items;
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r: { linkRef: string }) => r.linkRef).sort()).toEqual(entries.map(e => needRef('attention:' + e.conditionKey)).sort());
+    for (const entry of entries) {
+      const ref = needRef('attention:' + entry.conditionKey);
+      const result = (await get(ref, true)).body.request;
+      expect(result).toMatchObject({ state: 'open', item: { linkRef: ref, detail: entry.description, askId: entry.id } });
+      expect(result.item.action.href).toContain('account=' + entry.id + '&machine=loom');
+    }
+  });
+
+  it('distinguishes routine work, recorded closure, absence and an unread source', async () => {
+    const closed = { ...notice('old'), conditionKey: 'spindle', status: 'DONE' };
+    const { get, reads, seen } = fixture({ [open]: attention([{ ...notice('routine'), category: 'maintenance' }]), [history]: attention([closed]) });
+    expect((await get(needRef('attention:routine'))).body.request).toEqual({ state: 'ours' });
+    expect(seen).not.toContain(history);
+    expect((await get(needRef('attention:spindle'))).body.request).toEqual({ state: 'settled' });
+    expect((await get(needRef('attention:old'))).body.request).toEqual({ state: 'not-found' });
+    reads[open] = { status: 500, body: {} };
+    expect((await get(needRef('attention:missing'), true)).body.request).toEqual({ state: 'could-not-check' });
+  });
+
+  it('rejects malformed or duplicate references and mixed paging before reading sources', async () => {
+    const { get, seen } = fixture({});
+    for (const ref of ['', 'aa', 'F'.repeat(32), 'x'.repeat(32)]) await get(ref).expect(400);
+    await get('a'.repeat(32)).query('ref=' + 'b'.repeat(32)).expect(400);
+    await get('a'.repeat(32), true).query({ cursor: 'A'.repeat(48) }).expect(400);
+    expect(seen).toEqual([]);
+  });
+
+  it('keeps a card link on the same question or approval even after replacement', async () => {
+    const id = 'wc_0123456789abcdef';
+    const work = board([{ id, title: 'Choose a pattern' }]);
+    const card = work.lanes[0].cards[0];
+    Object.assign(card, { status: 'waiting-on-person', question: { id: 'second' } });
+    const { get } = fixture({ '/work-board': { status: 200, body: work } }, {
+      workHistory: () => ({ cardIds: () => [id], view: () => ({ card: { created: true, archives: [], taps: [],
+        questions: [{ id: 'first', state: 'replaced' }, { id: 'second', state: 'open' }] } } as never) }),
+    });
+    const key = 'work:' + id;
+    expect((await get(needRef(key + ':question:first'))).body.request).toEqual({ state: 'settled' });
+    const second = needRef(key + ':question:second');
+    expect((await get(second, true)).body.request.item.linkRef).toBe(second);
+    Object.assign(card, { status: 'needs-approval', question: null, materialHash: 'a'.repeat(64) });
+    const approval = needRef(key + ':approve:' + 'a'.repeat(64));
+    expect((await get(approval)).body.request.item.linkRef).toBe(approval);
+    expect((await get(approval, true)).body.request.item.linkRef).toBe(approval);
+    Object.assign(card, { materialHash: 'b'.repeat(64) });
+    expect((await get(approval)).body.request).toEqual({ state: 'not-found' });
+    Object.assign(card, { materialHash: undefined });
+    expect((await get(undefined, true)).body.items[0]).not.toHaveProperty('linkRef');
+  });
+
+  it('follows the displayed row when a project wait is covered by its card', async () => {
+    const id = 'wc_0123456789abcdef';
+    const work = board([{ id, title: 'Review the fabric' }]);
+    const waitEpisode = 'ab'.repeat(8);
+    Object.assign(work.lanes[0].cards[0], { status: 'with-person', serverOwned: true, waitEpisode, covers: ['cos:waiting:telegram:42'] });
+    const { get } = fixture({ '/work-board': { status: 200, body: work }, '/chief-of-staff': { status: 200, body: {
+      lease: { live: true }, projects: [{ conversationKey: 'telegram:42', lastVerdict: 'waiting-on-user', waitEpisode }],
+    } } });
+    const card = needRef('work:' + id + ':wait:' + waitEpisode);
+    const project = needRef('need:cos:waiting:telegram:42');
+    expect((await get(card)).body.request.item.linkRef).toBe(project);
+    expect((await get(project, true)).body.request.item.linkRef).toBe(card);
+  });
+
+  it('reports a diverted owner row without telling a different reader', async () => {
+    const id = 'wc_0123456789abcdef';
+    const work = board([{ id, title: 'Prepare the spool' }]);
+    const hash = 'c'.repeat(64);
+    Object.assign(work.lanes[0].cards[0], { ownerAction: false, materialHash: hash });
+    const ref = needRef('work:' + id + ':approve:' + hash);
+    const { get } = fixture({ '/work-board': { status: 200, body: work } });
+    for (const strict of [false, true]) {
+      expect((await get(ref, strict)).body.request).toEqual({ state: 'ours' });
+      expect((await get(ref, strict).set('x-member', 'yes')).body.request).toEqual({ state: 'not-found' });
+    }
+  });
+
+  it('says handled only for work the agent does, never for a request that is on hold', async () => {
+    const earlier = { ...notice('earlier'), conditionKey: 'loose-thread', status: 'DONE' };
+    const reads = { [open]: attention([{ ...notice('loose'), conditionKey: 'loose-thread' }]), [history]: attention([earlier]) };
+    const held = { responsibility: 'owner-required', handoffs: [], actions: [] } as never;
+    const ready = { responsibility: 'owner-required', ownerAction: 'approve', handoffs: [], presentation: 'trust-change',
+      actions: [{ kind: 'approval', requestId: 'weave-1' }], verifiesCurrentOwnerRequest: () => true };
+    const ref = needRef('attention:loose-thread');
+    const answer = async (candidate: never) => (await fixture(reads, { ownerCardCandidate: () => candidate }).get(ref, true)).body.request;
+    expect(await answer(held)).toEqual({ state: 'could-not-check' });
+    expect(await answer({ ...ready, presentation: undefined } as never)).toEqual({ state: 'could-not-check' });
+    expect(await answer({ ...(held as object), responsibility: 'agent' } as never)).toEqual({ state: 'ours' });
+    expect(await answer(ready as never)).toMatchObject({ state: 'open', item: { linkRef: ref } });
+    expect(await answer({ ...ready, verifiesCurrentOwnerRequest: () => false } as never)).toEqual({ state: 'settled' });
+  });
+
+  it('calls a sign-in that somebody else handles no longer on the list, never handled here or settled', async () => {
+    const key = 'subscription-relogin:plum:loom';
+    const entry = { ...notice('sign-in'), category: 'subscription-relogin', machineId: 'loom', conditionKey: key };
+    const reads = { [open]: attention([entry]), [history]: attention([{ ...entry, id: 'earlier', status: 'DONE' }]) };
+    const ref = needRef('attention:' + key);
+    const ask = async (handsOff: string[]) => (await fixture(reads, { ownerCardCandidate: () => ({ legacy: true }) as never,
+      placementRead: () => ({ state: 'ok', handsOff: new Set(handsOff) }) }).get(ref, true)).body.request;
+    expect(await ask([])).toMatchObject({ state: 'open', item: { linkRef: ref } });
+    expect(await ask(['plum'])).toEqual({ state: 'not-found' });
+  });
+
+  it('resolves a folded duplicate to the displayed request', async () => {
+    const entries = [notice('one'), { ...notice('two'), title: 'Choose yarn one', category: 'approval' }];
+    const { get } = fixture({ [open]: attention(entries) });
+    const list = (await get()).body.items;
+    expect(list).toHaveLength(1);
+    expect((await get(needRef('attention:two'))).body.request).toEqual({ state: 'open', item: list[0] });
+  });
+
+  it('never turns a secret position or its one-time token into a reusable link', async () => {
+    const pending = ['plum', 'mint'].map(label => ({ label, token: 'fixture-' + label, expiresAt: NOW + 60000 }));
+    const { get } = fixture({ '/secrets/pending': { status: 200, body: { pending } } });
+    for (const count of [2, 1]) {
+      const rows = (await get(undefined, true)).body.items;
+      expect(rows).toHaveLength(count);
+      for (const row of rows) expect(row).not.toHaveProperty('linkRef');
+      pending.shift();
+    }
+    expect((await get(needRef('need:secret:0'))).body.request).toEqual({ state: 'not-found' });
+  });
+
+  it('limits a member to their board and never checks owner history', async () => {
+    const id = 'wc_0123456789abcdef';
+    const work = board([{ id, title: 'Inspect the weave' }]);
+    Object.assign(work.lanes[0].cards[0], { status: 'with-person' });
+    const { get, seen } = fixture({ [open]: attention([notice('private')]) }, {
+      boardFor: () => ({ status: 200, body: work }), settledDocument: () => true,
+    });
+    const member = (ref: string) => get(ref, true).set('x-member', 'yes');
+    expect((await member(needRef('work:' + id))).body.request.state).toBe('open');
+    expect((await member(needRef('attention:private'))).body.request).toEqual({ state: 'not-found' });
+    expect(seen).toEqual([]);
   });
 });

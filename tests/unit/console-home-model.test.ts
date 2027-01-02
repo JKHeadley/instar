@@ -10,7 +10,7 @@ import { describe, it, expect } from 'vitest';
 import {
   failure, ago, buildReach, buildNeeds, buildDoing, buildPromised, buildRunning, buildAllowed,
   machineState, headline, needsOperator, isActiveCommitment, sessionLabel, MAX_ROWS,
-  combineNeeds, machineNames, machineLabel,
+  collapseRepeats, combineNeeds, machineNames, machineLabel,
   needAction,
   fillPartial, PARTIAL_GRACE_MS,
 } from '../../dashboard/console/home-model.js';
@@ -452,25 +452,23 @@ describe('a sign-in notice the agent could not finish', () => {
   const cards = (...items: object[]) => buildNeeds(ok({ items, pool: { failed: [] } }), NOW, {}, repairNotice as never).all;
   const DETAIL = 'If Accounts shows Sign in, you can finish from your phone. You can also leave it signed out.';
 
-  it('names two different accounts as two accounts, on one card', () => {
-    const all = cards(notice('a', 'subscription-relogin:first:m1'), notice('b', 'subscription-relogin:second:m1'));
-    expect(all).toHaveLength(1);
-    expect(all[0]).toMatchObject({ main: 'Sign in to Claude?', sub: '2 accounts · Station one', detail: DETAIL });
-  });
-  it('counts a repeated notice for one of the two accounts once', () => {
-    expect(cards(notice('a', 'subscription-relogin:first:m1'), notice('b', 'subscription-relogin:second:m1'), notice('c', 'subscription-relogin:second:m1'))[0].sub).toBe('2 accounts · Station one');
-  });
-  it('one account says what the person can decide and opens that account', () => {
-    expect(cards(notice('a', 'subscription-relogin:first:m1'))[0]).toMatchObject({
-      main: 'Sign in to Claude?', sub: 'Station one', detail: DETAIL, action: { href: '#/capacity/accounts?s=needs&account=first&machine=m1' },
-    });
+  it('keeps sign-ins separate through both grouping passes and folds repeat notices for the same target', () => {
+    const all = cards(notice('a', 'subscription-relogin:first:m1'), notice('b', 'subscription-relogin:second:m1'),
+      notice('c', 'subscription-relogin:second:m1'),
+      notice('d', 'subscription-relogin:second:m2', { machineId: 'm2', machineNickname: 'Studio' }));
+    expect(all).toHaveLength(3);
+    expect(collapseRepeats(all).counted).toBe(3);
+    for (const [index, account, machine, name] of [[0, 'first', 'm1', 'Station one'], [1, 'second', 'm1', 'Station one'],
+      [2, 'second', 'm2', 'Studio']] as const) {
+      expect(all[index]).toMatchObject({ main: 'Sign in to Claude?', sub: account + ' on ' + name, detail: DETAIL,
+        action: { href: '#/capacity/accounts?s=needs&account=' + account + '&machine=' + machine } });
+    }
     expect(cards(notice('a', 'subscription-relogin:first:m1', { title: 'Codex sign-in repair' }))[0].main).toBe('Sign in to Codex?');
   });
-  it('two notices about one account still read as two copies', () => {
-    expect(cards(notice('a', 'subscription-relogin:first:m1'), notice('b', 'subscription-relogin:first:m1'))[0].sub).toBe('2 copies · Station one');
-  });
-  it('makes no claim about accounts when a notice does not name one', () => {
-    expect(cards(notice('a', 'subscription-relogin:first:m1'), notice('b', undefined))[0].sub).toBe('2 copies · Station one');
+  it('folds unnamed copies without attributing them to a named account', () => {
+    const all = cards(notice('a', 'subscription-relogin:first:m1'), notice('b', undefined), notice('c', undefined));
+    expect(collapseRepeats(all).rows).toHaveLength(2);
+    expect(all[1]).toMatchObject({ sub: '2 copies · Station one', action: { href: '#/capacity/accounts?s=needs' } });
   });
   it('keeps the words of a notice that names its own step', () => {
     expect(cards(notice('a', 'subscription-relogin:first:m1', { description: `Then open Subscriptions and tap Try repair again: ${link}` }))[0])
