@@ -15,6 +15,7 @@ import { versionAtLeast } from './poolSignedReads.js';
  * of one call is atomic per card without an explicit lock (the spec's "per-card lock").
  */
 
+import { feedbackIds, feedbackRefusal } from '../designGate/feedbackClosure.js';
 import { isOwnerAct, ownerActLevel, OWNER_ACTS, type OwnerAct } from './ownerActionLevels.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
@@ -1233,6 +1234,13 @@ export class WorkBoardService {
     if (Array.isArray(changed.doneWhen) && (changed.doneWhen as DoneWhenItem[]).length === 0) return refuse(400, 'done-item-required');
     const t = this.checkText(changed); if (t) return t;
     const le = this.checkAttachmentLinks(cardId, changed.links); if (le) return le;
+    if (Array.isArray(changed.links)) {
+      const next = feedbackIds(changed.links);
+      const prior = feedbackIds(card.links);
+      const removed = prior.filter(id => !next.includes(id));
+      const message = feedbackRefusal(removed, cardId, true);
+      if (message) return refuse(409, 'design-feedback-required', { message });
+    }
     const w = this.write('edited', cardId, { ...changed, by: this.byOf(p), at: new Date(this.deps.now()).toISOString() });
     if (!w.ok) return w;
     return { ok: true, recordId: w.recordId, changed: names };
@@ -1276,7 +1284,7 @@ export class WorkBoardService {
   }
 
   /** `recordKey`: the server's own writer names a deterministic key so a retried close is one record (work-board-cards-appear §1). */
-  addEvidence(p: WorkPrincipal, cardId: string, input: { itemId?: unknown; text?: unknown; attachmentIds?: unknown }, opts: { recordKey?: string } = {}): Result<{ evidenceId: string }> {
+  addEvidence(p: WorkPrincipal, cardId: string, input: { itemId?: unknown; text?: unknown; attachmentIds?: unknown }, opts: { recordKey?: string } = {}): Result<{ evidenceId: string; message?: string }> {
     if (p.kind === 'person') return refuse(403, 'agent-only');
     const g = this.guardCard(p, cardId); if ('ok' in g) return g;
     const card = g.v.card;
@@ -1295,6 +1303,18 @@ export class WorkBoardService {
     const t = this.checkText(fields); if (t) return t;
     const w = this.write('evidence', cardId, { ...fields, by: this.byOf(p), at: new Date(this.deps.now()).toISOString() }, key || undefined);
     if (!w.ok) return w;
+    // A request already carries its approval. Never turn a progress record into a request for confirmation.
+    if (feedbackIds(card.links).length && !card.done && !card.archives.length && !card.reopens.length && !card.holds.length &&
+        card.carrier === 'agent' && !card.outward && (!card.approvalRequired || card.approvalValid) &&
+        card.doneWhen.every(d => d.certify === 'agent-may-certify' &&
+          (d.id === input.itemId || card.evidence.some(e => e.itemId === d.id && e.counts)))) {
+      // Only WorkBoardRequestGate.finish knows which promises are still open.
+      if (card.refs.some(r => r.kind === 'commitment'))
+        return { ok: true, evidenceId: w.recordId, message: 'The request gate must check the linked promises before closing this card. If every promise on it is already delivered, claim the card done yourself.' };
+      const claim = this.claimDone(p, cardId);
+      if (!claim.ok) return { ok: true, evidenceId: w.recordId, message: typeof claim.detail?.message === 'string'
+        ? claim.detail.message : 'The evidence was saved. The card could not close (' + claim.error + ').' };
+    }
     return { ok: true, evidenceId: w.recordId };
   }
 
@@ -1325,6 +1345,8 @@ export class WorkBoardService {
     if (card.holds.length) return refuse(409, 'held');
     if (card.unknown.length) return refuse(409, 'card-unreadable');
     if (card.approvalRequired && !card.approvalValid) return refuse(409, 'not-approved');
+    const message = !card.done && feedbackRefusal(feedbackIds(card.links), cardId);
+    if (message) return refuse(409, 'design-feedback-incomplete', { message });
     const latestPerItem = new Map<string, string>();
     for (const e of card.evidence) if (e.counts) latestPerItem.set(e.itemId, e.id);
     const missing = card.doneWhen.filter((d) => !latestPerItem.has(d.id)).map((d) => d.id);

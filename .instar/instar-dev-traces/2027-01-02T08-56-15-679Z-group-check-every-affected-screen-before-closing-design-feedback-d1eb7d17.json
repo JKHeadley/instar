@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-check-every-affected-screen-before-closing-design-feedback",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T08:56:15.679Z",
+  "artifactPath": "upgrades/side-effects/group-check-every-affected-screen-before-closing-design-feedback.md",
+  "artifactSha256": "2c3afa686f6f0271ad52d59612901dc26151348582c900a1468a98930485a9a4",
+  "coveredFiles": [
+    "src/core/WorkBoardService.ts",
+    "src/data/awareness/design-feedback-cards.md",
+    "src/designGate/feedbackClosure.ts",
+    "tests/e2e/work-board-alive.test.ts",
+    "tests/fixtures/feedbackCardRepo.ts",
+    "tests/integration/work-board-routes.test.ts",
+    "tests/unit/WorkBoardService.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The Work Board checks an existing completion claim against local evidence and preserves owner controls.",
+  "eli16Path": "upgrades/side-effects/check-every-affected-screen-before-closing-design-feedback.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-check-every-affected-screen-before-closing-design-feedback.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "acad146bc557d346efce03bab62d907a107f13e8b648bb2c66c82295ebe65523",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T08:56:16.117Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
