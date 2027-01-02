@@ -16,6 +16,15 @@ describe('telegram', () => {
     expect(check({ row: { ...telegramRow, provenance: undefined } })).toEqual({ eligible: false, reason: 'unproven-provenance' });
   });
 
+  it('leaves an older row without the mark open only after its sender, forward and author were checked', () => {
+    const { provenance: _mark, forwarded: _forward, ...older } = telegramRow;
+    expect(check({ row: older })).toEqual({ eligible: false, reason: 'missing-provenance' });
+    expect(check({ row: older, person: 'Mira' })).toEqual({ eligible: false, reason: 'not-this-person' });
+    expect(check({ row: { ...older, telegramUserId: 5550001 } })).toEqual({ eligible: false, reason: 'identity-unverified' });
+    expect(check({ row: { ...older, forwarded: true } })).toEqual({ eligible: false, reason: 'forwarded' });
+    expect(check({ row: older, authorship: 'agent-outbound' })).toEqual({ eligible: false, reason: 'agent-authored' });
+  });
+
   it('refuses a forward, and treats a missing forwarded field as not proven', () => {
     expect(check({ row: { ...telegramRow, forwarded: true } })).toEqual({ eligible: false, reason: 'forwarded' });
     expect(check({ row: { ...telegramRow, forwarded: undefined } })).toEqual({ eligible: false, reason: 'forwarded' });
