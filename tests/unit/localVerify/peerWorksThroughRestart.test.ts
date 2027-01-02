@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { LocalVerifyService, pauseDispatchAllowed, runSlowdown, type LocalVerifyServiceSeams, type PrView } from '../../../src/localVerify/LocalVerifyService.js';
 import { computePolicyHash, LOCAL_VERIFY_DEADLINES } from '../../../src/localVerify/policy.js';
@@ -1249,7 +1249,7 @@ describe('ordinary-peer-silent: an accepted PR on a silent peer is taken back on
   const takenBack = (c: { audits: (e?: string) => Array<Record<string, unknown>> }) =>
     c.audits('peer-attempt-abandoned').filter((r) => r.reason === 'ordinary-peer-silent');
 
-  it('fallback confirmed: kept through 9 minutes of failed polls; taken back at 10: attempts spent and saved, cancelled there, never re-sent', async () => {
+  it('fallback confirmed: kept through 9 minutes of failed polls; taken back at 10: attempts spent and saved, not cancelled there, never re-sent while it is silent', async () => {
     const { c, req } = await dispatched();
     c.svc.setRoutineMainDispatch(() => FALLBACK);
     c.peer.setResult(() => null);
@@ -1258,7 +1258,7 @@ describe('ordinary-peer-silent: an accepted PR on a silent peer is taken back on
     await minutes(c, 1);
     expect(reserved(c)).toBeUndefined();
     expect(c.audits('peer-attempt-abandoned').at(-1)).toMatchObject({ pr: 2, attemptId: req.attemptId, reason: 'ordinary-peer-silent' });
-    expect(c.peer.cancels()).toContain(req.attemptId);
+    expect(c.peer.cancels()).toEqual([]); // it may only have lost its network: its run goes on
     const saved = c.queueFile().entries.find((e) => e.pr === 2)!;
     expect(saved.remote).toBeUndefined();
     expect(saved.remoteAttempts).toBe(PEER_LIMITS.maxAttemptsPerEntry);
@@ -1347,19 +1347,6 @@ describe('ordinary-peer-silent: an accepted PR on a silent peer is taken back on
       expect(takenBack(c)).toEqual([]);
       expect(c.queueFile().entries.find((e) => e.pr === 2)!.remoteAttempts).not.toBe(PEER_LIMITS.maxAttemptsPerEntry);
     }
-  });
-
-  it('a late answer after the take-back is never polled or imported', async () => {
-    const { c, req } = await dispatched();
-    c.svc.setRoutineMainDispatch(() => FALLBACK);
-    c.peer.setResult(() => null);
-    await minutes(c, 11);
-    expect(reserved(c)).toBeUndefined();
-    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
-    const polls = c.peer.calls.filter((k) => k.kind === 'result').length;
-    await minutes(c, 2);
-    expect(c.peer.calls.filter((k) => k.kind === 'result').length).toBe(polls);
-    expect(c.audits('peer-imported')).toEqual([]);
   });
 
   it('a failed save keeps the marker and attempts, sends no cancel and runs nothing here; after a restore the attempt is still the peer\'s and its late answer imports', async () => {
@@ -1452,5 +1439,145 @@ describe('ordinary-peer-silent: an accepted PR on a silent peer is taken back on
     expect(c.audits('peer-attempt-abandoned').map((r) => r.reason)).toContain('unreachable-past-run-bound');
     expect(reserved(c)).toBeUndefined();
     SafeFsExecutor.safeRmSync(blocker, { recursive: true, force: true, operation: 'peerWorksThroughRestart.test.ts' });
+  });
+});
+
+// docs/specs/local-verify-ordinary-peer-silent-takeback.md, amendment of 1 January 2027
+describe('a run that was taken back from a silent peer still counts when the peer comes back with it', () => {
+  const MAIN = sha('b');
+  type Inner = { mainObs: { head: string | null } };
+  const minutes = async (c: { advance: (ms: number) => void; svc: LocalVerifyService; flush: () => Promise<void> }, n: number) => {
+    for (let i = 0; i < n; i++) { c.advance(MIN); await c.svc.tick(); await c.flush(); }
+  };
+  const verdicts = (c: { audits: (e?: string) => Array<Record<string, unknown>> }) =>
+    c.audits('record').filter((r) => r.pr === 2).map((r) => [r.source, r.outcome]);
+  const finishHere = async (c: Awaited<ReturnType<typeof dispatched>>['c'], i: number, rec: LocalVerifyRecord | null) => {
+    const run = c.spawned[i];
+    if (rec) { fs.mkdirSync(path.dirname(run.resultPath), { recursive: true }); fs.writeFileSync(run.resultPath, JSON.stringify({ kind: 'record', record: rec, overlaps: [] })); }
+    run.resolve({ status: rec ? 0 : null, signal: rec ? null : 'SIGTERM' });
+    await c.flush();
+  };
+  /** Change 2 was taken back from the silent peer. `repeating`: its repeat already runs on this machine. */
+  async function silent(repeating: boolean) {
+    const d = await dispatched();
+    const { c } = d;
+    (c.svc as unknown as Inner).mainObs.head = MAIN;
+    c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: false }));
+    c.peer.setResult(() => null);
+    await minutes(c, 11);
+    expect(reserved(c)).toBeUndefined();
+    if (repeating) {
+      await finishHere(c, 0, record({ pr: 1, machineId: 'coord', attempt: undefined }));
+      await c.runTimers();
+      await minutes(c, 1);
+      expect(c.svc.snapshot().inFlight).toMatchObject({ pr: 2 });
+    }
+    return d;
+  }
+
+  it.each(['success', 'failure'] as const)('back with a finished %s while the change waits: that verdict counts and nothing is repeated here', async (outcome) => {
+    const { c, req } = await silent(false);
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req, { outcome }) }));
+    await minutes(c, 2);
+    expect(c.audits('peer-attempt-resumed')).toEqual([expect.objectContaining({ pr: 2, attemptId: req.attemptId, state: 'done', repeatStopped: false })]);
+    expect(verdicts(c)).toEqual([['peer', outcome]]);
+    expect(c.spawned).toHaveLength(1);
+    expect(c.peer.runs()).toHaveLength(1);
+  });
+
+  it('back and still testing while the change waits: it keeps the change until its result', async () => {
+    const { c, req } = await silent(false);
+    c.peer.setResult(() => ({ state: 'running' }));
+    await minutes(c, 1);
+    expect(reserved(c)).toMatchObject({ attemptId: req.attemptId });
+    expect(verdicts(c)).toEqual([]);
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
+    await minutes(c, 1);
+    expect(verdicts(c)).toEqual([['peer', 'success']]);
+  });
+
+  it.each(['success', 'failure'] as const)('back with a finished %s while the repeat runs: the repeat stops and only the peer verdict is recorded', async (outcome) => {
+    const { c, req } = await silent(true);
+    c.peer.setResult(() => ({ state: 'running' }));
+    await minutes(c, 1);
+    expect(c.audits('cancel')).toEqual([]); // still testing there: both go on
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req, { outcome }) }));
+    await minutes(c, 1);
+    expect(c.audits('cancel')).toEqual([expect.objectContaining({ pr: 2, reason: 'late-peer-result' })]);
+    expect(c.queueFile().entries.filter((e) => e.pr === 2)).toEqual([expect.objectContaining({ remote: expect.objectContaining({ attemptId: req.attemptId }) })]);
+    await finishHere(c, 1, null);
+    await minutes(c, 2);
+    expect(verdicts(c)).toEqual([['peer', outcome]]);
+    expect(c.spawned).toHaveLength(2);
+  });
+
+  it('both end in the same moment: the result already on this machine counts, the other is not recorded', async () => {
+    const { c, req } = await silent(true);
+    const own = record({ pr: 2, headSha: sha('c'), machineId: 'coord', attempt: undefined });
+    fs.mkdirSync(path.dirname(c.spawned[1].resultPath), { recursive: true });
+    fs.writeFileSync(c.spawned[1].resultPath, JSON.stringify({ kind: 'record', record: own, overlaps: [] }));
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req, { outcome: 'failure' }) }));
+    await minutes(c, 1);
+    expect(c.audits('cancel')).toEqual([]);
+    await finishHere(c, 1, own);
+    await minutes(c, 2);
+    expect(verdicts(c)).toEqual([['run', 'success']]);
+  });
+
+  it.each([['a release alone', true], ['another change', false]])('main moved by %s meanwhile: the late result counts = %s', async (_name, counts) => {
+    const { c, req } = await silent(true);
+    const next = sha('7');
+    c.seams.changedPaths = async () => ['src/own.ts'];
+    c.seams.commitInfo = async (head) => (head === next
+      ? { tree: head, parents: [MAIN], ...(counts ? { subject: 'chore: release v1.2.3 [skip ci]', files: [{ filename: 'package-lock.json' }], releaseDelta: '4'.repeat(64) } : { subject: 'fix: a landing (#2)', files: [] }) }
+      : { tree: head, parents: [], subject: 'parent', files: [] }) as never;
+    (c.svc as unknown as Inner).mainObs.head = next;
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
+    await minutes(c, 1);
+    expect(c.audits('cancel')).toHaveLength(counts ? 1 : 0);
+    expect(c.audits('peer-late-result-dropped').map((r) => r.reason)).toEqual(counts ? [] : ['main-moved']);
+  });
+
+  it('a late result that fails a check of an ordinary one is not used and the repeat goes on', async () => {
+    const { c, req } = await silent(true);
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req, { headSha: sha('e') }) }));
+    await minutes(c, 2);
+    expect(c.audits('peer-late-result-dropped')).toEqual([expect.objectContaining({ pr: 2, reason: 'refused' })]);
+    expect(c.audits('cancel')).toEqual([]);
+    expect(verdicts(c)).toEqual([]);
+  });
+
+  it('back with nothing: the change may go to that peer again instead of only running here', async () => {
+    const { c } = await silent(false);
+    c.peer.setResult(() => ({ state: 'unknown' }));
+    await minutes(c, 1);
+    expect(c.audits('peer-late-result-dropped')).toEqual([expect.objectContaining({ pr: 2, reason: 'unknown-there' })]);
+    // The preferred machine is back in service, and the other change here ends: this one is its again, not a run here.
+    c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: true }));
+    c.peer.setResult(() => ({ state: 'running' }));
+    await finishHere(c, 0, record({ pr: 1, machineId: 'coord', attempt: undefined }));
+    for (let i = 0; i < 2; i++) { await c.runTimers(); await minutes(c, 1); }
+    expect(c.peer.runs().map((r) => r.pr), JSON.stringify(c.audits().slice(-12))).toEqual([2, 2]);
+    expect(c.spawned).toHaveLength(1);
+  });
+
+  it('an attempt of a pair with open credit keeps its reservation: never asked for as taken back, never cancelled', async () => {
+    const { c, req } = await dispatched();
+    (c.svc as unknown as Inner).mainObs.head = MAIN;
+    const inner = c.svc as unknown as { pairs: Record<'forAttempt' | 'uncertain' | 'event', (...a: never[]) => unknown>; trainLeaseMatches: () => boolean };
+    const row = { plan: {}, parent: { attemptId: req.attemptId, dispatched: { pr: 2 } }, child: { attemptId: 'the-child', dispatched: { pr: 9 } } };
+    vi.spyOn(inner.pairs, 'forAttempt').mockImplementation(((id: string) => (id === req.attemptId ? row : undefined)) as never);
+    vi.spyOn(inner.pairs, 'uncertain').mockImplementation(((pr: number) => pr === 2) as never);
+    vi.spyOn(inner.pairs, 'event').mockImplementation((() => undefined) as never);
+    vi.spyOn(inner, 'trainLeaseMatches').mockReturnValue(true);
+    c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: false }));
+    c.peer.setResult(() => null);
+    await minutes(c, 12);
+    expect(c.audits('pair-credit-unresolved').length, JSON.stringify(c.audits().slice(-8))).toBeGreaterThan(0);
+    c.peer.setResult(() => ({ state: 'running' }));
+    await minutes(c, 3);
+    expect(c.peer.cancels()).toEqual([]);
+    expect(reserved(c)).toMatchObject({ attemptId: req.attemptId });
+    expect(c.audits('peer-late-result-dropped')).toEqual([]);
   });
 });
