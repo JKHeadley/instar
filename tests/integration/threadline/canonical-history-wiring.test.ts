@@ -8,6 +8,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { migrateConfigConversationDiscipline } from '../../../src/core/PostUpdateMigrator.js';
+import { applyDefaults, getMigrationDefaults, withNewAgentFeatures } from '../../../src/config/ConfigDefaults.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -100,10 +102,36 @@ describe('canonical-history wiring integrity (F3)', () => {
     expect(endpoints).not.toMatch(/messages:\s*\[\],\s*\n\s*messageCount:\s*0/);
   });
 
-  it('the conversation-discipline resolver JOIN rides the developmentAgent dark-gate (NOT a hardcoded enabled:false)', () => {
-    const routes = read('src/server/routes.ts');
-    // The resolver's `enabled` is resolved through resolveDevAgentGate (dev-live/fleet-dark),
-    // never read as a raw config flag.
-    expect(routes).toMatch(/resolveDevAgentGate\(\s*cdCfg\?\.conversationDiscipline\?\.enabled/);
+  it('joins by default on install and update while retaining explicit off and preview', () => {
+    const fresh: any = withNewAgentFeatures({});
+    expect(fresh.threadline?.canonicalHistory?.conversationDiscipline).toEqual({ enabled: true, dryRun: false });
+    const defaults = getMigrationDefaults('managed-project');
+    const existing: any = { threadline: { canonicalHistory: { conversationDiscipline: {} } } };
+    applyDefaults(existing, defaults);
+    expect(existing.threadline.canonicalHistory.conversationDiscipline).toEqual({ enabled: true, dryRun: false });
+    expect(applyDefaults(existing, defaults).patched).toBe(false);
+    const disabled: any = { threadline: { canonicalHistory: { conversationDiscipline: { enabled: false, dryRun: false } } } };
+    applyDefaults(disabled, defaults);
+    expect(disabled.threadline.canonicalHistory.conversationDiscipline).toEqual({ enabled: false, dryRun: false });
+    const preview: any = { threadline: { canonicalHistory: { conversationDiscipline: { enabled: true, dryRun: true } } } };
+    applyDefaults(preview, defaults);
+    expect(preview.threadline.canonicalHistory.conversationDiscipline).toEqual({ enabled: true, dryRun: true });
+  });
+
+  it('replaces only the old preview default before applying updates and leaves the second run unchanged', () => {
+    const defaults = getMigrationDefaults('standalone');
+    const saved = (choice: Record<string, unknown>) => ({ threadline: { canonicalHistory: { conversationDiscipline: choice } } });
+    const old = saved({ dryRun: true });
+    expect(migrateConfigConversationDiscipline(old)).toBe(true);
+    applyDefaults(old, defaults);
+    expect(old.threadline.canonicalHistory.conversationDiscipline).toEqual({ enabled: true, dryRun: false });
+    expect(migrateConfigConversationDiscipline(old)).toBe(false);
+    expect(applyDefaults(old, defaults).patched).toBe(false);
+    for (const choice of [{ enabled: false }, { enabled: true, dryRun: true }, { dryRun: true, extra: true }]) {
+      const config = saved({ ...choice });
+      expect(migrateConfigConversationDiscipline(config)).toBe(false);
+      applyDefaults(config, defaults);
+      expect(config.threadline.canonicalHistory.conversationDiscipline).toMatchObject(choice);
+    }
   });
 });
