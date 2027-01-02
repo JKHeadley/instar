@@ -72,7 +72,8 @@ import { readThrowawayRecord, type ThrowawayRecord } from '../core/ThrowawayAgen
 import { MobileOwnNames, normalizeRequestHost, type TailscaleExec } from '../core/MobileOwnNames.js';
 import { MobileChatRequestStore, payloadHash, requestIdAgeOk, requestIdTime } from '../core/MobileChatRequests.js';
 import type { MobilePushService, PushTrigger, InfoSubject } from '../core/MobilePush.js';
-import { INFO_SUBJECT_TEXT } from '../core/MobilePush.js';
+import { replyComputer, type ReplyDestination } from '../core/MobileDeviceKeys.js';
+import { webDestination, INFO_SUBJECT_TEXT } from '../core/MobilePush.js';
 import { detectOutboundCredential } from '../messaging/outbound-credential-guard.js';
 import { PairingInviteTelegram } from '../threadline/PairingInviteTelegram.js';
 import { APP_CONVERSATION_KEY_PATTERN, derivedEventId, hideCredentialSpans, removeAuthorityTokens } from '../core/appConversationText.js';
@@ -2211,6 +2212,42 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
   });
 
   // ── Mobile push (docs/specs/mobile-push.md) ──
+  router.post('/mobile/device/reply-alerts', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!svc.enabled()) { json503(res); return; }
+    const p = principalOf(req);
+    const d = p.kind === 'device' ? svc.devices.get(p.deviceId) : null;
+    if (!d || !replyComputer(d) || (isBrowserDevice(d) && !svc.browserOn())) {
+      res.status(403).json({ error: 'signed-computer-required' }); return;
+    }
+    const { action, version, subscription, token, environment } = req.body ?? {};
+    const current = d.replyVersion ?? 0;
+    if (action === 'status') { res.json({ enabled: !!d.replyDestination, version: current }); return; }
+    if (version !== current) { res.status(409).json({ error: 'choice-changed' }); return; }
+    try {
+      let target: ReplyDestination | null = null;
+      if (action !== 'off') {
+        if (action !== 'prepare' && action !== 'on') { res.status(400).json({ error: 'bad-action' }); return; }
+        const web = isBrowserDevice(d);
+        const key = svc.push?.replySetup(web);
+        if (!key) { res.status(503).json({ error: 'reply-alerts-unavailable' }); return; }
+        if (action === 'prepare') { res.json(web ? { publicKey: key } : { ready: true }); return; }
+        if (web) {
+          if (req.body.publicKey === key) target = webDestination(subscription);
+        } else if (typeof token === 'string' && /^[0-9a-f]{64,200}$/.test(token) &&
+            (environment === 'production' || environment === 'sandbox')) {
+          target = { kind: 'mac', token, environment };
+        }
+        if (!target) { res.status(400).json({ error: 'invalid-destination' }); return; }
+      }
+      if (!svc.devices.setReplyDestination(d.id, current, target)) { res.status(409).json({ error: 'choice-conflict' }); return; }
+      res.json({ enabled: !!target, version: current + 1 });
+    } catch {
+      deps.reportDegradation?.('MobilePush.replyAlerts', new Error('Reply alert setup failed'));
+      res.status(503).json({ error: 'reply-alerts-unavailable' });
+    }
+  });
+
   router.post('/mobile/device/push', (req: Request, res: Response) => {
     if (!svc.enabled()) { json503(res); return; }
     const p = principalOf(req);
@@ -2957,9 +2994,10 @@ export interface DeviceRule { method: string; re: RegExp; statuses: ReadonlySet<
  * The routes a browser device may call (dashboard-conversations-browser-device §4.4): its own
  * status, confirm and self-revoke, and the conversation and media routes. Everything else —
  * presence keys, console tickets, permissions, desktop, the dashboard PIN, team, people, pairing
- * approval, introducers, session control, push, attention — stays closed to browsers.
+ * approval, introducers, session control, phone push, attention — stays closed to browsers.
  */
 const BROWSER_ROUTES: ReadonlyArray<[string, string]> = [
+  ['POST', /^\/mobile\/device\/reply-alerts$/.source],
   ['POST', /^\/mobile\/performance$/.source],
   ['GET', /^\/mobile\/performance$/.source],
   ['GET', /^\/mobile\/device$/.source],
@@ -3012,6 +3050,7 @@ const TEAM_ROUTE_TIERS: ReadonlyArray<[string, RegExp, Tier]> = [
   ['GET', /^\/mobile\/device$/, 'guest'],
   ['POST', /^\/mobile\/device\/confirm$/, 'guest'],
   ['POST', /^\/mobile\/performance$/, 'guest'],
+  ['POST', /^\/mobile\/device\/reply-alerts$/, 'guest'],
   ['POST', /^\/mobile\/device\/push$/, 'guest'],
   ['POST', /^\/mobile\/device\/presence-key$/, 'guest'],
   ['POST', /^\/mobile\/devices\/[^/]+\/revoke$/, 'guest'],
@@ -3226,6 +3265,7 @@ export const DEVICE_ALLOWLIST: DeviceRule[] = (() => {
     { method: 'POST', re: /^\/mobile\/chat\/slack\/-[1-9][0-9]{0,17}\/pins$/, statuses: active, body: 'json', conversationRef: true, ownBucket: 30, bucket: 'pins' },
     // Reply notification preview (chat-media §4.11); the read token opens it too (NOTIFY_TOKEN_PATHS).
     { method: 'GET', re: new RegExp(`^/mobile/chat/app/${UUID}/preview/[a-z0-9._:-]{1,128}$`), statuses: active, conversationRef: true },
+    { method: 'POST', re: /^\/mobile\/device\/reply-alerts$/, statuses: active, body: 'json', ownBucket: 12, bucket: 'reply-alerts' },
     { method: 'POST', re: /^\/mobile\/device\/push$/, statuses: active },
     // Team access (team-roles-and-access §4.1): the owner writes; a member reads their own row.
     { method: 'GET', re: /^\/mobile\/team\/people$/, statuses: active, body: 'none' },

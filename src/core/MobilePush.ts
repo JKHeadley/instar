@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http2 from 'node:http2';
 import path from 'node:path';
-import { admittedAtComputer, type DeviceRecord, type DeviceRegistry } from './MobileDeviceKeys.js';
+import { admittedAtComputer, replyComputer, type ReplyDestination, type DeviceRecord, type DeviceRegistry } from './MobileDeviceKeys.js';
 
 export const FOLD_MS = 2 * 60_000;
 export const HOURLY_MS = 60 * 60_000;
@@ -118,6 +118,8 @@ export interface FcmOAuthAnswer { status: number; accessToken?: string; error?: 
 export type FcmOAuthExchange = (assertion: string) => Promise<FcmOAuthAnswer>;
 
 interface DeviceState {
+  pendingReply?: { key: string; messageId?: string; asksNothing?: boolean };
+  replyVersion?: number;
   sendLog: number[];
   urgentLog: number[];
   lastSendAt: number | null;
@@ -149,6 +151,10 @@ export interface MobilePushDeps {
   machineId: string;
   enabled: () => boolean;
   credentials: () => ApnsCredentials | null;
+  webIdentity?: (create: boolean) => { pem: string; contact: string } | null;
+  macTopic?: () => string | null;
+  computerActive?: (d: DeviceRecord) => boolean;
+  webPost?: typeof fetch;
   transport?: ApnsTransport;
   /** The raw vault entry `fcm_service_account_json` (JSON text or an object); absent ⇒ no FCM key. */
   fcmKey?: () => unknown;
@@ -216,6 +222,102 @@ export class MobilePushService {
     this.transport = deps.transport ?? createHttp2Transport();
     this.fcmTransport = deps.fcmTransport ?? createFcmTransport();
     this.fcmOAuth = deps.fcmOAuth ?? createFcmOAuthExchange();
+  }
+
+  replySetup(web: boolean): string | null {
+    if (!this.deps.enabled()) return null;
+    if (!web) return this.deps.credentials() ? this.deps.macTopic?.() ?? null : null;
+    const identity = this.deps.webIdentity?.(true);
+    return identity ? publicPoint(identity.pem) : null;
+  }
+
+  private async sendReplyAlert(d: DeviceRecord, ds: DeviceState, ref: string | null, bypass: boolean): Promise<void> {
+    const target = d.replyDestination;
+    const proof = ds.pendingReply;
+    delete ds.pendingReply;
+    if (!target || !proof || !this.deps.enabled()) { this.save(); return; }
+    const allowed = () => {
+      try {
+        const current = this.deps.registry.get(d.id);
+        return current && current.replyDestination && current.replyVersion === d.replyVersion &&
+          ds.replyVersion === d.replyVersion && replyComputer(current) && this.deps.enabled() &&
+          this.deps.computerActive?.(current) && this.deps.mayNotify?.(d.id, proof.key, proof.messageId) &&
+          (!proof.asksNothing || !this.deps.mutedFor?.(d.id, proof.key));
+      } catch { return false; } // @silent-fallback-ok — never dispatch on an unreadable grant
+    };
+    if (!allowed()) { this.save(); return; }
+    if (target.kind === 'mac' && this.load()?.paused) {
+      ds.pendingReply = proof;
+      this.mergeFold(ds, { count: 1, hasUrgent: bypass });
+      ds.dueAt = this.now() + BACKOFF_MS;
+      this.save();
+      return;
+    }
+    const now = this.now();
+    ds.sendLog.push(now);
+    ds.lastSendAt = now;
+    if (bypass) ds.urgentLog.push(now);
+    this.save();
+    let result = 'failed';
+    try {
+      if (target.kind === 'web') {
+        const identity = this.deps.webIdentity?.(false);
+        if (identity && webDestination(target)) {
+          const options = webRequest(target, identity, ref, now);
+          if (!allowed()) return;
+          const answer = await (this.deps.webPost ?? fetch)(target.endpoint, options);
+          await answer.body?.cancel();
+          if (answer.ok) result = 'sent';
+          else if ([404, 410].includes(answer.status)) result = 'clear-token';
+          else if (answer.status === 429) result = 'backoff';
+        } else result = 'no-key';
+      } else {
+        const topic = this.deps.macTopic?.();
+        const cred = this.deps.credentials();
+        const st = this.load();
+        if (!topic || !cred || !st || st.paused) result = 'no-key';
+        else {
+          const payload = JSON.stringify({ aps: { alert: ref ? 'New reply' : 'New replies', sound: 'default' }, instar: { ref } });
+          const post = (fresh: boolean) => this.attempt(cred, target.environment, target.token, payload, fresh, topic);
+          if (!allowed()) return;
+          let answer = await post(false);
+          if (answer.kind === 'jwt-retry' && allowed()) answer = await post(true);
+          result = answer.kind;
+        }
+      }
+    } catch { result = 'failed'; } // @silent-fallback-ok — recorded below, never log a subscription URL
+    if (this.deps.registry.get(d.id)?.replyVersion !== d.replyVersion) return;
+    if (result === 'clear-token') this.deps.registry.setReplyDestination(d.id, d.replyVersion!, null);
+    if (result === 'backoff' || result === 'pause' || result === 'jwt-retry') ds.backoffUntil = this.now() + BACKOFF_MS;
+    ds.lastSend = { at: new Date(now).toISOString(), outcome: result };
+    this.save();
+  }
+
+  private async computerReplies(st: PushState, t: PushTrigger, urgent: boolean): Promise<void> {
+    if (t.kind !== 'reply' || !t.conversationKey) return;
+    const key = t.conversationKey;
+    const ref = replyRef(key);
+    if (!ref) return;
+    const work: Promise<void>[] = [];
+    for (const d of this.deps.registry.list()) {
+      if (!d.replyDestination || !replyComputer(d)) continue;
+      try {
+        if (!this.deps.computerActive?.(d) || !this.deps.mayNotify?.(d.id, key, t.messageId) ||
+            (t.asksNothing && this.deps.mutedFor?.(d.id, key))) continue;
+      } catch { continue; } // @silent-fallback-ok — unknown access or quiet choice means no alert
+      const ds = this.dev(st, d.id);
+      if (ds.replyVersion !== d.replyVersion) {
+        ds.pending = null;
+        ds.dueAt = null;
+        ds.replyVersion = d.replyVersion;
+      }
+      prune(ds, this.now());
+      // Only the latest eligible reply can justify a generic folded alert. Never store its words.
+      ds.pendingReply = { key, messageId: t.messageId, asksNothing: t.asksNothing };
+      if (ds.pending || this.dueFor(ds, urgent) > this.now()) this.mergeFold(ds, { count: 1, hasUrgent: urgent });
+      else work.push(this.sendReplyAlert(d, ds, ref, urgent && this.throttled(ds)));
+    }
+    await Promise.all(work);
   }
 
   start(intervalMs = 15_000): void {
@@ -381,6 +483,14 @@ export class MobilePushService {
     const apns: DeviceRecord[] = [];
     const fcm: DeviceRecord[] = [];
     for (const d of this.pushDevices()) {
+      const previous = st.devices[d.id];
+      if (previous?.replyVersion !== undefined) {
+        delete previous.pendingReply;
+        delete previous.replyVersion;
+        previous.pending = null;
+        previous.dueAt = null;
+        this.save();
+      }
       if (t.kind === 'reply' && t.conversationKey && this.deps.mayNotify) {
         let may = false;
         try { may = this.deps.mayNotify(d.id, t.conversationKey, t.messageId); } catch { may = false; } // @silent-fallback-ok — fail closed: an unanswerable check sends nothing to that phone
@@ -451,7 +561,7 @@ export class MobilePushService {
         }
       }
     };
-    await Promise.all([apnsPass(), fcmPass()]);
+    await Promise.all([apnsPass(), fcmPass(), this.computerReplies(st, t, urgent)]);
     return { status: 'accepted', ...tally };
   }
 
@@ -471,14 +581,38 @@ export class MobilePushService {
     await this.maybeUnpause(st);
     this.fcmPauseTick(st);
     const t0 = this.now();
+    const desktop: Promise<void>[] = [];
     const apnsIds: string[] = [];
     const fcmIds: string[] = [];
     for (const [id, ds] of Object.entries(st.devices)) {
       if (!ds.pending || ds.dueAt === null || ds.dueAt > t0) continue;
+      if (ds.replyVersion !== undefined) {
+        const d = this.deps.registry.get(id);
+        if (!d?.replyDestination || d.replyVersion !== ds.replyVersion || !this.deps.enabled()) {
+          ds.pending = null;
+          ds.dueAt = null;
+          delete ds.pendingReply;
+          this.save();
+          continue;
+        }
+        // A provider can answer the preceding send after this fold was scheduled.
+        prune(ds, t0);
+        const held = ds.pending;
+        const due = this.dueFor(ds, held.hasUrgent);
+        if (due > t0) {
+          ds.dueAt = due;
+          this.save();
+          continue;
+        }
+        ds.pending = null;
+        ds.dueAt = null;
+        desktop.push(this.sendReplyAlert(d, ds, null, held.hasUrgent && this.throttled(ds)));
+        continue;
+      }
       ((this.deps.registry.get(id)?.pushProvider ?? 'apns') === 'fcm' ? fcmIds : apnsIds).push(id);
     }
     // One guard per provider: an unfinished FCM pass never holds back an APNs fold, and the reverse.
-    const passes: Promise<void>[] = [];
+    const passes: Promise<void>[] = desktop;
     if (apnsIds.length && !this.busy.apns) {
       this.busy.apns = true;
       passes.push(this.apnsTick(st, apnsIds, t0).finally(() => { this.busy.apns = false; }));
@@ -584,12 +718,12 @@ export class MobilePushService {
     return label;
   }
 
-  private async attempt(cred: ApnsCredentials, env: 'sandbox' | 'production', token: string, body: string, fresh: boolean):
+  private async attempt(cred: ApnsCredentials, env: 'sandbox' | 'production', token: string, body: string, fresh: boolean, topic = BUNDLE_ID):
     Promise<{ kind: 'sent' } | { kind: 'clear-token' } | { kind: 'backoff' } | { kind: 'pause'; reason: string } | { kind: 'jwt-retry'; reason: string } | { kind: 'failed' }> {
     let ans: ApnsAnswer;
     try {
       ans = await this.transport(env, token, {
-        authorization: `bearer ${this.jwtFor(cred, fresh)}`, 'apns-topic': BUNDLE_ID, 'apns-push-type': 'alert', 'apns-priority': '10',
+        authorization: `bearer ${this.jwtFor(cred, fresh)}`, 'apns-topic': topic, 'apns-push-type': 'alert', 'apns-priority': '10',
       }, body);
     } catch { return { kind: 'failed' }; } // @silent-fallback-ok — recorded as the device's lastSend outcome; no retry by design
     if (ans.status === 200) return { kind: 'sent' };
@@ -1119,4 +1253,52 @@ async function readBounded(r: Response, max: number): Promise<string | null> {
     chunks.push(value);
   }
   return Buffer.concat(chunks).toString('utf8');
+}
+
+function replyRef(key: string): string | null {
+  if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(key)) return 'app:' + key;
+  return /^telegram:[1-9]\d{0,15}$/.test(key) ? key : null;
+}
+
+type WebTarget = Extract<ReplyDestination, { kind: 'web' }>;
+export function webDestination(value: unknown): WebTarget | null {
+  if (!value || typeof value !== 'object') return null;
+  const { endpoint, auth, p256dh } = value as Partial<WebTarget>;
+  if (typeof endpoint !== 'string' || endpoint.length > 2048 ||
+      !/^https:\/\/(?:fcm\.googleapis\.com\/(?:fcm|wp)\/send|updates\.push\.services\.mozilla\.com\/wpush\/v[12]|web\.push\.apple\.com)\/[A-Za-z0-9_:=+-]{16,}$/.test(endpoint)) return null;
+  if (typeof auth !== 'string' || typeof p256dh !== 'string' ||
+      !/^[\w-]{22}$/.test(auth) || !/^[\w-]{87}$/.test(p256dh)) return null;
+  const point = Buffer.from(p256dh, 'base64url');
+  if (point[0] !== 4 || point.toString('base64url') !== p256dh || Buffer.from(auth, 'base64url').toString('base64url') !== auth) return null;
+  try { crypto.ECDH.convertKey(point, 'prime256v1'); }
+  catch { return null; } // @silent-fallback-ok — reject an invalid subscription point
+  return { kind: 'web', endpoint, auth, p256dh };
+}
+
+function publicPoint(pem: string): string {
+  const key = crypto.createPublicKey(pem).export({ format: 'jwk' });
+  if (key.crv !== 'P-256' || !key.x || !key.y) throw new Error('Invalid Web Push key');
+  return Buffer.concat([Buffer.from([4]), Buffer.from(key.x, 'base64url'), Buffer.from(key.y, 'base64url')]).toString('base64url');
+}
+
+// RFC 8291 single-record aes128gcm. The ephemeral key is distinct from the RFC 8292 signing key.
+function webRequest(target: WebTarget, identity: { pem: string; contact: string }, ref: string | null, now: number): RequestInit {
+  const receiver = Buffer.from(target.p256dh, 'base64url');
+  const ephemeral = crypto.createECDH('prime256v1');
+  const sender = ephemeral.generateKeys();
+  const salt = crypto.randomBytes(16);
+  const info = Buffer.concat([Buffer.from('WebPush: info\0'), receiver, sender]);
+  const ikm = crypto.hkdfSync('sha256', ephemeral.computeSecret(receiver), Buffer.from(target.auth, 'base64url'), info, 32);
+  const derive = (label: string, n: number) => Buffer.from(crypto.hkdfSync('sha256', Buffer.from(ikm), salt, 'Content-Encoding: ' + label + '\0', n));
+  const cipher = crypto.createCipheriv('aes-128-gcm', derive('aes128gcm', 16), derive('nonce', 12));
+  const record = Buffer.concat([salt, Buffer.from([0, 0, 16, 0, sender.length]), sender,
+    cipher.update(JSON.stringify({ ref }) + '\x02'), cipher.final(), cipher.getAuthTag()]);
+  const encode = (v: object) => Buffer.from(JSON.stringify(v)).toString('base64url');
+  const input = encode({ typ: 'JWT', alg: 'ES256' }) + '.' + encode({
+    aud: new URL(target.endpoint).origin, exp: Math.floor(now / 1000) + 3600, sub: identity.contact,
+  });
+  const signature = crypto.sign('sha256', Buffer.from(input), { key: identity.pem, dsaEncoding: 'ieee-p1363' });
+  return { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000), body: new Uint8Array(record),
+    headers: { TTL: '300', 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream',
+      Authorization: 'vapid t=' + input + '.' + signature.toString('base64url') + ', k=' + publicPoint(identity.pem) } };
 }

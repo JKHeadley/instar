@@ -73,6 +73,39 @@ function signed(c: ReturnType<typeof setup>, method: 'GET' | 'POST', p: string, 
 }
 const reg = (rev: number, extra: Record<string, unknown> = {}) => ({ token: TOKEN, environment: 'sandbox', notifyTokenHash: READ_HASH, revision: rev, ...extra });
 
+describe('Computer reply registration', () => {
+  it('requires the browser signature, rejects foreign hosts and prevents a stale opt-in', async () => {
+    const c = setup();
+    const route = '/mobile/device/reply-alerts';
+    await signed(c, 'POST', route, { action: 'status' }).expect(403);
+    await request(c.app).post(route).set('Authorization', 'Bearer tok-1').send({ action: 'status' }).expect(403);
+    const dev = makeDevice();
+    const b = c.svc.devices.createPendingBrowser({ browserPublicKey: dev.publicKey, host: HOST,
+      deviceName: 'Desk', enrollmentId: 'test', session: 'test', maxBrowsers: 2, maxSetupsPerHour: 2 });
+    if (!b.ok) throw new Error('browser');
+    const id = b.device.id;
+    c.svc.devices.setActivating(id, { approvedVia: 'dashboard-pin', at: new Date().toISOString(), effects: [] }, { ownRequest: true });
+    c.svc.devices.activateBrowser(id);
+    const call = (json: object) => signed({ ...c, id, dev }, 'POST', route, json);
+    expect((await call({ action: 'status' })).body).toEqual({ enabled: false, version: 0 });
+    vi.spyOn(c.svc.push!, 'replySetup').mockReturnValue('public');
+    const point = crypto.createECDH('prime256v1').generateKeys().toString('base64url');
+    const token = 'a'.repeat(40);
+    const on = (endpoint: string) => call({ action: 'on', version: 0, publicKey: 'public',
+      subscription: { endpoint, p256dh: point, auth: crypto.randomBytes(16).toString('base64url') } });
+    const good = 'https://fcm.googleapis.com/fcm/send/' + token;
+    for (const endpoint of [good + '?x', good.replace('.com', '.com.invalid'), good.replace('https:', 'http:'),
+      good.replace('.com', '.com:444'), good.replace('.com', '.com@site.invalid')]) await on(endpoint).expect(400);
+    expect((await on(good)).body).toEqual({ enabled: true, version: 1 });
+    const list = await request(c.app).get('/mobile/devices').set('Authorization', 'Bearer tok-1').expect(200);
+    expect(list.text).not.toContain(token);
+    expect(list.text).not.toContain('replyDestination');
+    expect((await call({ action: 'off', version: 1 })).body).toEqual({ enabled: false, version: 2 });
+    await on(good).expect(409);
+    expect(c.svc.devices.get(id)?.replyDestination).toBeUndefined();
+  });
+});
+
 describe('mobile push routes', () => {
   it('records build metadata only from the signed body and ignores invalid metadata', async () => {
     const c = setup();

@@ -38,6 +38,162 @@ function setup(opts: { answers?: ApnsAnswer[]; enabled?: { on: boolean }; cred?:
 }
 const trig = (n: number, extra: Record<string, unknown> = {}) => ({ kind: 'item' as const, itemId: `ATT-${n}`, dedupeKey: `k${n}`, sourceMachine: 'm1', ...extra });
 
+describe('Computer reply alerts', () => {
+  it('sends only chosen readable replies, folds bursts and drops a revoked browser', async () => {
+    const { reg, dir, clock } = setup();
+    const receiver = crypto.createECDH('prime256v1');
+    const point = receiver.generateKeys();
+    const auth = crypto.randomBytes(16);
+    const browser = reg.createPendingBrowser({ browserPublicKey: point.toString('base64url'), host: 'site.invalid',
+      deviceName: 'Desk', session: 'new', enrollmentId: 'test', maxBrowsers: 2, maxSetupsPerHour: 2 });
+    if (!browser.ok) throw new Error('browser');
+    const id = browser.device.id;
+    reg.setActivating(id, { approvedVia: 'dashboard-pin', at: new Date(clock.t).toISOString(), effects: [] }, { ownRequest: true });
+    reg.activateBrowser(id);
+    const posts: RequestInit[] = [];
+    let muted = true;
+    let granted = true;
+    const svc = new MobilePushService({
+      stateDir: dir, registry: reg, agentId: 'test', agentName: 'Test', machineId: 'here',
+      enabled: () => true, credentials: () => null, now: () => clock.t, computerActive: () => true,
+      mayNotify: (device, _, mid) => device === id && granted && mid !== 'hidden', mutedFor: () => muted,
+      webIdentity: () => ({ pem: KEY, contact: 'https://site.invalid' }),
+      webPost: async (_, init) => { posts.push(init!); return new Response(null, { status: 201 }); },
+    });
+    const key = crypto.randomUUID();
+    const reply = (n: number, messageId = 'private', asksNothing = false) => svc.receive({
+      kind: 'reply', conversationKey: key, messageId, asksNothing, dedupeKey: String(n), sourceMachine: 'here',
+    }, false);
+    await reply(1);
+    expect(posts).toHaveLength(0);
+    expect(typeof reg.setReplyDestination).toBe('function');
+    const target = { kind: 'web' as const, endpoint: 'https://fcm.googleapis.com/fcm/send/' + 'a'.repeat(36),
+      p256dh: point.toString('base64url'), auth: auth.toString('base64url') };
+    expect(reg.setReplyDestination(id, 0, target)).toBe(true);
+    await reply(2, 'hidden');
+    await reply(3, 'quiet', true);
+    expect(posts).toHaveLength(0);
+    await reply(4);
+    await reply(5);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.redirect).toBe('error');
+    const bytes = Buffer.from(posts[0]!.body as Uint8Array);
+    const sender = bytes.subarray(21, 86);
+    const ikm = crypto.hkdfSync('sha256', receiver.computeSecret(sender), auth,
+      Buffer.concat([Buffer.from('WebPush: info\0'), point, sender]), 32);
+    const expand = (label: string, length: number) => Buffer.from(crypto.hkdfSync('sha256', Buffer.from(ikm),
+      bytes.subarray(0, 16), 'Content-Encoding: ' + label + '\0', length));
+    const reader = crypto.createDecipheriv('aes-128-gcm', expand('aes128gcm', 16), expand('nonce', 12));
+    reader.setAuthTag(bytes.subarray(-16));
+    expect(Buffer.concat([reader.update(bytes.subarray(86, -16)), reader.final()]).toString())
+      .toBe(JSON.stringify({ ref: 'app:' + key }) + '\x02');
+    clock.t += 120_001;
+    await svc.tick();
+    expect(posts).toHaveLength(2);
+    muted = false;
+    await reply(6, 'quiet', true);
+    muted = true;
+    clock.t += 120_001;
+    await svc.tick();
+    expect(posts).toHaveLength(2);
+    await reply(7);
+    await reply(8);
+    granted = false;
+    clock.t += 120_001;
+    await svc.tick();
+    expect(posts).toHaveLength(3);
+    granted = true;
+    await reply(9);
+    await reply(10);
+    expect(reg.setReplyDestination(id, 1, null)).toBe(true);
+    expect(reg.setReplyDestination(id, 2, target)).toBe(true);
+    clock.t += 120_001;
+    await svc.tick();
+    expect(posts).toHaveLength(4);
+    await reply(11);
+    await reply(12);
+    reg.revoke(id);
+    clock.t += 120_001;
+    await svc.tick();
+    expect(posts).toHaveLength(5);
+    expect(reg.get(id)?.replyDestination).toBeUndefined();
+  });
+
+  it('honours a late 429 before consuming a queued reply and discards it if disabled', async () => {
+    for (const disable of [false, true]) {
+      const { reg, dir, clock } = setup();
+      const mac = reg.createPending({ deviceName: 'Desk', label: null, deviceKind: 'computer', host: 'site.invalid',
+        publicKey: crypto.randomBytes(65).toString('base64url') });
+      if (!mac.ok) throw new Error('computer');
+      const id = mac.device.id;
+      reg.applyConfirm(id, { ok: true });
+      expect(typeof reg.setReplyDestination).toBe('function');
+      expect(reg.setReplyDestination(id, 0, { kind: 'mac', token: 'c'.repeat(64), environment: 'sandbox' })).toBe(true);
+      let release!: (answer: ApnsAnswer) => void;
+      const first = new Promise<ApnsAnswer>(resolve => { release = resolve; });
+      let posts = 0;
+      const service = () => new MobilePushService({
+        stateDir: dir, registry: reg, agentId: 'test', agentName: 'Test', machineId: 'here', now: () => clock.t,
+        enabled: () => true, credentials: () => ({ keyPem: KEY, keyId: 'K', teamId: 'T' }),
+        macTopic: () => 'invalid.test.desktop', computerActive: () => true,
+        mayNotify: (device, _, mid) => device === id && (posts === 0 || mid === 'second'),
+        transport: async () => ++posts === 1 ? first : { status: 200 },
+      });
+      const svc = service();
+      const conversationKey = crypto.randomUUID();
+      const reply = (messageId: string) => svc.receive({ kind: 'reply', conversationKey, messageId,
+        dedupeKey: messageId, sourceMachine: 'here' }, false);
+      const sending = reply('first');
+      expect(posts).toBe(1);
+      await reply('second');
+      release({ status: 429 });
+      await sending;
+      const deadline = clock.t + 600_000;
+      clock.t += 120_001;
+      await svc.tick();
+      expect(posts).toBe(1);
+      const saved = JSON.parse(fs.readFileSync(path.join(dir, 'state', 'mobile-push-state.json'), 'utf8')).devices[id];
+      expect(saved.dueAt).toBe(deadline);
+      expect(saved.pendingReply.messageId).toBe('second');
+      if (disable) expect(reg.setReplyDestination(id, 1, null)).toBe(true);
+      const restarted = service();
+      clock.t = deadline - 1;
+      await restarted.tick();
+      expect(posts).toBe(1);
+      clock.t = deadline + 1;
+      await restarted.tick();
+      await restarted.tick();
+      expect(posts).toBe(disable ? 1 : 2);
+    }
+  });
+
+  it('uses the server Mac topic and retires only the refused registration', async () => {
+    const { reg, dir } = setup();
+    const mac = reg.createPending({ deviceName: 'Desk', label: null, deviceKind: 'computer', host: 'site.invalid',
+      publicKey: crypto.randomBytes(65).toString('base64url') });
+    if (!mac.ok) throw new Error('computer');
+    const id = mac.device.id;
+    reg.applyConfirm(id, { ok: true });
+    expect(typeof reg.setReplyDestination).toBe('function');
+    const dest = { kind: 'mac' as const, token: 'c'.repeat(64), environment: 'sandbox' as const };
+    expect(reg.setReplyDestination(id, 0, dest)).toBe(true);
+    const topics: string[] = [];
+    const svc = new MobilePushService({ stateDir: dir, registry: reg, agentId: 'test', agentName: 'Test', machineId: 'here',
+      enabled: () => true, credentials: () => ({ keyPem: KEY, keyId: 'K', teamId: 'T' }),
+      macTopic: () => 'invalid.test.desktop', computerActive: () => true, mayNotify: device => device === id,
+      transport: async (_, __, headers) => {
+        topics.push(headers['apns-topic']!);
+        reg.setReplyDestination(id, 1, { ...dest, token: 'd'.repeat(64) });
+        return { status: 410 };
+      } });
+    await svc.receive({ kind: 'reply', conversationKey: crypto.randomUUID(), dedupeKey: 'mac', sourceMachine: 'here' }, false);
+    expect(topics).toEqual(['invalid.test.desktop']);
+    expect(reg.get(id)?.replyVersion).toBe(2);
+    expect(reg.get(id)?.replyDestination).toMatchObject({ token: 'd'.repeat(64) });
+    expect(reg.get(id)?.notifyTokenHash).toBeUndefined();
+  });
+});
+
 describe('MobilePushService', () => {
   it('payload carries no item text; aggregate has no itemId', () => {
     const one = buildPayload('Echo', 'echo', 'd1', { kind: 'item', itemId: 'ATT-1', machine: 'm1', count: 1 }) as any;
