@@ -17,6 +17,9 @@ import path from 'node:path';
 import os from 'node:os';
 import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
+import { PromiseBeacon } from '../../src/monitoring/PromiseBeacon.js';
+import { LlmQueue } from '../../src/monitoring/LlmQueue.js';
+import { ProxyCoordinator } from '../../src/monitoring/ProxyCoordinator.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
@@ -127,6 +130,52 @@ describe('overdue promise follow-through (feature is alive)', () => {
       expect(startConversation).toHaveBeenCalledTimes(1);
       expect(startConversation).toHaveBeenCalledWith(key, expect.stringContaining(nextUpdateDueAt), { since: c.createdAt });
     } finally { await running.stop(); }
+  });
+
+  it('the hourly sweep gives only the longest waiting topic a start with check-in reminders disabled', async () => {
+    const { tmpDir, stateDir } = makeHome();
+    const sends = stubTelegramHttp();
+    const transport = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string | URL, init?: RequestInit) =>
+      String(input).endsWith('/sessions?scope=pool')
+        ? Promise.resolve(Response.json({ sessions: [], pool: { failed: [] } }))
+        : transport(input, init));
+    const startConversation = vi.fn(async () => ({ started: true, reason: 'started' }));
+    const telegram = new TelegramAdapter({ token: 't', chatId: '-1' } as never, stateDir);
+    const running = await boot(makeConfig(tmpDir, stateDir, { enabled: false, tickEnabled: false }), stateDir, telegram, { startConversation });
+    const standby = { holdsLease: () => false };
+    const beacon = new PromiseBeacon({
+      ...standby, stateDir, commitmentTracker: running.tracker, __dev_timerMultiplier: 1 / 3600,
+      llmQueue: new LlmQueue({ maxDailyCents: 100 }), proxyCoordinator: new ProxyCoordinator(),
+      getSessionForTopic: () => null, isSessionAlive: () => false, captureSessionOutput: () => '',
+      sendMessage: async (thread, text) => { sends.push({ thread, text }); },
+    });
+    try {
+      const old = new Date(Date.now() - 25 * 3600_000).toISOString();
+      for (const topicId of [7, 8, 9, 10]) {
+        const row = running.tracker.record({
+          type: 'one-time-action', userRequest: 'Inspect a sample', agentResponse: `Check tray ${topicId}`,
+          topicId, owner: 'agent', blockedOn: 'external', beaconEnabled: false,
+        });
+        await running.tracker.mutate(row.id, c => ({
+          ...c, createdAt: topicId === 9 ? old : new Date(Date.now() - 48 * 3600_000).toISOString(),
+          externalWaitHandedAt: topicId === 9 ? undefined : new Date(Date.now() - 24.5 * 3600_000).toISOString(),
+        }));
+      }
+      beacon.start();
+      await until(() => startConversation.mock.calls.length >= 1, 8 * TICK_MS);
+      await wait(2 * TICK_MS);
+      expect(startConversation).toHaveBeenCalledTimes(1);
+      expect(startConversation).toHaveBeenCalledWith('telegram:9', expect.stringContaining('/probe'), { since: old });
+      const picked = running.tracker.getActive().filter(c => c.promisePickups?.length);
+      expect(picked).toHaveLength(1);
+      expect(picked[0].externalWaitHandedAt).toBeTruthy();
+      expect(sends).toEqual([]);
+      expect(running.sendPromiseReport).not.toHaveBeenCalled();
+    } finally {
+      beacon.stop();
+      await running.stop();
+    }
   }, 25_000);
 
   it('the timer silently starts a session once for a next update without a beacon or session epoch', async () => {

@@ -13,6 +13,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import type { AddressInfo } from 'node:net';
+import { PromiseBeacon } from '../../src/monitoring/PromiseBeacon.js';
+import { LlmQueue } from '../../src/monitoring/LlmQueue.js';
+import { ProxyCoordinator } from '../../src/monitoring/ProxyCoordinator.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { createRoutes } from '../../src/server/routes.js';
@@ -120,6 +123,118 @@ describe('overdue promise follow-through — routes', () => {
     type: 'one-time-action', userRequest: 'x', agentResponse, topicId, source: 'agent',
     beaconEnabled: true, softDeadlineAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
   } as never);
+
+  const externalBeacon = () => new PromiseBeacon({
+    stateDir: dir, commitmentTracker: tracker, userOutputEnabled: true,
+    llmQueue: new LlmQueue({ maxDailyCents: 100 }), proxyCoordinator: new ProxyCoordinator(),
+    getSessionForTopic: () => null, isSessionAlive: () => false, captureSessionOutput: () => '',
+    sendMessage: async (topicId, text) => { sends.push({ topicId, text }); },
+  });
+
+  const outside = async (topicId: number) => {
+    const c = tracker.record({
+      topicId, type: 'one-time-action', userRequest: 'Check the seedlings', agentResponse: 'Inspect the tray',
+      owner: 'agent', blockedOn: 'external', beaconEnabled: false,
+    });
+    return tracker.mutate(c.id, row => ({ ...row, createdAt: new Date(Date.now() - 25 * 3600_000).toISOString() }));
+  };
+
+  it('keeps an undated wait closed after history expires and releases it on a live replacement', async () => {
+    const wait = await outside(8);
+    const { records, startConversation, mark } = await closeGarden();
+    records.length = 0;
+    const beacon = externalBeacon();
+    await beacon.sweepExternalBlocks();
+    expect(startConversation).not.toHaveBeenCalled();
+    expect(tracker.get(wait.id)?.pickupEndedByHand).toBe(mark());
+    Object.assign(context.telegram as object, { getSessionForTopic: () => 'new-garden' });
+    Object.assign(context.sessionManager as object, { isSessionAlive: () => true });
+    await beacon.sweepExternalBlocks();
+    expect(tracker.get(wait.id)?.pickupEndedByHand).toBeNull();
+    expect(injected).toHaveLength(1);
+    expect(startConversation).not.toHaveBeenCalled();
+  });
+
+  it('sends a live peer the wait again after refusal and records only acceptance', async () => {
+    const wait = await outside(9);
+    const { pool, send, startConversation } = await closeGarden();
+    pool.mockImplementation(() => Response.json({ pool: { failed: [] }, sessions: [
+      { telegramTopicId: 9, conversationRef: 'telegram:9', tmuxSession: 'tray', remote: true, machineId: 'south' },
+    ] }));
+    send.mockResolvedValueOnce({ phase: 'failed' }).mockResolvedValue({ phase: 'delivered' });
+    const beacon = externalBeacon();
+    await beacon.sweepExternalBlocks();
+    expect(tracker.get(wait.id)?.externalWaitHandedAt).toBeUndefined();
+    await beacon.sweepExternalBlocks();
+    await beacon.sweepExternalBlocks();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ machine: 'south', session: 'tray' }),
+      'handoff', 'high', expect.any(String), expect.stringContaining('/' + wait.id + '/probe'));
+    expect(tracker.get(wait.id)?.externalWaitHandedAt).toBeTruthy();
+    expect(startConversation).not.toHaveBeenCalled();
+    expect(sends).toEqual([]);
+  });
+
+  it('releases the wait reservation on a thrown start and protects the remaining dated starts', async () => {
+    const wait = await outside(9);
+    const { startConversation, c } = await closeGarden();
+    const now = Date.now();
+    const recent = { day: new Date(now).toISOString().slice(0, 10), at: now };
+    await tracker.mutate(c.id, row => ({ ...row, promisePickups: [recent] }));
+    const beacon = externalBeacon();
+    await beacon.sweepExternalBlocks();
+    expect(startConversation).not.toHaveBeenCalled();
+    await tracker.mutate(c.id, row => ({ ...row, promisePickups: [] }));
+    startConversation.mockRejectedValueOnce(new Error('start unavailable'));
+    await beacon.sweepExternalBlocks();
+    expect(startConversation).toHaveBeenCalledTimes(1);
+    expect(tracker.externalStartPending).toBe(false);
+    expect(tracker.get(wait.id)?.externalWaitHandedAt).toBeUndefined();
+    vi.spyOn(tracker, 'mutate').mockRejectedValueOnce(new Error('receipt unavailable'));
+    await beacon.sweepExternalBlocks();
+    expect(startConversation).toHaveBeenCalledTimes(2);
+    expect(tracker.externalStartPending).toBe(false);
+    expect(tracker.get(wait.id)?.externalWaitHandedAt).toBeUndefined();
+    await beacon.sweepExternalBlocks();
+    expect(tracker.externalStartPending).toBe(false);
+    expect(tracker.get(wait.id)?.promisePickups).toHaveLength(1);
+  });
+
+  it('returns a wait to the live session only after pauses and stops lift and honors the probe route', async () => {
+    context.state = { get: () => undefined, listSessions: () => [] };
+    let paused = true;
+    let stopped = false;
+    context.chiefOfStaffLoop = { isOwnerPaused: () => paused };
+    context.promiseStopHolds = () => stopped;
+    const startConversation = vi.fn(async () => ({ started: true }));
+    context.ordersBridge = { startConversation };
+    const c = tracker.record({
+      topicId: 7, type: 'one-time-action', userRequest: 'Check the glaze', agentResponse: 'Read the display',
+      owner: 'agent', blockedOn: 'external',
+    });
+    const old = new Date(Date.now() - 25 * 3600_000).toISOString();
+    await tracker.mutate(c.id, row => ({ ...row, createdAt: old }));
+    const beacon = externalBeacon();
+    await beacon.sweepExternalBlocks();
+    paused = false;
+    stopped = true;
+    await beacon.sweepExternalBlocks();
+    expect(injected).toEqual([]);
+    stopped = false;
+    const probe = await api(`/commitments/${c.id}/probe`, {
+      method: 'POST', body: JSON.stringify({ checked: 'display', readinessSignal: 'cooling' }),
+    });
+    expect(probe.status).toBe(200);
+    await beacon.sweepExternalBlocks();
+    expect(injected).toEqual([]);
+    await tracker.mutate(c.id, row => ({ ...row, lastProbe: { ...row.lastProbe!, at: old } }));
+    await beacon.sweepExternalBlocks();
+    expect(injected).toHaveLength(1);
+    expect(injected[0].text).toContain(c.id);
+    expect(startConversation).not.toHaveBeenCalled();
+    expect(onTopicMessage).not.toHaveBeenCalled();
+    expect(sends).toEqual([]);
+  });
 
   it('a sleeping peer permits pickup only when the owner answers and a replacement session stays live', async () => {
     const startConversation = vi.fn(async () => ({ started: true }));

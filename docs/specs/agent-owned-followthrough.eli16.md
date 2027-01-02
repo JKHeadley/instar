@@ -1,5 +1,17 @@
 # The Agent Carries the Loop — in plain English
 
+## Current behavior
+
+The agent remains responsible for its own promises. A pending promise in a Telegram topic marked as waiting on something outside returns to its conversation after a day without a recorded check. Other conversations are not covered yet. The agent checks the dependency and records what it saw or closes the promise if resolved. The reminder stays inside the session. A paused or stopped conversation stays quiet. A replacement promise does not automatically close the earlier one.
+
+Each computer checks its own promises and can reach the running session on another computer. A conversation you closed by hand on the computer that keeps the promise stays closed until you return or the session reopens. If you closed it on another computer, or the promise was marked as waiting only after you closed it, it can be started again the next day. If several waits need a new session, the one waiting longest goes first. Two of the three daily starts stay available for dated promises. This limit leaves orders alone.
+
+You can still turn on ordinary progress and failure updates for all promises. The reminder to check a wait always stays internal.
+
+## Historical design
+
+The original proposal below is retained for context. Its switch, trial modes, escalation of outside waits to a person and automatic closure of replaced promises are retired.
+
 ## The problem
 
 When the agent promises to do something later — "I'll check on this", "I'll report back when the build finishes" — that promise has to actually survive. Today two things go wrong:

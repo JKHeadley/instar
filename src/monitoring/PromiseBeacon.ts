@@ -44,7 +44,7 @@ import type { LlmQueue } from './LlmQueue.js';
 import { LlmAbortedError } from './LlmQueue.js';
 import type { ProxyCoordinator } from './ProxyCoordinator.js';
 import { sanitizeTmuxOutput, guardProxyOutput } from './PresenceProxy.js';
-import { detectInternalIdLeak } from '../core/internal-id-leak.js';
+import { buildPromiseHandoffText, DAY_MS } from './lateNoticeCore.js';
 import { governor, consumeAdmissionToken } from './selfaction/governor.js';
 import type { DerivedTarget } from './selfaction/types.js';
 import { DegradationReporter } from './DegradationReporter.js';
@@ -107,12 +107,6 @@ export interface PromiseBeaconConfig {
    * wired, so every revive resolved as failed).
    */
   getSessionEpoch?: (sessionName: string) => string | null;
-  /**
-   * CMT-2821: the most user-facing items one sweep may surface (the
-   * external-block governor's Attention items). Items past the cap are held,
-   * not dropped: they stay eligible and surface on the next sweep. Default 3.
-   */
-  maxUserOutputPerSweep?: number;
   sendMessage: (
     topicId: number,
     text: string,
@@ -274,30 +268,8 @@ export interface PromiseBeaconConfig {
   requestRevive?: (req: ReviveRequest) => Promise<ReviveResult>;
   /** Raise ONE deduped operator Attention item for a Rung-3 give-up (§3.3). */
   raiseAttention?: (commitmentId: string, detail: string) => void;
-  /**
-   * C1+C2 "The Agent Carries the Loop" rollout resolver (spec
-   * agent-owned-followthrough §4.8). Returns the live feature state for the
-   * owner-gated outbound chokepoint (emitUserSend). ABSENT or `enabled:false`
-   * ⇒ the chokepoint is a strict no-op (current behavior preserved — beacon
-   * sends go out normally regardless of owner). `enabled:true, dryRun:true`
-   * ⇒ logs the intended suppression/reroute but STILL sends (observe-first).
-   * `enabled:true, dryRun:false` ⇒ actually suppresses status under
-   * owner:'agent' and reroutes a terminal send to the Attention dead-letter.
-   * Wired dark-on-fleet / live-on-dev via the developmentAgent gate.
-   */
-  agentOwnedFollowthrough?: () => { enabled: boolean; dryRun: boolean };
-  /** §4.4 external-block staleness window (no probe within → dead-letter). Default 24h. */
-  externalBlockWindowMs?: number;
-  /** §4.4 absolute external-wait ceiling (dead-letter regardless of probes). Default 14d. */
-  externalBlockCeilingMs?: number;
-  /** §4.4 governor sweep cadence. Default 1h (a slow closer, off the hot verify path). */
-  externalBlockSweepMs?: number;
-  /**
-   * §4.4/§4.5 — lease gate for the governor + reconciler sweep. Returns true when
-   * this machine should run the (mutating) sweep — one machine in a pool. Default
-   * (absent) → always run (single-machine / unconfigured is a safe no-op).
-   */
-  holdsLease?: () => boolean;
+  /** Mesh identity becomes available after beacon construction. */
+  waitMachineId?: () => string | null;
 }
 
 /** Escalation tunables (§5). All code-defaulted; dev-gated `enabled`. */
@@ -332,8 +304,6 @@ export type BeaconSendResult =
   | 'held-origin'
   | 'failed-standdown'
   | 'failed-permanent'
-  | 'suppressed-aoft'
-  | 'rerouted-terminal'
   | 'suppressed-user-output-disabled'
   | 'skipped';
 
@@ -570,7 +540,7 @@ export class PromiseBeacon extends EventEmitter {
   private aggregateTimers: Map<number, BeaconTimer> = new Map();
   /** Serializes enqueue + flush so an in-flight send cannot clear a newer item. */
   private aggregateOps: Map<number, Promise<void>> = new Map();
-  /** C1+C2 §4.4 — the periodic external-block staleness governor sweep timer. */
+  /** Hourly check for outside waits and local stand-downs. */
   private externalBlockSweepTimer?: ReturnType<typeof setInterval>;
   private prefix: string;
   private minCadenceMs: number;
@@ -712,24 +682,15 @@ export class PromiseBeacon extends EventEmitter {
         this.schedule(c);
       }
     });
-    // C1+C2 §4.4 — arm the external-block staleness governor (a slow global
-    // sweep, off the per-commitment timer path). No-op each tick when the
-    // feature is off; cheap O(active) scan otherwise.
-    const sweepMs = this.config.externalBlockSweepMs ?? 60 * 60_000;
+    // The same hourly timer also rechecks local stand-downs.
+    const sweepMs = 60 * 60_000;
     this.externalBlockSweepTimer = setInterval(() => {
-      // §5 R3-M16: the stand-down ownership recheck rides THIS sweep
-      // (R4-minor-4 — one O(active-stood-down) pass, no new timer). It is
-      // machine-LOCAL (ownership of a conversation, not pool state), so it
-      // runs before the lease gate.
       try {
         this.recheckStandDowns();
       } catch (err) {
         console.warn('[PromiseBeacon] stand-down recheck error:', (err as Error).message);
       }
-      // Lease-gated (§4.5): only the lease-holder runs the mutating sweep.
-      if (this.config.holdsLease && !this.config.holdsLease()) return;
       this.sweepExternalBlocks()
-        .then(() => this.maybeReconcileGraveyard())
         .catch(err =>
           console.warn('[PromiseBeacon] external-block sweep error:', (err as Error).message),
         );
@@ -1619,23 +1580,11 @@ export class PromiseBeacon extends EventEmitter {
   ): Promise<BeaconSendResult> {
     // Do not create durable aggregate work while the fleet-wide output boundary
     // is closed. emitUserSend owns the canonical suppression/audit result.
-    if (!this.userOutputEnabled()) {
-      return this.emitUserSend(c, text, kind, false, originAuthor);
+    if (!this.userOutputEnabled() || c.topicId == null || this.config.aggregateByTopic === false) {
+      return this.emitUserSend(c, text, kind, originAuthor);
     }
-    if (c.topicId == null || this.config.aggregateByTopic === false) {
-      return this.emitUserSend(c, text, kind, false, originAuthor);
-    }
+
     const topicId = c.topicId;
-
-    // Preserve the Agent-Owned Followthrough authority model before batching:
-    // live owner:'agent' status is suppressed, and terminal failure is rerouted
-    // to Attention. It must never become visible merely because a user-owned
-    // sibling happens to be the aggregate's delivery representative.
-    const aoft = this.config.agentOwnedFollowthrough?.() ?? { enabled: false, dryRun: true };
-    if (aoft.enabled && !aoft.dryRun && c.owner === 'agent') {
-      return this.emitUserSend(c, text, kind, false, originAuthor);
-    }
-
     return this.withAggregateLock(topicId, async () => {
       const state = this.loadTopicAggregateState(topicId);
 
@@ -1706,35 +1655,6 @@ export class PromiseBeacon extends EventEmitter {
       return 'skipped';
     }
 
-    // Ownership can change while a durable item waits. On a fresh (not
-    // ambiguous-retry) batch, dispose newly agent-owned items through their
-    // existing owner gate before composing the user-visible aggregate. This
-    // prevents one agent-owned representative from suppressing user-owned
-    // siblings. A frozen retry was already authority-admitted and may have
-    // reached the user, so it must remain byte-identical under the same send ID.
-    let alternateOutcome: BeaconSendResult = 'skipped';
-    if (!state.retryingCount) {
-      const visible: PendingAggregateItem[] = [];
-      for (const item of state.pending) {
-        const commitment = this.config.commitmentTracker.get(item.commitmentId);
-        if (commitment && this.isLiveAgentOwned(commitment)) {
-          alternateOutcome = await this.emitUserSend(commitment, item.text, item.kind, false,
-            item.originAuthor ?? unknownAutomationAuthor('legacy-aggregate-author-unknown'));
-        } else {
-          visible.push(item);
-        }
-      }
-      if (visible.length !== state.pending.length) {
-        state.pending = visible;
-        state.cadenceMs = this.topicAggregateCadenceMs(topicId, state.pending);
-        this.saveTopicAggregateState(topicId, state);
-      }
-      if (state.pending.length === 0) {
-        this.clearAggregateTimer(topicId);
-        return alternateOutcome;
-      }
-    }
-
     const attemptedCount = state.retryingCount && state.retryingCount > 0
       ? Math.min(state.retryingCount, state.pending.length)
       : state.pending.length;
@@ -1762,7 +1682,6 @@ export class PromiseBeacon extends EventEmitter {
         representative,
         aggregateText,
         representative.id === triggeringHeartbeatId ? 'heartbeat' : batch[0].kind,
-        state.retryingCount != null,
         composeAutomationAuthors(batch.map(item => item.originAuthor ?? unknownAutomationAuthor('legacy-aggregate-author-unknown'))),
       );
     } catch (err) {
@@ -1803,15 +1722,9 @@ export class PromiseBeacon extends EventEmitter {
     if (
       outcome === 'failed-standdown' ||
       outcome === 'failed-permanent' ||
-      outcome === 'suppressed-aoft' ||
-      outcome === 'rerouted-terminal' ||
       outcome === 'suppressed-user-output-disabled'
     ) {
-      // These are explicit terminal/alternate dispositions, not silent drops:
-      // the delivery funnel persisted stand-down/dead-letter state or rerouted
-      // the terminal item to Attention. Retire only the attempted prefix:
-      // qualifications appended behind an ambiguous retry get their own typed
-      // disposition on the following topic boundary.
+      // Retire only the attempted prefix. Later items keep their own delivery boundary.
       state.pending = state.pending.slice(attemptedCount);
       delete state.nextAttemptAt;
       delete state.retryingCount;
@@ -1873,14 +1786,8 @@ export class PromiseBeacon extends EventEmitter {
       c.status === 'pending' &&
       !c.beaconSuppressed &&
       !c.beaconPaused &&
-      !this.stoodDown.has(c.id) &&
-      !this.isLiveAgentOwned(c),
+      !this.stoodDown.has(c.id),
     );
-  }
-
-  private isLiveAgentOwned(c: Commitment): boolean {
-    const aoft = this.config.agentOwnedFollowthrough?.() ?? { enabled: false, dryRun: true };
-    return aoft.enabled && !aoft.dryRun && c.owner === 'agent';
   }
 
   /**
@@ -2081,33 +1988,18 @@ export class PromiseBeacon extends EventEmitter {
     });
   }
 
-  /**
-   * Absolute master output boundary, then the C1+C2 owner-gated chokepoint
-   * (spec agent-owned-followthrough §4.2). EVERY beacon user-send routes through
-   * here. Beacon sends are `isProxy:true` and bypass MessagingToneGate, so the
-   * owner-gate MUST live here, not at the gate. The master boundary defaults
-   * closed fleet-wide. Only after explicit opt-in does the AOFT rollout apply:
-   * when the feature is off, sends go out as before; when on+dryRun it logs the
-   * intended action but still sends (observe-first). When on+live and the
-   * commitment is owner:'agent', status kinds are suppressed (the agent carries
-   * the loop — the user is never status-messaged) while a `terminal` kind is
-   * NEVER suppressed: it reroutes to the Attention dead-letter inside that
-   * explicit opt-in mode, so a failure is not swallowed there (C2 /
-   * "never nag ≠ swallow a failure"). owner:'user' always sends normally.
-   */
   private readonly userSendTails = new Map<string, Promise<void>>();
 
   private async emitUserSend(
     c: Commitment,
     text: string,
     kind: 'heartbeat' | 'closeOut' | 'rung2' | 'terminal',
-    authorityAlreadyAdmitted = false,
     originAuthor: OriginAutomationAuthor = deterministicAutomationAuthor(),
   ): Promise<BeaconSendResult> {
     // A heartbeat and a close-out can overlap. Sequence reads, delivery and
     // settlement form one commitment-local operation, including held receipts.
     const prior = this.userSendTails.get(c.id) ?? Promise.resolve();
-    const work = prior.then(() => this.emitUserSendSerial(c, text, kind, authorityAlreadyAdmitted, originAuthor));
+    const work = prior.then(() => this.emitUserSendSerial(c, text, kind, originAuthor));
     const tail = work.then(() => undefined, () => undefined);
     this.userSendTails.set(c.id, tail);
     try { return await work; }
@@ -2118,13 +2010,9 @@ export class PromiseBeacon extends EventEmitter {
     c: Commitment,
     text: string,
     kind: 'heartbeat' | 'closeOut' | 'rung2' | 'terminal',
-    authorityAlreadyAdmitted: boolean,
     originAuthor: OriginAutomationAuthor,
   ): Promise<BeaconSendResult> {
-    // Absolute outer gate: no PromiseBeacon-originated message or Attention
-    // item reaches a human unless output was explicitly opted back in. This is
-    // intentionally before the ambiguous-retry allowance and the owner gate:
-    // an upgrade that turns output off must stop even a durable queued summary.
+    // Switching output off also stops durable retries.
     if (!this.userOutputEnabled()) {
       this.emit('user-output.suppressed', {
         id: c.id,
@@ -2136,14 +2024,6 @@ export class PromiseBeacon extends EventEmitter {
     }
     const sendNormally = async (): Promise<BeaconSendResult> => {
       if (c.topicId == null) return 'skipped';
-      // Beacon-local B-IDLEAK pass (C1+C2 §4.3): beacon sends are isProxy:true and
-      // bypass MessagingToneGate, so B20 can't run on them. Signal-only
-      // observability — emit when beacon text leaks internal plumbing (never
-      // blocks/scrubs; secret/path redaction stays with guardProxyOutput).
-      try {
-        const leak = detectInternalIdLeak(text);
-        if (leak.leaked) this.emit('aoft.beacon-id-leak', { id: c.id, terms: leak.terms });
-      } catch { /* non-fatal */ }
       // ── durable-conversation-identity §6.1 step 2: the funnel swap ──
       // When deliverToConversation is wired, EVERY beacon send rides it (the
       // id>0 arm is today's Telegram path unchanged; the id<0 arm delivers
@@ -2200,34 +2080,7 @@ export class PromiseBeacon extends EventEmitter {
       }
       return 'sent';
     };
-    // An ambiguous retry may already have reached the user. Its exact bytes and
-    // logical send identity were authority-admitted on the first attempt, so a
-    // later owner change cannot rewrite/suppress only part of that send.
-    if (authorityAlreadyAdmitted) return await sendNormally();
-    const state = this.config.agentOwnedFollowthrough?.() ?? { enabled: false, dryRun: true };
-    // Feature off, or not an agent-owned commitment → unchanged behavior.
-    if (!state.enabled || c.owner !== 'agent') {
-      return await sendNormally();
-    }
-    if (kind === 'terminal') {
-      // Terminal failure: reroute to the Attention dead-letter (never status,
-      // never swallowed). In dryRun, log the intent but preserve current behavior.
-      if (state.dryRun) {
-        this.emit('aoft.would-reroute-terminal', { id: c.id, topicId: c.topicId, kind });
-        return await sendNormally();
-      }
-      const detail = text.replace(/^⚠️\s*\[?promise-beacon\]?\s*/i, '').trim() || text;
-      this.raiseUserAttention(c.id, detail, 'terminal-reroute');
-      this.emit('aoft.terminal-rerouted', { id: c.id, topicId: c.topicId, kind });
-      return 'rerouted-terminal';
-    }
-    // Status kind under owner:'agent'.
-    if (state.dryRun) {
-      this.emit('aoft.would-suppress', { id: c.id, topicId: c.topicId, kind });
-      return await sendNormally();
-    }
-    this.emit('aoft.suppressed', { id: c.id, topicId: c.topicId, kind });
-    return 'suppressed-aoft';
+    return sendNormally();
   }
 
   /**
@@ -2364,89 +2217,59 @@ export class PromiseBeacon extends EventEmitter {
     }
   }
 
-  /**
-   * C1+C2 §4.4 — the external-block staleness governor. A slow global sweep over
-   * owner:'agent', blockedOn:'external' pending commitments. The WINDOW
-   * dead-letter is the hard guarantee: when no dependency-probe has landed within
-   * the staleness window — OR the wait is past the absolute ceiling regardless of
-   * probes — it can raise ONE deduped operator Attention item after explicit
-   * user-output opt-in,
-   * NEVER auto-closing (CMT-1101 scar). Deduped via externalBlockDeadLetteredAt
-   * (a fresh probe re-arms it). Rollout-gated: off → no-op; dryRun → logs the
-   * would-be dead-letter but does not raise it. Public for tests.
-   */
-  async sweepExternalBlocks(): Promise<void> {
-    const state = this.config.agentOwnedFollowthrough?.() ?? { enabled: false, dryRun: true };
-    if (!state.enabled) return;
-    const windowMs = this.config.externalBlockWindowMs ?? 24 * 60 * 60_000;
-    const ceilingMs = this.config.externalBlockCeilingMs ?? 14 * 24 * 60 * 60_000;
-    const now = this.now();
-    // CMT-2821: bound the user-facing output of one sweep. Held items keep
-    // no dead-letter stamp, so the next sweep picks them up; nothing is dropped.
-    const cap = Math.max(0, Math.floor(this.config.maxUserOutputPerSweep ?? 3));
-    let surfacedThisSweep = 0;
-    const held: string[] = [];
-    for (const c of this.config.commitmentTracker.getActive()) {
-      if (c.owner !== 'agent' || c.blockedOn !== 'external' || c.status !== 'pending') continue;
-      if (c.externalBlockDeadLetteredAt) continue; // already surfaced this episode
-      const createdMs = Date.parse(c.createdAt);
-      const lastTouchMs = c.lastProbe?.at ? Date.parse(c.lastProbe.at) : createdMs;
-      const windowStale = Number.isFinite(lastTouchMs) && now - lastTouchMs > windowMs;
-      const ceilingHit = Number.isFinite(createdMs) && now - createdMs > ceilingMs;
-      if (!windowStale && !ceilingHit) continue;
-      const reason = ceilingHit ? 'absolute-ceiling' : 'no-probe-within-window';
-      if (state.dryRun) {
-        this.emit('aoft.would-deadletter-external', { id: c.id, reason });
-        continue;
-      }
-      if (this.userOutputEnabled() && surfacedThisSweep >= cap) {
-        held.push(c.id);
-        continue;
-      }
-      const waited = Number.isFinite(createdMs) ? humanizeMs(now - createdMs) : 'a while';
-      const detail =
-        `I've been waiting on an external dependency for "${(c.agentResponse || c.userRequest).slice(0, 80)}" ` +
-        `for ${waited} (${reason === 'absolute-ceiling' ? 'past the max wait' : 'no movement in a while'}) — ` +
-        `want me to keep waiting or drop it?`;
-      const surfaced = this.raiseUserAttention(c.id, detail, 'external-block');
-      if (surfaced) {
-        surfacedThisSweep += 1;
-        await this.config.commitmentTracker.mutate(c.id, prev => ({
-          ...prev,
-          externalBlockDeadLetteredAt: new Date(now).toISOString(),
-        }));
-        this.emit('aoft.deadlettered-external', { id: c.id, reason });
-      } else {
-        // Preserve eligibility for a future explicit opt-in. Do not stamp the
-        // user-facing dead-letter marker when nothing was shown to a user.
-        this.emit('aoft.external-block-recorded-internal', { id: c.id, reason });
-      }
-    }
-    if (held.length > 0) {
-      console.log(`[PromiseBeacon] External-block sweep held ${held.length} item(s) for the next sweep (cap=${cap} per sweep)`);
-      this.emit('sweep.output-held', { surface: 'external-block', held: held.length, cap, ids: held });
-    }
-  }
+  private checkingWaits = false;
 
-  /**
-   * C1+C2 §4.5 — drive the evidence-gated graveyard reconciler on the slow sweep
-   * cadence (lease-gated by the caller). Rollout-gated: off → no-op; passes the
-   * feature's dryRun through so the dark→live promotion is evidence-gated.
-   */
-  private maybeReconcileGraveyard(): void {
-    const state = this.config.agentOwnedFollowthrough?.() ?? { enabled: false, dryRun: true };
-    if (!state.enabled) return;
+  /** A handoff is a reminder, never evidence that anyone checked the dependency. */
+  async sweepExternalBlocks(): Promise<void> {
+    const tracker = this.config.commitmentTracker;
+    const handOff = tracker.handOffExternalWait;
+    if (!handOff || this.checkingWaits) return;
+    const self = this.config.waitMachineId?.() ?? this.config.currentMachineId;
+    const ours = (row: Commitment) => !self || (row.ownerMachineId ?? row.originMachineId) === self;
+    this.checkingWaits = true;
     try {
-      const r = this.config.commitmentTracker.reconcileGraveyard({ dryRun: state.dryRun });
-      if (r.closed.length || r.wouldClose.length) {
-        this.emit('aoft.graveyard-reconciled', {
-          closed: r.closed.length,
-          wouldClose: r.wouldClose.length,
-          dryRun: state.dryRun,
-        });
+      const waits = tracker.getActive().filter(c => c.owner === 'agent' && c.blockedOn === 'external'
+        && c.status === 'pending' && !c.order && ours(c) && Number.isSafeInteger(c.topicId) && c.topicId! > 0);
+      const lastTurn = (c: Commitment) => Date.parse(c.externalWaitHandedAt ?? c.createdAt);
+      for (const c of waits.sort((a, b) => lastTurn(a) - lastTurn(b))) {
+        const since = c.lastProbe?.at ?? c.createdAt;
+        const stillDue = () => {
+          const row = tracker.get(c.id);
+          const now = this.now();
+          return !!row && row.status === 'pending' && row.owner === 'agent' && row.blockedOn === 'external'
+            && row.topicId === c.topicId && row.createdAt === c.createdAt && (!row.beaconPaused || row.beaconPausedReason === 'auto-paused-no-progress')
+            && (!row.expiresAt || Date.parse(row.expiresAt) > now)
+            && (row.lastProbe?.at ?? row.createdAt) === since && now - Date.parse(since) >= DAY_MS
+            && (!row.externalWaitHandedAt || now - Date.parse(row.externalWaitHandedAt) >= DAY_MS)
+            && !row.order && ours(row);
+        };
+        if (!stillDue()) continue;
+        try {
+          const accepted = await handOff(c, buildPromiseHandoffText({
+            kind: 'external', id: c.id, origin: c.originMachineId,
+            promisedTime: since, agentResponse: c.agentResponse,
+          }), stillDue);
+          if (!accepted) continue;
+          const at = this.now();
+          const iso = new Date(at).toISOString();
+          await tracker.mutate(c.id, row => ({
+            ...row, externalWaitHandedAt: iso,
+            ...(accepted === 'started' ? {
+              promisePickups: [
+                ...(row.promisePickups ?? []).filter(p => p.at > at - DAY_MS || p.day >= iso.slice(0, 10)),
+                { day: iso.slice(0, 10), at },
+              ],
+            } : {}),
+          }));
+        } catch (err) {
+          // @silent-fallback-ok — no receipt means the next hourly sweep retries this row.
+          console.warn('[PromiseBeacon] External wait handoff failed for', c.id, err);
+        } finally {
+          tracker.externalStartPending = false;
+        }
       }
-    } catch (err) {
-      console.warn('[PromiseBeacon] graveyard reconcile error:', (err as Error).message);
+    } finally {
+      this.checkingWaits = false;
     }
   }
 
@@ -2457,11 +2280,6 @@ export class PromiseBeacon extends EventEmitter {
       resolvedAt: new Date().toISOString(),
       resolution: reason,
     }));
-    // Route through the owner-gated chokepoint as a TERMINAL kind: under
-    // owner:'agent' (live) this reroutes to the Attention dead-letter instead of
-    // a topic status message (never swallowed, never C2-violating status); off /
-    // owner:'user' it sends to the topic exactly as before (guarded on topicId
-    // inside emitUserSend).
     await this.emitBeaconMessage(
       c,
       `⚠️ [promise-beacon] commitment "${(c.agentResponse || c.userRequest).slice(0, 80)}" violated: ${reason}`,
