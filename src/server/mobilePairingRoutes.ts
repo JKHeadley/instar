@@ -2977,6 +2977,8 @@ const BROWSER_ROUTES: ReadonlyArray<[string, string]> = [
   ['PATCH', new RegExp(`^/mobile/conversations/${APP_CONVERSATION_KEY_PATTERN}$`).source],
   ['DELETE', new RegExp(`^/mobile/conversations/${APP_CONVERSATION_KEY_PATTERN}$`).source],
   ['POST', new RegExp(`^/mobile/chat/app/${APP_CONVERSATION_KEY_PATTERN}$`).source],
+  ['POST', new RegExp(`^/mobile/chat/app/${APP_CONVERSATION_KEY_PATTERN}/reply$`).source],
+  ['GET', new RegExp(`^/mobile/chat/app/${APP_CONVERSATION_KEY_PATTERN}/reply-previews$`).source],
   ['GET', new RegExp(`^/mobile/chat/app/${APP_CONVERSATION_KEY_PATTERN}/messages$`).source],
   ['GET', new RegExp(`^/mobile/chat/app/${APP_CONVERSATION_KEY_PATTERN}/events$`).source],
   ['GET', new RegExp(`^/mobile/chat/app/${APP_CONVERSATION_KEY_PATTERN}/attachments$`).source],
@@ -3049,6 +3051,7 @@ const TEAM_ROUTE_TIERS: ReadonlyArray<[string, RegExp, Tier]> = [
   ['GET', /^\/mobile\/team\/people$/, 'guest'],
   ['GET', new RegExp(`^/mobile/chat/app/${UUID}/messages$`), 'guest'],
   ['GET', new RegExp(`^/mobile/chat/app/${UUID}/events$`), 'guest'],
+  ['GET', new RegExp(`^/mobile/chat/app/${UUID}/reply-previews$`), 'guest'],
   ['GET', new RegExp(`^/mobile/chat/app/${UUID}/preview/[a-z0-9._:-]{1,128}$`), 'guest'],
   ['GET', /^\/mobile\/media\/[0-9a-f]{64}$/, 'guest'],
   ['POST', /^\/mobile\/conversations$/, 'member'],
@@ -3056,6 +3059,7 @@ const TEAM_ROUTE_TIERS: ReadonlyArray<[string, RegExp, Tier]> = [
   ['DELETE', new RegExp(`^/mobile/conversations/${UUID}$`), 'member'],
   ['POST', /^\/mobile\/chat\/\d+$/, 'member'],
   ['POST', new RegExp(`^/mobile/chat/app/${UUID}$`), 'member'],
+  ['POST', new RegExp(`^/mobile/chat/app/${UUID}/reply$`), 'member'],
   ['POST', /^\/mobile\/media\/uploads$/, 'member'],
   ['PUT', new RegExp(`^/mobile/media/uploads/${UUID}/chunks/(0|[1-9][0-9]{0,5})$`), 'member'],
   ['GET', new RegExp(`^/mobile/media/uploads/${UUID}$`), 'member'],
@@ -3083,8 +3087,8 @@ export function teamConversationTarget(method: string, pathNorm: string): { ref:
   if (m) return { ref: `slack:${m[1]}`, op: method === 'POST' ? 'send' : 'read' };
   m = /^\/mobile\/chat\/slack\/(-?\d+)$/.exec(pathNorm);
   if (m && method === 'POST') return { ref: `slack:${m[1]}`, op: 'send' };
-  m = new RegExp(`^/mobile/chat/app/(${UUID})(/messages|/events|/pins|/attachments(?:/[0-9a-f]{64}/content)?|/preview/.+)?$`).exec(pathNorm);
-  if (m) return { ref: m[1], op: method === 'POST' && (!m[2] || m[2] === '/pins') ? 'send' : 'read' };
+  m = new RegExp(`^/mobile/chat/app/(${UUID})(/reply|/reply-previews|/messages|/events|/pins|/attachments(?:/[0-9a-f]{64}/content)?|/preview/.+)?$`).exec(pathNorm);
+  if (m) return { ref: m[1], op: method === 'POST' && (!m[2] || m[2] === '/pins' || m[2] === '/reply') ? 'send' : 'read' };
   m = new RegExp(`^/mobile/conversations/(${UUID})$`).exec(pathNorm);
   if (m) return { ref: m[1], op: method === 'DELETE' ? 'delete' : 'rename' };
   return null;
@@ -3207,6 +3211,8 @@ export const DEVICE_ALLOWLIST: DeviceRule[] = (() => {
     { method: 'PATCH', re: new RegExp(`^/mobile/conversations/${UUID}$`), statuses: active, conversationRef: true },
     { method: 'DELETE', re: new RegExp(`^/mobile/conversations/${UUID}$`), statuses: active, conversationRef: true },
     { method: 'POST', re: new RegExp(`^/mobile/chat/app/${UUID}$`), statuses: active, sendRoute: true, conversationRef: true },
+    { method: 'POST', re: new RegExp(`^/mobile/chat/app/${UUID}/reply$`), statuses: active, sendRoute: true, conversationRef: true },
+    { method: 'GET', re: new RegExp(`^/mobile/chat/app/${UUID}/reply-previews$`), statuses: active, body: 'none', conversationRef: true },
     { method: 'GET', re: new RegExp(`^/mobile/chat/app/${UUID}/messages$`), statuses: active, conversationRef: true },
     { method: 'GET', re: new RegExp(`^/mobile/chat/app/${UUID}/events$`), statuses: active, conversationRef: true },
     { method: 'GET', re: new RegExp(`^/mobile/chat/app/${UUID}/attachments$`), statuses: active, body: 'none', conversationRef: true, ownerOnly: true },

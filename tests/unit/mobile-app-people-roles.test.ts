@@ -185,6 +185,8 @@ describe('DEVICE_ALLOWLIST coverage', () => {
     'GET /mobile/chat/slack/-1/pins', 'POST /mobile/chat/slack/-1/pins',
     // conversation-search: `ref=` names one conversation.
     'GET /mobile/conversations/search',
+    // An answer to one message, and the previews of answered messages.
+    'POST /mobile/chat/app/<uuid>/reply', 'GET /mobile/chat/app/<uuid>/reply-previews',
   ];
   const UUID = '22222222-2222-4222-8222-222222222222';
   const sample = (s: string) => s.replace('<uuid>', UUID).replace('<sha>', 'a'.repeat(64));
@@ -411,11 +413,12 @@ describe('route tiers (team-roles-and-access §3.7)', () => {
     // 45: permanent-agent-links §2a opened GET /mobile/agent-link/identity to guests; it returns only the agent's
     //     public id and key and a proof bound to that phone, so every paired person's app can open links.
     // 46: document-decisions §3.2 opened GET /mobile/docs/<id>/decision to guests (the ask is checked against the conversation's audience, like the summary).
+    // 50: answering one message (member, like sending) and reading the previews of answered messages (guest, like history).
     // Every paired person may send timings. Reading them remains owner-only.
     expect(tierFor('POST', '/mobile/performance')).toBe('guest');
     expect(tierFor('GET', '/mobile/performance')).toBe('owner');
     // 48. POST /mobile/work-board/cards/<id>/owner lets members pass cards they own to another reader.
-    expect(open).toBe(48);
+    expect(open).toBe(50);
   });
 
   it.each([
