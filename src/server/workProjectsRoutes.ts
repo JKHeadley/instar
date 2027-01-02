@@ -243,7 +243,10 @@ export function settleState(r: CosProjectRow, base: ProjectState, items: Project
   if (Number.isFinite(lastCheck) && ctx.now - lastCheck >= stalledAfterMs(r.cadenceHours)) return { state: 'unknown', stateWords: `Couldn't check: no check has run since ${dayWords(r.lastCheckAt, ctx.now, ctx.timeZone)}`, stateSince: null };
   if (!since || !happened) return { state: 'unknown', stateWords: "Couldn't check: no check has been able to read the project's evidence", stateSince: null };
   const open = items.some(stillOpen);
-  if (open && ctx.now - Date.parse(happened) >= stalledAfterMs(r.cadenceHours)) return { state: 'stalled', stateWords: `Stalled since ${dayWords(since, ctx.now, ctx.timeZone)}`, stateSince: since };
+  // A stall worked out from old evidence is not said while the project's session is at work. A time in the future is no proof.
+  const idleFor = ctx.now - (ctx.workedAt?.(r.conversationKey) ?? NaN);
+  const atWork = idleFor >= 0 && idleFor < MOVING_MS;
+  if (open && !atWork && ctx.now - Date.parse(happened) >= stalledAfterMs(r.cadenceHours)) return { state: 'stalled', stateWords: `Stalled since ${dayWords(since, ctx.now, ctx.timeZone)}`, stateSince: since };
   return movingOrQuiet(since, r.conversationKey, ctx);
 }
 

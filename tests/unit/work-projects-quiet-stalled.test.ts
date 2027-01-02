@@ -70,6 +70,21 @@ describe('settleState: a verdict the judge could not call', () => {
     expect(row(proj({ lastEvidenceChangeAt: iso(48 * H - 1) })).state).toBe('quiet');
     expect(row(proj({ lastEvidenceChangeAt: iso(48 * H) })).state).toBe('stalled');
   });
+  it('does not call a project stalled from old evidence while its session is at work', () => {
+    const at = (workedAt: number | null, over: Partial<CosProjectRow> = {}) =>
+      composeProjects([proj(over)], null, { ...ctx, workedAt: () => workedAt }).projects[0]!;
+    expect(at(NOW - H)).toMatchObject({ state: 'moving', stateWords: PROJECT_STATE_WORDS.moving, stateSince: null });
+    expect(at(NOW - 24 * H + 1).state).toBe('moving');
+    for (const worked of [NOW - 24 * H, NOW - 25 * H, NOW + H, NaN, null]) {
+      expect(at(worked)).toMatchObject({ state: 'stalled', stateWords: 'Stalled since Nov 13' });
+    }
+    // What the check itself judged, a pause, a question and a check that could not read all keep their place.
+    expect(at(NOW - H, { lastVerdict: 'stalled' }).state).toBe('stalled');
+    expect(at(NOW - H, { pausedBy: { who: 'owner', at: iso(H), quote: 'hold it', messageRef: 'telegram:1:2' } }).state).toBe('paused');
+    expect(at(NOW - H, { lastVerdict: 'waiting-on-user' }).state).toBe('waiting-on-you');
+    expect(at(NOW - H, { lastCheckUnreadable: true }).state).toBe('unknown');
+    expect(at(NOW - H, { lastCheckAt: iso(48 * H) }).state).toBe('unknown');
+  });
   it('dates quiet from the newer of progress and a change in evidence', () => {
     const p = row(proj({ lastProgressAt: iso(30 * H), lastEvidenceChangeAt: iso(6 * 24 * H) }));
     expect(p.state).toBe('quiet');

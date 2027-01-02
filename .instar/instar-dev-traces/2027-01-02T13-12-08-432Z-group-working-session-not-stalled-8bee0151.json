@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-working-session-not-stalled",
+  "sessionId": "4c0578b2-1409-4da4-9cc0-3ec30b755cf4",
+  "timestamp": "2027-01-02T13:12:08.432Z",
+  "artifactPath": "upgrades/side-effects/group-working-session-not-stalled.md",
+  "artifactSha256": "4ab1f69c94bc1d63ad3432fb4871ff51032ab120655e4d95d4e2569b2b172c5e",
+  "coveredFiles": [
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/work-projects-alive.test.ts",
+    "tests/unit/work-projects-quiet-stalled.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A small guard in one pure display helper reusing an existing signal and window, with no new route, store, setting, or authority.",
+  "eli16Path": "upgrades/side-effects/working-session-not-stalled.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-working-session-not-stalled.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "17c374703cbee411e9fcb0ada02abfe750a42a08eebe47321734e5717c44ab75",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T13:12:08.775Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
