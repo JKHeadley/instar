@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-the-sharing-check-follows-the-sharing",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T10:53:42.654Z",
+  "artifactPath": "upgrades/side-effects/group-the-sharing-check-follows-the-sharing.md",
+  "artifactSha256": "40b3258e76d35290a1cd117fb4ff8ec538ea615904e02fa582e9bb1d19fb7d0f",
+  "coveredFiles": [
+    "src/core/machineCoherenceManifest.ts",
+    "tests/unit/machine-coherence-manifest.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One case in a read-only report, with an existing function. No storage, route, setting or right changes.",
+  "eli16Path": "upgrades/side-effects/the-sharing-check-follows-the-sharing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-the-sharing-check-follows-the-sharing.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "169dc682d07ec6a192029c40518cb6348dcffef7333799409fbebeb0c28c6d31",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T10:53:42.843Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
