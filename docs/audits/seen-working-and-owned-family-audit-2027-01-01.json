@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2027-01-02T06:25:00.000Z",
+  "reviewers": [
+    "echo:constitutional-alignment",
+    "echo:no-security-stalls"
+  ],
+  "findingDisposition": {
+    "noUnresolvedDesign": true,
+    "resolvedFindings": 3
+  },
+  "convergenceReport": "docs/specs/reports/seen-working-and-owned-family-audit-2027-01-01.md",
+  "convergenceSha256": "970216b34278fac5083aab98f3eb4fd465e13acdcab5e327896d1343f86dac25",
+  "areas": {
+    "The Substrate": {
+      "areaSha256": "71e4582b7bc0dd32b3bc7f04423d8a3165a5420431dca30bc3ba817d29872152",
+      "verdict": "accepted"
+    }
+  }
+}

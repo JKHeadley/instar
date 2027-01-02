@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-two-principles-seen-working-and-owned",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T09:07:03.995Z",
+  "artifactPath": "upgrades/side-effects/group-two-principles-seen-working-and-owned.md",
+  "artifactSha256": "fd1cc21e4162823e34e9db5c10b9cd78e8fdb939d68a23432598924f6fe4c1ef",
+  "coveredFiles": [
+    "docs/audits/seen-working-and-owned-family-audit-2027-01-01.json"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Documentation only: two clauses in an existing article and one row of a map. No program, setting, message or stored data is touched.",
+  "eli16Path": "upgrades/side-effects/two-principles-seen-working-and-owned.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-principles-seen-working-and-owned.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9635677adec702f917755ac11ff2425a3cad52b99b450fd1748977de2f8f4e89",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T09:07:04.599Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
