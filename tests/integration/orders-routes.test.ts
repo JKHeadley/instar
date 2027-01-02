@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
+import { WorkBoardService, resolveWorkBoardSettings } from '../../src/core/WorkBoardService.js';
 import { AutonomousRunStore } from '../../src/core/AutonomousRunStore.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
@@ -343,6 +344,61 @@ describe('order routes', () => {
     expect(sent.body.orderNotClosed).toContain(`order ${id} is still open`);
     expect(sent.body.orderNotClosed).toContain(detail);
     expect(sent.body).not.toHaveProperty('orderClosed');
+  });
+
+  it('reads a dated card in the joined project and treats a result letter as a request for review', async () => {
+    let tick = 0;
+    const board = new WorkBoardService({
+      machineId: 'local', now: Date.now, loadUnion: () => [], settings: () => resolveWorkBoardSettings({}),
+      ownerPersonKey: () => 'owner', detectCredential: () => null, displayName: key => key,
+      dayOf: ms => ({ day: new Date(ms).toISOString().slice(0, 10), resetsAt: later(24) }),
+      emit: (_key, build) => {
+        const hlc = { physical: Date.now(), logical: ++tick, node: 'local' };
+        if (!build(hlc, 'local')) throw new Error('The board refused the fixture.');
+        return { outcome: 'emitted', seq: tick, hlc };
+      },
+    });
+    const make = (projectKey: string, due: string | null) => {
+      const result = board.createCard({ kind: 'agent' }, { projectKey, due, title: 'Repair preview', need: 'Show the sample',
+        doneWhen: [{ id: 'sample', text: 'Preview opens' }], outward: true, recommendation: 'Check the pane', whyYou: 'Review required' });
+      if (!result.ok) throw new Error(result.error);
+      return 'local:' + result.cardId;
+    };
+    const home = { id: 'studio', title: 'Art room', kind: 'project', status: 'active', telegramTopicId: 303 };
+    const part = { ...home, id: 'paint', telegramTopicId: 202, status: 'paused',
+      links: [{ type: 'topic', label: 'Art room', ref: 'now-part-of:studio' }] };
+    let readable = true;
+    const { app, ctx } = await boot({ enabled: true, context: {
+      workBoard: () => ({ svc: board, settings: () => resolveWorkBoardSettings({}), behind: () => null }),
+      initiativeTracker: { list: (filter: { status?: string }) => filter.status ? [part] : [home, part],
+        readStatus: () => ({ loadError: readable ? null : 'unavailable', dropped: 0 }) },
+      chiefOfStaffLoop: { projectsOverview: () => [], closedProjectTimes: () => new Map(), isOwnerPaused: () => false },
+    } });
+    Object.assign(ctx.state, { get: () => null });
+    const post = (path: string, fields: object, session = 'sid-b') =>
+      request(app).post(path).set(auth).set('X-Instar-Session-Id', session).send(fields);
+    const given = await post('/orders', { assignee: 'telegram:202', kind: 'handover', softDeadlineAt: later(5),
+      expectedResult: 'Preview opens' }, 'sid-a').expect(201);
+    const id = given.body.orderId;
+    const take = (workCard: string) => post(`/orders/${id}/take`, { workCard });
+    const day = later(24).slice(0, 10);
+    expect((await take(make('telegram:404', day))).body.error).toBe('handover-other-card');
+    expect((await take(make('telegram:303', null))).body.error).toBe('handover-day-required');
+    const workCard = make('telegram:303', day);
+    await take(workCard.replace('local:', 'offline:')).expect(503);
+    readable = false;
+    await take(workCard).expect(503);
+    readable = true;
+    expect((await take(workCard).expect(200)).body.workCard).toBe(workCard);
+    const letter = await reply(app, { closesOrder: id });
+    expect(letter.body.orderClosed).toBeUndefined();
+    expect(letter.body.orderNotClosed).toContain('ready');
+    expect((await request(app).get('/orders/' + id).set(auth)).body).toMatchObject({ state: 'open', readyForReview: true });
+    for (let i = 0; i < 2; i++) await request(app).post('/follow-through/pass').set(auth).send({}).expect(200);
+    const notices = routed.filter(m => m.subject.startsWith('Handover ' + id));
+    expect(notices.map(m => m.to.session)).toEqual([sessions[0].tmuxSession]);
+    const closed = await post(`/orders/${id}/deliver`, { seenAt: 'Preview opened on the sample page.' }, 'sid-a').expect(200);
+    expect(closed.body.state).toBe('delivered');
   });
 
   it('the letter with the result closes its order and is the evidence, once', async () => {

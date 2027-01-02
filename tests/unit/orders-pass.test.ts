@@ -496,3 +496,168 @@ describe('FollowThroughTicker', () => {
     expect(ticker.status().lastSkip).toBe('feature-off');
   });
 });
+
+it('asks for a check after another card only when a report was made for that card', async () => {
+  const card = { owned: true, card: 'open', project: 'active', due: '2026-12-05' } as const;
+  const readHandover = async () => card;
+  const { store } = rig();
+  const svc = new OrderService({ store, selfMachineId: () => 'm_self', leaseHolder: () => 'm_self',
+    conversationKnown: () => true, now: () => now, readHandover });
+  const { block } = await svc.create(order({ kind: 'handover', softDeadlineAt: new Date(T0 + 72 * H).toISOString() }), issuer);
+  const id = block.orderId;
+  const receiver = { session: 'builder', conversationKey: 'telegram:2', verified: true };
+  live.set(issuer.conversationKey, { state: 'live', session: 'reviewer', machineId: 'local' });
+  const run = () => rig({ readHandover }).pass.run();
+  const view = () => new OrderStore(tracker).findLocal(id)?.view;
+
+  // A report made before the first card is linked stays.
+  await svc.act(id, 'deliver', { evidence: 'The hinge is fixed.' }, receiver);
+  const first = (await svc.act(id, 'take', { workCard: 'm_self:wc_0123456789abcdef' }, receiver)).view.taken!;
+  expect(view()?.ready?.evidence).toBe('The hinge is fixed.');
+  await run();
+  expect(sends).toHaveLength(1);
+  await svc.act(id, 'take', { workCard: 'm_self:wc_0123456789abcdef' }, receiver);
+  expect(view()?.ready?.evidence).toBe('The hinge is fixed.');
+  // Naming the same card again is no new reason to write, also after a restart.
+  const before = tracker;
+  tracker = new CommitmentTracker({ stateDir: tmpDir, liveConfig: new LiveConfig(tmpDir), originMachineId: 'm_self' });
+  await run();
+  tracker = before;
+  await run();
+  expect(sends).toHaveLength(1);
+
+  await svc.act(id, 'take', { workCard: 'm_self:wc_fedcba9876543210' }, receiver);
+  expect(view()?.ready).toBeUndefined();
+  const sent = sends.length;
+  await run();
+  expect(sends).toHaveLength(sent);
+
+  const late = { eventId: 'late-report', originMachineId: 'm_self', kind: 'ready' as const, at: new Date(now + 60_000).toISOString(),
+    actor: receiver, evidence: 'The hinge is fixed.', assignment: first.eventId };
+  await expect(new OrderStore(tracker).appendEvents(id, [late])).rejects.toMatchObject({ code: 'handover-card-changed' });
+  const held = new OrderStore(tracker).findLocal(id)!.block;
+  expect(replayOrder({ ...held, history: [...held.history, late] }).ready).toBeUndefined();
+
+  await svc.act(id, 'deliver', { evidence: 'The latch is fixed.' }, receiver);
+  expect(view()?.ready?.evidence).toBe('The latch is fixed.');
+  await run();
+  await run();
+  expect(sends).toHaveLength(sent + 1);
+});
+
+it('says after a day that nobody took a handover, and tells the Chief of Staff when its giver is gone', async () => {
+  const readHandover = async () => ({ owned: false, card: 'unlinked', project: 'active', due: null }) as const;
+  const { svc } = rig();
+  const { block } = await svc.create(order({ kind: 'handover', softDeadlineAt: new Date(T0 + 480 * H).toISOString() }), issuer);
+  const review = { session: 'reviewer', conversationKey: issuer.conversationKey, verified: true };
+  live.set(issuer.conversationKey, { state: 'live', session: 'reviewer', machineId: 'local' });
+  live.set('telegram:9', { state: 'live', session: 'chief', machineId: 'local' });
+  const run = () => rig({ readHandover, chiefOfStaffKey: () => 'telegram:9' }).pass.run();
+  const told = () => sends.filter(s => s.subject.startsWith('Handover ')).map(s => [s.to.session, s.subject.split(': ')[1]]);
+  now += 23 * H;
+  await run();
+  expect(told()).toEqual([]);
+  now += 2 * H;
+  await run();
+  await run();
+  expect(told()).toEqual([['reviewer', 'nobody has taken it yet']]);
+  expect(sends.find(s => s.subject.startsWith('Handover '))?.body).toContain('/reassign');
+
+  await svc.act(block.orderId, 'reassign', { assignee: 'telegram:3', reason: 'the potter has the kiln' }, review);
+  now += 23 * H;
+  await run();
+  expect(told()).toHaveLength(1);
+  now += 2 * H;
+  live.set(issuer.conversationKey, { state: 'unknown', reason: 'the list could not be read' });
+  await run();
+  expect(told()).toHaveLength(1);
+  live.delete(issuer.conversationKey);
+  await run();
+  await run();
+  expect(told()).toEqual([['reviewer', 'nobody has taken it yet'], ['chief', 'nobody has taken it yet']]);
+  expect(sends.at(-1)?.body).toContain('telegram:1');
+  // The server refuses a move to another project without a reason.
+  expect(sends.map(s => s.body).find(b => b.includes('/reassign'))).toMatch(/\/reassign with \{[^}]*"reason"/);
+});
+
+it('returns each handover reason once across restarts and waits through an unreadable board', async () => {
+  const card = { owned: true, card: 'open', project: 'active', due: '2026-12-05' } as const;
+  let current: Awaited<ReturnType<NonNullable<FollowThroughDeps['readHandover']>>> = card;
+  const readHandover = async () => current;
+  const { store } = rig();
+  const svc = new OrderService({ store, selfMachineId: () => 'm_self', leaseHolder: () => 'm_self',
+    conversationKnown: () => true, now: () => now, readHandover });
+  const { block } = await svc.create(order({ kind: 'handover', softDeadlineAt: new Date(T0 + 72 * H).toISOString() }), issuer);
+  const receiver = { session: 'builder', conversationKey: 'telegram:2', verified: true };
+  await svc.act(block.orderId, 'take', { workCard: 'm_self:wc_0123456789abcdef' }, receiver);
+  live.set(issuer.conversationKey, { state: 'live', session: 'reviewer', machineId: 'local' });
+  const run = () => rig({ readHandover }).pass.run();
+  await run();
+  expect(sends).toEqual([]);
+  current = null;
+  now += 24 * H;
+  await run();
+  expect(sends).toEqual([]);
+  current = { ...card, card: 'withdrawn' };
+  await run();
+  tracker = new CommitmentTracker({ stateDir: tmpDir, liveConfig: new LiveConfig(tmpDir), originMachineId: 'm_self' });
+  expect(new OrderStore(tracker).findLocal(block.orderId)?.view.taken?.evidence).toBe('m_self:wc_0123456789abcdef');
+  await run();
+  expect(sends).toHaveLength(2);
+  expect(sends.filter(s => s.subject.includes('withdrawn'))).toHaveLength(1);
+  expect(sends.filter(s => s.subject.includes('due date'))).toHaveLength(1);
+  current = { ...card, project: 'paused' };
+  await run();
+  current = { ...card, project: 'closed' };
+  await run();
+  current = { ...card, card: 'done' };
+  await run();
+  await run();
+  expect(sends).toHaveLength(5);
+  // A new date is a new reason to come back, also while the card cannot be read.
+  await rig().svc.act(block.orderId, 'reschedule', { newTime: new Date(now + 24 * H).toISOString(), reason: 'the kiln arrives later' },
+    { session: 'reviewer', conversationKey: issuer.conversationKey, verified: true });
+  current = null;
+  await run();
+  expect(sends).toHaveLength(5);
+  now += 48 * H;
+  await run();
+  await run();
+  expect(sends).toHaveLength(6);
+  expect(sends[5].subject).toContain('due date');
+  // One letter can be forgotten: the morning list keeps naming it until the giver acts.
+  now += 2 * H;
+  await run();
+  expect(sends).toHaveLength(7);
+  expect(sends[6]).toMatchObject({ subject: 'Orders you gave: daily list', body: expect.stringContaining(block.orderId) });
+  expect(sends.every(s => s.to.session === 'reviewer')).toBe(true);
+  expect(new OrderStore(tracker).findLocal(block.orderId)?.view.state).toBe('open');
+});
+
+it('notes only the receiver as told, and keeps a report with an estimate on its card', async () => {
+  const readHandover = async () => ({ owned: true, card: 'open', project: 'active', due: '2026-12-09' }) as const;
+  const { store } = rig();
+  const svc = new OrderService({ store, selfMachineId: () => 'm_self', leaseHolder: () => 'm_self',
+    conversationKnown: () => true, now: () => now, readHandover });
+  const { block } = await svc.create(order({ kind: 'handover', softDeadlineAt: new Date(T0 + 72 * H).toISOString() }), issuer);
+  const history = () => new OrderStore(tracker).findLocal(block.orderId)!.block.history;
+  const run = () => rig({ readHandover, historyLine: () => 'Three boats took an hour.',
+    send: async (to, msg) => { sends.push({ to, ...msg }); return { ok: true, received: true }; } }).pass.run();
+
+  live.set(issuer.conversationKey, { state: 'live', session: 'reviewer', machineId: 'local' });
+  now += 25 * H;
+  await run();
+  expect(sends.map(s => s.to.session)).toEqual(['reviewer']);
+  expect(history().some(e => e.kind === 'handed-in')).toBe(false);
+
+  live.set('telegram:2', { state: 'live', session: 'builder', machineId: 'local' });
+  await run();
+  expect(sends.at(-1)?.to.session).toBe('builder');
+  expect(sends.at(-1)?.body).not.toContain('Three boats');
+  expect(history().filter(e => e.kind === 'handed-in').map(e => !!e.recordShown)).toEqual([false]);
+
+  const receiver = { session: 'builder', conversationKey: 'telegram:2', verified: true };
+  await svc.act(block.orderId, 'take', { workCard: 'm_self:wc_0123456789abcdef' }, receiver);
+  await svc.act(block.orderId, 'deliver', { evidence: 'The hinge is fixed.', estimateMinutes: 20 }, receiver);
+  expect(new OrderStore(tracker).findLocal(block.orderId)?.view.ready?.evidence).toBe('The hinge is fixed.');
+});

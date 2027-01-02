@@ -178,6 +178,7 @@ export interface OrderRuntimeDeps {
   holdsLease: () => boolean;
   leaseHolder: () => string | null;
   conversationKnown: (key: string) => boolean;
+  readHandover?: OrderServiceDeps['readHandover'];
   observe?: OrderServiceDeps['observe'];
   readPeers?: OrderServiceDeps['readPeers'];
   readPeerLedgers?: () => Promise<unknown[]>;
@@ -213,6 +214,7 @@ export function buildOrderRuntime(d: OrderRuntimeDeps): OrderRuntime {
   const service = new OrderService({
     store,
     selfMachineId: d.selfMachineId,
+    readHandover: d.readHandover,
     leaseHolder: d.leaseHolder,
     forward: d.forward,
     readPeers: d.readPeers,
@@ -227,6 +229,7 @@ export function buildOrderRuntime(d: OrderRuntimeDeps): OrderRuntime {
     now,
     holdsLease: d.holdsLease,
     selfMachineId: d.selfMachineId,
+    readHandover: d.readHandover,
     store,
     ledger,
     stateDir: d.stateDir,

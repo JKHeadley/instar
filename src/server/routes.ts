@@ -122,7 +122,7 @@ import { pageProofOf } from './everydayCards.js';
 import { resolveCallerSession } from './callerConversation.js';
 import { registerOrderRoutes } from './orderRoutes.js';
 import { buildOrderRuntime, buildPeerOrderReader, buildPeerLedgerReader, locateFromPoolListing, type PeerOrderReaderDeps } from '../orders/orderWiring.js';
-import { captureRetryId, cleanOrderText, closeOrderLine, validEstimate, receipt, workerProgress, farDay, isClosed, ORDER_ID_RE, projectCommitmentDeadlines, readOrderDueAt } from '../orders/orderModel.js';
+import { WORK_CARD_LINK, captureRetryId, cleanOrderText, closeOrderLine, validEstimate, receipt, workerProgress, farDay, isClosed, ORDER_ID_RE, projectCommitmentDeadlines, readOrderDueAt } from '../orders/orderModel.js';
 import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
 import { agentItemReportRoute, measureReviewRoute, classifyRoute, designateRoute, moveNoticeRoute, agentWaitRoute, restoreCheckRoute, restoreRoute, restorePage } from './chiefOfStaffAgentItemRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
@@ -46265,6 +46265,65 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const ordersBridge = ctx.ordersBridge ?? null;
     if (ctx.commitmentTracker) {
       const runtime = buildOrderRuntime({
+        readHandover: async (link, receiver) => {
+          try {
+            const sources = registryTopicSources();
+            const registry = readRegistryTopics({ ...sources, topicName: () => null });
+            const tracked = ctx.chiefOfStaffLoop?.projectsOverview();
+            if (registry.couldNotCheck.length || !tracked) return null;
+            const home = (key: string) => {
+              const seen = new Set<string>();
+              while (registry.partOf?.has(key)) {
+                if (seen.has(key)) return null;
+                seen.add(key);
+                key = registry.partOf.get(key)!;
+              }
+              return key;
+            };
+            const key = home(receiver);
+            if (!key) return null;
+            const row = tracked.find(p => p.conversationKey === key);
+            const topic = registry.topics.find(p => p.conversationKey === key);
+            const project = row ? (row.pausedBy ? 'paused' : 'active')
+              : topic ? (topic.paused ? 'paused' : 'active')
+              : sources.closedProjects().has(key) ? 'closed' : null;
+            if (!project) return null;
+            if (link === null) return { project, due: null, owned: false, card: 'unlinked' };
+            const match = WORK_CARD_LINK.exec(link);
+            if (!match) return null;
+            const [, machine, id] = match;
+            // Read the named machine, never a convenient copy from a different board.
+            let card: { id: string; status: string; due: string | null; projectKey: string | null;
+              source: { conversationKey: string } | null; behind?: unknown; done: boolean };
+            if (machine === selfId()) {
+              const board = ctx.workBoard?.();
+              if (!board || board.behind()) return null;
+              const v = board.svc.view(id);
+              if (!v?.card.created || v.card.redacted) return null;
+              card = { ...v.card, id: v.card.cardId, status: v.status };
+            } else {
+              const peer = peerReaderDeps?.peers().find(p => p.machineId === machine);
+              if (!peer || !peerReaderDeps) return null;
+              const response = await peerReaderDeps.fetchPeer(peer, '/work-board/cards/' + id);
+              if (response?.status !== 200) return null;
+              const payload = await response.json() as { card: typeof card };
+              card = payload.card;
+            }
+            if (!card || card.id !== id || card.behind || typeof card.done !== 'boolean' ||
+                !(card.due === null || typeof card.due === 'string') ||
+                !(card.projectKey === null || typeof card.projectKey === 'string') ||
+                !['archived', 'done', 'held', 'needs-approval', 'not-started', 'claims-done', 'parked',
+                  'waiting-on-person', 'with-person', 'quiet', 'with-agent'].includes(card.status)) return null;
+            return {
+              project, due: card.due,
+              owned: card.projectKey ? home(card.projectKey) === key : card.source?.conversationKey === receiver,
+              card: card.done || card.status === 'done' ? 'done' : card.status === 'archived' ? 'withdrawn' : 'open',
+            };
+          } catch {
+            // @silent-fallback-ok — unknown leaves the order open and suppresses returns.
+            return null;
+          }
+        },
         observe: caller => {
           const session = ctx.sessionManager.listRunningSessions().find(s => s.tmuxSession === caller.session);
           if (!session || session.status !== 'running' || session.endedAt) return undefined;
@@ -46387,7 +46446,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       closeOrderOfLetter = async (m) => {
         if (ftCfg<boolean>('enabled', true) === false) return { orderNotClosed: 'orders are switched off on this agent' };
         const caller = { session: m.fromSession, conversationKey: conversationOfTmux(m.fromSession) ?? undefined, verified: false };
-        await runtime.service.closeByLetter(m.orderId, { estimateMinutes: m.estimateMinutes, messageId: m.messageId, phase: m.phase, receiverKey: await conversationOfReceiver(m.to) }, caller);
+        const outcome = await runtime.service.closeByLetter(m.orderId, { estimateMinutes: m.estimateMinutes, messageId: m.messageId, phase: m.phase, receiverKey: await conversationOfReceiver(m.to) }, caller);
+        if (outcome === 'ready') return { orderNotClosed: 'The handover is ready for the giver to check.' };
         return { orderClosed: m.orderId };
       };
       // The sender asked for an order with `orderDueAt`; a time in the text never makes one.

@@ -18,9 +18,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   receipt, workerProgress, replayOrder, mergeOrderCopies, isClosed, isOverdue, isDueSoon, isUnconfirmedExpired,
-  buildIssuerDigest, isEmptyDigest, renderIssuerDigest, renderAssigneeNotice, localDate, localHour,
+  buildIssuerDigest, isEmptyDigest, renderIssuerDigest, renderAssigneeNotice, renderHandoverNotice, localDate, localHour,
   daysOverdue, newEventId, ORDER_LOUDER_AFTER_DAYS,
-  type OrderBlock, type OrderView, type DigestOrder,
+  type OrderBlock, type OrderView, type DigestOrder, type ReadHandover,
 } from './orderModel.js';
 import type { OrderStore } from './OrderStore.js';
 import type { SentLedger } from './SentLedger.js';
@@ -39,6 +39,7 @@ export type SessionLocation =
 export interface FollowThroughDeps {
   cacheHistory?: (rows: DigestOrder[] | undefined) => void;
   historyLine?: (key: string, kind: string, session: string) => string | undefined;
+  readHandover?: ReadHandover;
   now: () => number;
   holdsLease: () => boolean;
   selfMachineId: () => string;
@@ -217,6 +218,39 @@ export class FollowThroughPass {
       }
     }
 
+    if (block.kind === 'handover') {
+      const link = view.taken?.evidence;
+      const check = await this.d.readHandover?.(link ?? null, view.assigneeKey);
+      // The order's own date needs no card: an unreadable computer must not hide that it passed.
+      const reasons: string[] = [];
+      if (isOverdue(view, nowMs) || (check?.due && check.due < localDate(nowMs, this.d.timeZone))) reasons.push('the due date has passed');
+      if (check?.card === 'withdrawn') reasons.push('the card was withdrawn');
+      if (check && check.project !== 'active') reasons.push('the project is ' + check.project);
+      if (check?.card === 'done') reasons.push('the card is done and awaits your check');
+      else if (view.ready) reasons.push('the receiver reports the repair is ready for your check');
+      // Nobody took it: said after one day, not only when its date has passed.
+      const given = Date.parse(block.history.filter(e => e.kind === 'reassign').pop()?.at ?? block.history[0]?.at ?? '');
+      if (!link && !view.ready && !isOverdue(view, nowMs) && nowMs - given >= 24 * 3_600_000) reasons.push('nobody has taken it yet');
+      // Once per reason; a new date, receiver or card starts anew.
+      const from = Math.max(0, block.history.map(e => e.kind === 'reschedule' || e.kind === 'reassign' || e.eventId === view.taken?.eventId).lastIndexOf(true));
+      for (const reason of reasons) {
+        if (block.history.slice(from).some(e => e.kind === 'returned' && e.reason === reason)) continue;
+        const key = `n:${id}:handover:${block.history[from]?.eventId}:${reason}`;
+        let where = await this.locate(block.issuer.conversationKey);
+        // The giver's session has ended: without this the handover would be lost without a word.
+        const chief = where.state === 'none' ? this.d.chiefOfStaffKey?.() ?? null : null;
+        const forChief = !!chief && chief !== block.issuer.conversationKey;
+        if (forChief) where = await this.locate(chief);
+        if (where.state !== 'live') break;
+        const sent = await this.notify(key, 'overdue', block, view, report, where, { reason, forChief });
+        if (sent) await this.d.store.appendEvents(id, [{
+          eventId: newEventId(), originMachineId: this.d.selfMachineId(), kind: 'returned',
+          at: new Date(nowMs).toISOString(), actor: { verified: true, server: 'order-pass' }, reason,
+        }]);
+      }
+      if (!check || link || view.ready) return;
+    }
+
     if (isDueSoon(block, view, nowMs)) {
       await this.notify(`n:${id}:${view.dueAt}:due-soon`, 'due-soon', block, view, report);
     }
@@ -234,7 +268,7 @@ export class FollowThroughPass {
   }
 
   /** Returns true when sent, false when given up, null when not attempted this pass. */
-  private async notify(key: string, moment: 'created' | 'due-soon' | 'overdue', block: OrderBlock, view: OrderView, report: FollowThroughReport, known?: SessionLocation): Promise<boolean | null> {
+  private async notify(key: string, moment: 'created' | 'due-soon' | 'overdue', block: OrderBlock, view: OrderView, report: FollowThroughReport, known?: SessionLocation, review?: { reason: string; forChief: boolean }): Promise<boolean | null> {
     if (!this.d.ledger.shouldSend(key)) {
       const r = this.d.ledger.get(key);
       return r?.state === 'sent' ? true : r?.state === 'gave-up' ? false : null;
@@ -244,16 +278,18 @@ export class FollowThroughPass {
     if (where.state !== 'live') return null;
     if (!this.d.ledger.beginAttempt(key)) return false;
     const { handedIn, estimates } = workerProgress(block);
-    const record = moment === 'created' && !handedIn?.recordShown && !estimates.length
+    const record = block.kind !== 'handover' && moment === 'created' && !handedIn?.recordShown && !estimates.length
       ? this.d.historyLine?.(view.assigneeKey, block.kind, where.machineId === 'local' ? where.session : '') : undefined;
     const res = await this.d.send({ session: where.session, machineId: where.machineId }, {
-      subject: `Order ${block.orderId}: ${moment === 'created' ? 'new' : moment}`,
-      body: renderAssigneeNotice(moment, block, view, record),
+      subject: review ? `Handover ${block.orderId}: ${review.reason}` : `Order ${block.orderId}: ${moment === 'created' ? 'new' : moment}`,
+      body: review
+        ? renderHandoverNotice(block, review.reason, review.forChief)
+        : renderAssigneeNotice(moment, block, view, record),
     });
     if (res.ok) {
       this.d.ledger.markSent(key);
       report.noticesSent++;
-      if (res.received && (!handedIn || record)) {
+      if (res.received && !review && (!handedIn || record)) {
         try { await this.d.store.appendEvents(block.orderId, [receipt(block, view, this.d.selfMachineId(), this.d.now(), !!record)]); }
         catch { /* @silent-fallback-ok — the notice went out. An unwritten receipt stays unknown. */ }
       }
