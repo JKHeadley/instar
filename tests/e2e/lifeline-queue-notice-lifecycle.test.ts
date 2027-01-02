@@ -25,6 +25,7 @@ describe('lifeline queued-message notice lifecycle', () => {
     const queue = new MessageQueue(stateDir);
     const offline = Object.assign(Object.create(TelegramLifeline.prototype), {
       queue, supervisor: { healthy: false }, shouldSendQueueAck: () => false,
+      restartTopics: new Map(), notificationInbound: new Map(), saveRateLimitState: () => {}, sendFixedNotice: async () => {},
       downloadPhoto: async () => '/fixture/sail.jpg', downloadDocument: async () => '/fixture/sail.txt',
     });
     const msg = { message_thread_id: 7, from: { id: 4, first_name: 'Sailor' }, chat: { id: -8, type: 'supergroup' },

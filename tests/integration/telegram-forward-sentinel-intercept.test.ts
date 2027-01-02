@@ -171,7 +171,7 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
     ctx.telegram!.onTopicMessage = message => { events.set(String(message.metadata!.telegramMessageId), message.metadata!.forwarded); };
     const app = makeApp(ctx);
     const receiver = (queue: MessageQueue, healthy: boolean) => Object.assign(Object.create(TelegramLifeline.prototype), {
-      queue, supervisor: { healthy }, shouldSendQueueAck: () => false, config: { chatId: '-1001', token: '' },
+      queue, supervisor: { healthy }, shouldSendQueueAck: () => false, acknowledgeQueued: async () => {}, config: { chatId: '-1001', token: '' },
       projectConfig: { stateDir, port: 0, authToken: AUTH_TOKEN }, secretRefusedLastAt: 0, sendFixedNotice: async () => {},
       addIngressSecretHeader: (headers: Record<string, string>) => { headers[LIFELINE_SECRET_HEADER] = app.locals.ingressSecret; },
       downloadPhoto: async () => '/fixture/sail.jpg', downloadDocument: async () => '/fixture/sail.txt',

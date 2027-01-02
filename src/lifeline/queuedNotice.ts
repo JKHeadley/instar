@@ -7,7 +7,6 @@
  * states, and they must never be conflated in the user-facing text:
  *
  *   - serverHealthy === false → the server is genuinely down / unreachable.
- *       Historical wording: "Server is temporarily down. …" (accurate).
  *
  *   - serverHealthy === true  → the server is confirmed UP, but THIS forward
  *       failed (a transient 10s timeout / 5xx / 503-boot / connection blip).
@@ -42,9 +41,11 @@ export function buildQueuedNotice(
       `(${queueLength} in queue) and I'll deliver it as soon as I reconnect.`
     );
   }
-  // Genuinely-down server (unchanged wording — preserves the accurate message).
-  return (
-    `Server is temporarily down. Your ${noun} has been queued (${queueLength} in queue). ` +
-    `It will be delivered when the server recovers.`
-  );
+  return "I'm restarting and will be back in a moment. Your message is safe, and I'll answer it then.";
 }
+
+export const delayedRestartNotice =
+  "This is taking longer than usual. Your message is still safe, and I'll answer as soon as I'm back.";
+
+export const lateRestartNotice =
+  "This restart is taking longer than usual. Your message is safe, and I'll answer as soon as I'm back.";
