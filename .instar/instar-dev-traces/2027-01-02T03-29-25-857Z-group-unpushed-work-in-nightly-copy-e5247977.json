@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-unpushed-work-in-nightly-copy",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-02T03:29:25.857Z",
+  "artifactPath": "upgrades/side-effects/group-unpushed-work-in-nightly-copy.md",
+  "artifactSha256": "8771a7b03388be60bec0603955ed08d672d99f99711b30449beadcb749f0830e",
+  "coveredFiles": [
+    "scripts/lint-no-direct-destructive.js",
+    "src/commands/server.ts",
+    "src/core/BackupManager.ts",
+    "src/core/BackupSecondCopy.ts",
+    "src/core/SafeGitExecutor.ts",
+    "src/core/backupUnpushed.ts",
+    "src/core/jobFilesForBackup.ts",
+    "src/data/awareness/no-data-loss.md",
+    "src/messaging/outbound-credential-guard.ts",
+    "tests/e2e/owned-repos-alive.test.ts",
+    "tests/integration/backup-second-copy-routes.test.ts",
+    "tests/unit/SafeGitExecutor-sourceTreeReadOk.test.ts",
+    "tests/unit/SafeGitExecutor-verb-classifier.test.ts",
+    "tests/unit/backup-unpushed.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more folder in an existing pack, read only from the repositories. No setting and no timer, and reverting the commit brings back the old pack.",
+  "eli16Path": "upgrades/side-effects/unpushed-work-in-nightly-copy.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-unpushed-work-in-nightly-copy.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dec7c4afbc012beb95ea19598c11a8a604b383f52e5f210f140e635ca22c12b1",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T03:29:26.548Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

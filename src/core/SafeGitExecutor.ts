@@ -100,6 +100,7 @@ const GIT_VERB_CLASS_ENTRIES: ReadonlyArray<readonly [string, GitVerbClass]> = [
   ['notes', 'write'],
   ['replace', 'write'],
   ['filter-branch', 'write'],
+  ['bundle', 'write'], // create writes an archive. Keep the entire verb off read surfaces.
   ['write-tree', 'write'], // always writes a tree object (EVO-029)
   // Reads.
   ['status', 'read'],
@@ -183,6 +184,8 @@ export const SOURCE_TREE_READ_TIER_VERBS: ReadonlySet<string> = new Set([
   // (readSync path — defense-in-depth source-tree check also gates these,
   // so the bypass must work for both methods)
   'rev-parse',
+  'for-each-ref', // enumerate frozen local tips for the nightly backup
+  'rev-list', // walk local ancestry and object ids without contacting a remote
   'ls-tree',
   'show',
   'log',

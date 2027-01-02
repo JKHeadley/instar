@@ -33987,7 +33987,19 @@ export async function startServer(options: StartOptions): Promise<void> {
             const { secretKeyPaths } = await import('../core/SecretSync.js');
             const { SecretStore } = await import('../core/SecretStore.js');
             const { getActiveWorkAdmission } = await import('../core/workAdmission.js');
+            const { loadRegistry: backupHomes } = await import('../core/AgentRegistry.js');
             const secondCopy = new BackupSecondCopy({
+              repositories: () => {
+                const local = _ownedRepoRoutes?.();
+                if (!local) return undefined;
+                const roots = (config as { noDataLoss?: { repos?: { roots?: string[] } } }).noDataLoss?.repos?.roots ?? [];
+                return {
+                  roots, machineId: local.machineId,
+                  agentHomes: backupHomes().entries.map((e) => e.path).filter((p): p is string => typeof p === 'string'),
+                  repos: local.registry.status().repos.map(({ machineId, class: kind, state, path, displayPath, remotes }) =>
+                    ({ machineId, class: kind, state, path, displayPath, remotes: remotes.map(({ name }) => ({ name })) })),
+                };
+              },
               stateDir: config.stateDir,
               backup: config.backup,
               peers: () => meshIdMgr.getActiveMachines().filter((m) => m.machineId !== meshSelfId

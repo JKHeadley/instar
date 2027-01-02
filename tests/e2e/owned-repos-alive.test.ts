@@ -10,6 +10,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
+import { BackupManager } from '../../src/core/BackupManager.js';
+import { runSecondCopyJob } from '../../src/core/BackupSecondCopy.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { StateManager } from '../../src/core/StateManager.js';
@@ -34,7 +36,7 @@ describe('owned-repository registry E2E', () => {
     fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
     fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ port: 0, projectName: 'repos-e2e', agentName: 'E2E' }));
-    const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x', GIT_CONFIG_GLOBAL: '/dev/null' };
+    const env = { ...process.env, HOME: userHome, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x', GIT_CONFIG_GLOBAL: '/dev/null' };
     SafeGitExecutor.run(['init', '-q', '-b', 'main'], { cwd: home, env, operation: 'tests/e2e/owned-repos-alive.test.ts' });
     fs.writeFileSync(path.join(home, '.gitignore'), '.instar/\n');
     SafeGitExecutor.run(['add', '.gitignore'], { cwd: home, env, operation: 'tests/e2e/owned-repos-alive.test.ts' });
@@ -60,6 +62,17 @@ describe('owned-repository registry E2E', () => {
       if (userHome) SafeFsExecutor.safeRmSync(userHome, { recursive: true, force: true, operation: 'tests/e2e/owned-repos-alive.test.ts' });
     }
   });
+
+  it('packs the home branch from the live local registry', async () => {
+    await handle.registry.tick();
+    const local = handle.routeDeps();
+    const stateDir = path.join(home, '.instar');
+    fs.writeFileSync(path.join(stateDir, 'AGENT.md'), 'Sample');
+    const snapshot = { stateDir, trigger: 'nightly-copy' as const, staged: new BackupManager(stateDir).stageSqliteFiles() };
+    const repositories = { machineId: local.machineId, repos: local.registry.status().repos, agentHomes: [home], roots: [] };
+    const job = { copyJob: 'pack' as const, snapshot, secretNames: [], file: path.join(userHome, 'night.tgz'), repositories };
+    expect(runSecondCopyJob(job)).toMatchObject({ unpushed: { copied: 1, leftOut: 0 } });
+  }, 60_000);
 
   it('the gate is dark on the fleet and an explicit value wins', () => {
     expect(ownedReposEnabled({})).toBe(false);

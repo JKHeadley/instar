@@ -16,6 +16,7 @@ import { execFileSync } from 'node:child_process';
 import crypto, { type KeyObject } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { addUnpushedTo, type BackupRepos, type CopyCounts } from './backupUnpushed.js';
 import { BackupManager } from './BackupManager.js';
 import { runBackupSnapshotJob, runInBackupWorker, type BackupSnapshotJobInput } from './backupSnapshotJob.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
@@ -31,6 +32,7 @@ const OP = 'src/core/BackupSecondCopy.ts';
 const SNAPSHOT_ID = /^\d{4}-\d{2}-\d{2}T\d{6}Z(-\d+)?$/;
 const MACHINE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
+interface NightPack extends PackFacts { unpushed?: CopyCounts }
 export interface PackFacts { id: string; bytes: number; plainBytes: number; sha256: string }
 export type BackupCopyCommand =
   | ({ type: 'backup-copy'; op: 'offer' } & PackFacts)
@@ -40,7 +42,7 @@ export type PieceAnswer = { ok: true; sealed: EncryptedSecretPayload } | { ok: f
 
 /** What the worker thread does: `pack` on the sending side, `check` on the receiving side and on the way back. */
 export type SecondCopyJob =
-  | { copyJob: 'pack'; snapshot: BackupSnapshotJobInput; secretNames: string[]; file: string }
+  | { copyJob: 'pack'; repositories?: BackupRepos; snapshot: BackupSnapshotJobInput; secretNames: string[]; file: string }
   | { copyJob: 'check'; file: string; sha256: string | null; id: string; into: string; keep: boolean };
 interface Contents { files: Record<string, string>; notInCopy: string[] }
 
@@ -67,12 +69,13 @@ function filesBelow(dir: string, prefix = ''): string[] {
 }
 
 /** Runs in the worker (backupSnapshot.worker.ts); synchronous, so a test can call it directly. */
-export function runSecondCopyJob(job: SecondCopyJob): PackFacts | Contents {
+export function runSecondCopyJob(job: SecondCopyJob): NightPack | Contents {
   if (job.copyJob === 'pack') {
     const snapshot = runBackupSnapshotJob(job.snapshot);
     const dir = path.join(job.snapshot.stateDir, 'backups', snapshot.id);
     try {
       const documents = addDocumentsTo(job.snapshot.stateDir, dir);
+      const work = addUnpushedTo(job.repositories, job.snapshot.stateDir, dir);
       const files = Object.fromEntries(filesBelow(dir).map((name) => [name, hashOf(path.join(dir, name))]));
       const contents: Contents = { files, notInCopy: ['config.json', ...job.secretNames] };
       fs.writeFileSync(path.join(dir, CONTENTS), JSON.stringify(contents), { mode: 0o600 });
@@ -80,7 +83,7 @@ export function runSecondCopyJob(job: SecondCopyJob): PackFacts | Contents {
       remove(job.file);
       fs.closeSync(fs.openSync(job.file, 'wx', 0o600));
       tar(...KEEP_NAMES, '-czf', job.file, '-C', path.dirname(dir), snapshot.id);
-      return { id: snapshot.id, bytes: fs.statSync(job.file).size, plainBytes: snapshot.totalBytes + documents, sha256: hashOf(job.file) };
+      return { id: snapshot.id, bytes: fs.statSync(job.file).size, plainBytes: snapshot.totalBytes + documents + work.bytes, unpushed: work.counts, sha256: hashOf(job.file) };
     } finally { remove(dir); } // the pack is what travels; this computer's own snapshots stay as they were, also when packing fails
   }
   if (job.sha256 !== null && hashOf(job.file) !== job.sha256) throw new Error('the pack is not the one that was sent');
@@ -112,13 +115,14 @@ export interface SecondCopyDeps {
   send: (machineId: string, command: BackupCopyCommand, timeoutMs: number) => Promise<{ ok: boolean; result?: unknown; reason?: string }>;
   ownKey: () => KeyObject;
   secretNames: () => string[];
+  repositories?: () => BackupRepos | undefined;
   /** True while this computer has better things to do than to fetch a copy (tests, high load). */
   busy: () => boolean;
   freeBytes?: (dir: string) => Promise<number>;
   now?: () => Date;
   runJob?: (job: SecondCopyJob) => Promise<PackFacts | Contents>;
 }
-interface SenderState { seen?: number; tried?: number; last?: { id: string; to: string; at: number }; out?: PackFacts & { to: string | null; at: number }; refused?: string }
+interface SenderState { unpushed?: CopyCounts; seen?: number; tried?: number; last?: { id: string; to: string; at: number }; out?: PackFacts & { to: string | null; at: number }; refused?: string }
 export interface HeldCopy { from: string; id: string; bytes: number }
 
 export class BackupSecondCopy {
@@ -176,7 +180,11 @@ export class BackupSecondCopy {
         await beforeBackup(this.d.stateDir);
         const manager = new BackupManager(this.d.stateDir, config);
         const snapshot: BackupSnapshotJobInput = { stateDir: this.d.stateDir, config, trigger: 'nightly-copy', staged: manager.stageSqliteFiles() };
-        const pack = await this.job({ copyJob: 'pack', snapshot, secretNames, file: this.outFile }, () => manager.removeStaging(snapshot.staged.dir)) as PackFacts;
+        let repositories: BackupRepos | undefined;
+        try { repositories = this.d.repositories?.(); }
+        catch { console.warn('[backup-copy] repository list unavailable for this snapshot'); }
+        const pack = await this.job({ copyJob: 'pack', snapshot, secretNames, repositories, file: this.outFile }, () => manager.removeStaging(snapshot.staged.dir)) as NightPack;
+        state.unpushed = pack.unpushed;
         state.out = { ...pack, to: null, at: now };
       }
       const first = state.out.to ?? state.last?.to;
@@ -276,10 +284,10 @@ export class BackupSecondCopy {
   }
 
   /** `older`: a second computer is paired and its newest copy is more than two days old, or none arrived within two days of the first time that computer could be reached. */
-  status(): { last: SenderState['last'] | null; older: boolean; waiting: boolean; refused: string | null; held: HeldCopy[] } {
+  status(): { unpushed?: CopyCounts; last: SenderState['last'] | null; older: boolean; waiting: boolean; refused: string | null; held: HeldCopy[] } {
     const state = this.read<SenderState>(this.statePath, {});
     const since = state.last?.at ?? state.seen;
-    return { last: state.last ?? null, older: since !== undefined && this.now().getTime() - since >= 48 * HOUR, waiting: state.out !== undefined, refused: state.refused ?? null, held: this.held() };
+    return { ...(state.unpushed && { unpushed: state.unpushed }), last: state.last ?? null, older: since !== undefined && this.now().getTime() - since >= 48 * HOUR, waiting: state.out !== undefined, refused: state.refused ?? null, held: this.held() };
   }
 
   /** The way back: put a held copy among this computer's own snapshots, from where the ordinary restore takes it. */

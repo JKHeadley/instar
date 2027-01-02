@@ -25,7 +25,7 @@ const FROZEN_WRITE_VERBS = [
   'add', 'am', 'apply', 'branch', 'checkout', 'cherry-pick', 'clean', 'clone', 'commit', 'fetch', 'gc', 'init',
   'merge', 'mv', 'pull', 'push', 'rebase', 'reset', 'restore', 'revert', 'rm', 'stash', 'submodule', 'switch',
   'tag', 'update-ref', 'merge-tree', 'commit-tree', 'worktree', 'prune', 'notes', 'replace', 'filter-branch',
-  'remote', 'config', 'format-patch',
+  'remote', 'config', 'format-patch', 'bundle',
   'reflog', // EVO-028: its write shapes were already accepted
   // EVO-029: write-tree always writes; seven read verbs with a write or
   // program-running form became shape, so a write surface may be asked to run them.

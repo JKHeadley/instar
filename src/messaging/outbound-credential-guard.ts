@@ -267,11 +267,11 @@ export function maskCredentials(text: string, options: WallSpanOptions = {}): { 
   return { text: out, kinds: [...new Set(spans.map((s) => s.kind))] };
 }
 
-export function detectOutboundCredential(text: string): OutboundCredentialDetection {
+export function detectOutboundCredential(text: string, options?: { throwOnFailure: boolean; backupObject?: true }): OutboundCredentialDetection {
   if (!text) return { detected: false };
   // The size bound is checked on the RAW length, before normalising, so an
   // oversize input still fails closed exactly as before.
-  if (text.length > MAX_SCAN_BYTES) return { detected: true, kind: 'oversize-unscannable' };
+  if (text.length > (options?.backupObject ? 10_000_000 : MAX_SCAN_BYTES)) return { detected: true, kind: 'oversize-unscannable' };
   try {
     // Scan the RAW text and, when it differs, the stripped text. Raw-only would
     // miss a key interleaved with invisible characters; stripped-only would
@@ -291,7 +291,8 @@ export function detectOutboundCredential(text: string): OutboundCredentialDetect
         }
       }
     }
-  } catch {
+  } catch (error) {
+    if (options?.throwOnFailure) throw error;
     // @silent-fallback-ok — a detector fault must never wedge the outbound
     // path; the LLM authority still reviews this message.
     return { detected: false };

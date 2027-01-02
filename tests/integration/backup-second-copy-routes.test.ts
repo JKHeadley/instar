@@ -35,6 +35,9 @@ async function machine(id: string, other: string): Promise<express.Express> {
   const line = client(id);
   copies[id] = new BackupSecondCopy({
     stateDir: dir(id),
+    repositories: () => ({ machineId: id, roots: [], agentHomes: [], repos: [
+      { machineId: id, class: 'owned', state: 'ok', path: dir(id), displayPath: 'broken', remotes: [] },
+    ] }),
     peers: () => [{ machineId: other, key: sealing[other].publicKey.export({ type: 'spki', format: 'der' }).toString('base64') }],
     send: (machineId, command, timeoutMs) => line.send({ machineId, url: urls[machineId] }, command, 0, { timeoutMs }),
     ownKey: () => sealing[id].privateKey,
@@ -93,6 +96,10 @@ describe('the nightly backup copy over the machine line and the routes', () => {
     await copies.m_old.tick();
     const { id } = copies.m_old.status().last!;
 
+    setActiveBackupSecondCopy(copies.m_old);
+    const sender = await request(app).get('/backups');
+    setActiveBackupSecondCopy(copies.m_near);
+    expect(sender.body.secondCopy.unpushed).toEqual({ repositories: 1, copied: 0, leftOut: 1, reasons: { 'not readable': 1 } });
     const listed = await request(app).get('/backups');
     expect(listed.status).toBe(200);
     expect(listed.body.secondCopy.held).toEqual([{ from: 'm_old', id, bytes: expect.any(Number) }]);
