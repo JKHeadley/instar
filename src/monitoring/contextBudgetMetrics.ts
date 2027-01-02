@@ -395,6 +395,13 @@ function* contextBudgetMetricsSteps(deps: ContextBudgetMetricsDeps, q: ContextBu
 
   yield;
   const spendDays: LayerSpendDay[] = deps.layers.spend.byDay(Math.max(1, Math.ceil(sinceHours / 24)));
+  const tickerStatus = deps.layers.ticker?.()?.status() ?? null;
+  const spendLastNoteAt = deps.layers.spend.lastNoteAt?.() ?? null;
+  const tickerLastNoteAt = tickerStatus?.lastNoteAt ?? null;
+  const lastNoteAt = spendLastNoteAt !== null && tickerLastNoteAt !== null
+    ? Math.max(spendLastNoteAt, tickerLastNoteAt)
+    : (tickerLastNoteAt ?? spendLastNoteAt);
+  const silentSince = tickerStatus?.silentSince ?? null;
   return {
     generatedAt: now,
     window: { sinceHours, sinceMs },
@@ -413,6 +420,8 @@ function* contextBudgetMetricsSteps(deps: ContextBudgetMetricsDeps, q: ContextBu
       componentInputTokens24h: budget.componentInputTokens24h,
       componentShare: budget.limits.componentDailyInputTokens > 0 ? +(budget.componentInputTokens24h / budget.limits.componentDailyInputTokens).toFixed(4) : null,
       deferred: budget.deferred,
+      lastNoteAt,
+      silentSince,
       inMemorySinceBoot: true,
       processStartedAt: Math.round(Date.now() - process.uptime() * 1000),
       basis: 'estimated input tokens reserved by the layer brakes (§6.4), held in memory: a rolling 24 h since this process started; provider-reported tokens, persisted, are in extractorByDay',
