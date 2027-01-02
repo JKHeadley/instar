@@ -9,6 +9,13 @@ export function checkedCardAppLink(data, cardId) {
   return `https://instar.sh/a#v=1&i=${match[1]}&t=card&r=${cardId}`;
 }
 
+export function checkedNeedAppLink(data, linkRef) {
+  if (typeof linkRef !== 'string' || typeof data?.url !== 'string') return null;
+  const match = /^https:\/\/instar\.sh\/a#v=1&i=([0-9a-f]{64})&t=needs&r=([0-9a-f]{32})$/.exec(data.url);
+  if (!match || match[2] !== linkRef) return null;
+  return 'https://instar.sh/a#v=1&i=' + match[1] + '&t=needs&r=' + match[2];
+}
+
 export function cardAppLinkControl(cardId, send) {
   const status = el('p', { class: 'need-sub', role: 'status' });
   const box = el('div', { class: 'work-app-link' });

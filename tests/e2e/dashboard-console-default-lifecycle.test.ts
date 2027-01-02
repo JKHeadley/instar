@@ -42,6 +42,14 @@ describe('Dashboard front door + pairing code page E2E (feature is alive)', () =
     SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/e2e/dashboard-console-default-lifecycle.test.ts' });
   });
 
+  it('loads the single-request route and link helper in the running console', async () => {
+    const app = server.getApp();
+    for (const [name, symbol] of [['console.js', 'renderNeedRequest'], ['need-request.js', 'readRequest'], ['needs-link.js', 'needsHref']]) {
+      const response = await request(app).get('/dashboard/console/' + name).expect(200);
+      expect(response.text).toContain(symbol);
+    }
+  });
+
   it('opens the dashboard at the agent address without opening protected routes', async () => {
     const app = server.getApp();
     for (const root of ['/', '/?tab=files&next=https://example.invalid']) {
