@@ -25,6 +25,8 @@ And three buttons on the phone:
 
 An opened project also says what its conversation last worked on, with the time. The agent already writes such a summary each time a stretch of work ends; the page shows the newest one if it is less than three hours old. It is the agent's own note, not a promise and not proof that something is finished.
 
+Open a project on the Work dashboard to see what held it up. A project can still say Moving when its last restart was put off. If the agent cannot check the reason, it says so. Opening the row does not restart the project.
+
 ## The safeguards
 
 - Pause and Mark checked are Justin's own decisions, so only his phone's Face ID can make them. The agent cannot do it for him, and the dashboard PIN cannot either (any session can read the PIN, so it does not prove Justin pressed anything).

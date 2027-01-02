@@ -11,7 +11,9 @@
 import { cardConversationKey } from '../core/WorkCardStore.js';
 import { stepWords } from '../../dashboard/console/project-step.js';
 import { nextStep, readableMilestones } from './projectMomentumWatch.js';
-import { createListReads } from './projectListMomentum.js';
+import { openEpisode, latestWake } from '../core/MomentumCaptureService.js';
+import type { MomentumUnionEntry } from '../core/ProjectMomentumFold.js';
+import { createListReads, readListMomentum } from './projectListMomentum.js';
 export { readListMomentum } from './projectListMomentum.js';
 import { Cron } from 'croner';
 import { createHash } from 'node:crypto';
@@ -86,6 +88,7 @@ export interface ProjectRow {
   stateSince: string | null;
   /** s12 §1: the Momentum wait facet behind a `moving` state ("all steps waiting"), or null. Never progress. */
   waitFacet: ProjectWaitFacet | null;
+  stopCause?: string;
   chatNeedsOwner?: boolean;
   /** Project progress still supplies Waiting. Working comes from the session's last activity. */
   chatActivity?: 'working' | 'waiting' | null;
@@ -127,7 +130,7 @@ const onlyMetrics = (list: unknown[]) => list.filter((a) => (a as { appRef?: unk
 export const UNTRACKED_WHY = "This status uses the last message and the last work in the conversation. It doesn't confirm that work was completed.";
 export const UNTRACKED_UNKNOWN_WORDS = "Couldn't check: the last message in its conversation is not known here";
 /** The registry's active topics with the name to show (null: none known), the recorded purpose, and what could not be read, in words. */
-export interface RegistryTopics { topics: Array<{ conversationKey: string; name?: string | null; title: string | null; goal?: string; lastMessageAt?: string | null; paused?: { at: string | null } }>; couldNotCheck: string[];
+export interface RegistryTopics { projectsAsOf?: number; topics: Array<{ conversationKey: string; name?: string | null; title: string | null; goal?: string; lastMessageAt?: string | null; paused?: { at: string | null } }>; couldNotCheck: string[];
   /** Conversations that go on under another project: conversation key → that project's key (`continuedTopics`). */
   partOf?: ReadonlyMap<string, string>;
   workLinks?: ReadonlyMap<string, { topic: number } | { job: string }> }
@@ -145,6 +148,7 @@ interface WorkLinks {
 }
 
 export interface ProjectsAnswer {
+  projectsAsOf?: number;
   schemaVersion: number; viewer: { role: NeedsViewerRole };
   projects: Array<ProjectRow | UntrackedProjectRow>; notInProject: ProjectCard[];
   sources: Array<{ id: 'chiefOfStaff' | 'workBoard'; label: string; state: 'ok' | 'off' | 'failed'; detail?: string }>;
@@ -653,7 +657,56 @@ export function lastWorkOf(work: ReturnType<typeof newestWork>, now: number): { 
   return { text, at: new Date(work.at).toISOString() };
 }
 
+// Only the resolved row can establish a pause. A wake describes an attempt, never a verdict.
+export function projectStopCause(
+  p: UntrackedProjectRow, r: CosProjectRow | undefined, ctx: ProjectsContext,
+  records: () => readonly MomentumUnionEntry[] | undefined = () => undefined, offline = false, asOf?: number,
+): string | undefined {
+  if (r && r.conversationKey !== p.key) return;
+  const still = p.state === 'quiet' || p.state === 'stalled';
+  if (p.state === 'done' || p.state === 'claims-done') return;
+  if (asOf !== undefined) {
+    const when = new Date(asOf).toLocaleString('en-US', { timeZone: ctx.timeZone });
+    const past = p.state === 'paused' ? 'This project was paused.' : still ? 'I couldn’t check the reason.' : null;
+    return past ? `Last known (${when}). ${past}` : undefined;
+  }
+  if (!still && p.state !== 'moving' && p.state !== 'unknown') return;
+  const progress = Math.max(0, ...[r?.lastProgressAt, r?.lastEvidenceChangeAt, p.lastWork?.at, ctx.restartedOn?.[p.key]]
+    .map(at => Date.parse(at ?? '') || 0));
+  const check = Date.parse(r?.lastCheckAt ?? '');
+  const current = check >= progress && check <= ctx.now;
+  // Leave the existing reason and the recorded wait words in place.
+  const report = r?.lastReport;
+  const reported = report?.note.trim() && Date.parse(report.at) === check;
+  if (current && (p.waitFacet || (p.state === 'unknown' && p.why && (!report || reported)) ||
+      (reported && (r?.lastCheckUnreadable || (still && report?.verdict === 'stalled'))))) return;
+  const agent = r?.agentWait;
+  const open = agent ? p.done.items.filter(stillOpen) : [];
+  if (agent && r && projectState(r) === 'moving') return;
+  const until = agent && open.length === 1 && open[0].id === agent.itemId && open[0].kind === 'owner-judged'
+    ? Date.parse(agent.until) : NaN;
+  if (until > ctx.now) {
+    const day = new Date(until).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: ctx.timeZone });
+    return `Waiting on us until ${day}.`;
+  }
+  if (still && offline && !p.workElsewhere) return 'I can’t reach the computer running this project.';
+  if (p.state !== 'moving' && r?.lastCheckUnreadable && current)
+    return 'I couldn’t read the evidence for the last check.';
+  const entries = records();
+  if (!entries) return still ? 'I couldn’t check the reason.' : undefined;
+  const episode = openEpisode(entries, p.key);
+  const wake = episode && latestWake(entries, p.key, episode.episodeKey);
+  if (episode && episode.conversationKey === p.key && wake?.conversationKey === p.key && wake.state === 'declined' &&
+      typeof wake.reason === 'string' && wake.reason.length > 0 && typeof wake.refusedAt === 'number' && wake.refusedAt >= episode.lastTurnEndMs &&
+      wake.refusedAt >= progress && wake.refusedAt <= ctx.now)
+    return wake.reason === 'next-action-not-allowed' ? 'The automatic restart was deferred.' : 'The last request to resume work was declined.';
+  return still && !p.workElsewhere ? 'No reason recorded.' : undefined;
+}
+
 export interface ProjectsDeps extends WorkLinks {
+  momentum?: (() => import('../core/ProjectMomentumUnion.js').MomentumUnionRead) | null;
+  sessionOwner?: (key: string) => Pick<import('../core/SessionOwnership.js').SessionOwnershipRecord, 'sessionKey' | 'ownershipEpoch' | 'ownerMachineId' | 'status'> | null | undefined;
+  capacity?: (id: string) => { machineId: string; online: boolean; routerReceivedAt?: string; liveness?: { state: string } } | null | undefined;
   milestones?: () => Promise<unknown>;
   inboxOwner?: (req: Request) => boolean;
   verifiedClosings?: import('../core/ChiefOfStaffLoop.js').ChiefOfStaffLoop['verifiedClosings'];
@@ -803,10 +856,31 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
       try { registry = deps.registryTopics?.(); } catch { registry = { topics: [], couldNotCheck: [REGISTRY_UNREAD] }; } // @silent-fallback-ok — named in couldNotCheck, never shown as no projects
       const board = readBoard(deps, req);
       const decisions: Decisions = { waiting: new Map(), complete: false };
-      const composed = composeProjects(cos, board, ctxNow(), registry, decisions);
+      const ctx = ctxNow();
+      const composed = composeProjects(cos, board, ctx, registry, decisions);
+      if (registry?.projectsAsOf && composed.projects.length) composed.projectsAsOf = registry.projectsAsOf;
+      const reads = createListReads();
+      const trackedByKey = new Map((Array.isArray(cos) ? cos : []).map(r => [r.conversationKey, r]));
+      let index: Map<string, MomentumUnionEntry[]> | undefined;
+      let reader = deps.momentum;
+      const records = (key: string) => {
+        if (reader) {
+          const read = reader;
+          reader = null; // A failed read must not retry on every row.
+          const snapshot = reads.run(() => readListMomentum(read));
+          if (snapshot.complete) {
+            const visible = new Map<string, MomentumUnionEntry[]>(composed.projects.map(p => [p.key, []]));
+            for (const e of snapshot.entries) {
+              const { conversationKey: k, recordType } = e.data;
+              if (typeof k === 'string' && (recordType === 'stop-record' || recordType === 'wake-intent')) visible.get(k)?.push(e);
+            }
+            index = visible;
+          }
+        }
+        return index?.get(key);
+      };
       const appsFor = deps.appsFor;
       if (appsFor) {
-        const reads = createListReads();
         for (const p of composed.projects) {
           const tracked = 'actions' in p;
           if (!tracked && p.state === 'paused') continue;
@@ -832,6 +906,25 @@ export function mountProjectsRoutes(router: Router, deps: ProjectsDeps): { inval
           const work = lastWorkOf(workOf(p.key), now());
           if (work) p.lastWork = work;
         } catch { /* @silent-fallback-ok — the line is extra; a failed read leaves the row without it */ }
+      }
+      for (const p of composed.projects) {
+        const topic = /^telegram:(\d+)$/.exec(p.key);
+        try {
+          const r = trackedByKey.get(p.key);
+          const asOf = registry?.projectsAsOf;
+          const copied = !r || (p.state === 'paused' && !p.paused);
+          // read() returns the single effective epoch for this key, including transfers and releases.
+          const allowed = !topic || deps.mayNameTopic?.(Number(topic[1])) !== false;
+          const owner = allowed && topic && (p.state === 'quiet' || p.state === 'stalled') ? deps.sessionOwner?.(topic[1]) : null;
+          const cap = owner?.status === 'active' && owner.sessionKey === topic?.[1] && owner.ownershipEpoch > 0
+            ? deps.capacity?.(owner.ownerMachineId) : null;
+          const offline = cap?.online === false && cap.machineId === owner?.ownerMachineId &&
+            (!cap.liveness || cap.liveness.state === 'unreachable') && Date.parse(cap.routerReceivedAt ?? '') <= ctx.now;
+          const cause = projectStopCause(p, allowed ? r : undefined, ctx, allowed ? () => records(p.key) : undefined, offline, copied ? asOf : undefined);
+          if (cause) p.stopCause = cause;
+        } catch { // @silent-fallback-ok: keep the verdict when supporting details are unreadable
+          if (p.state === 'quiet' || p.state === 'stalled') p.stopCause = 'I couldn’t check the reason.';
+        }
       }
       last = { at: now(), decisions, blocked: blockedProjects(board), answer: composed };
     }

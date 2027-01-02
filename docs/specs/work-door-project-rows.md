@@ -52,6 +52,7 @@ Every field below is additive on `ProjectRow`; no existing field changes meaning
 
 ```
 latestReport: { text: string, at: ISO, confirmed: boolean } | null   // §3.1.1
+stopCause?: string  // optional explanation above the facts in the expanded row
 lastWork?: { text: string, at: ISO }   // tracked or not: the newest finished summary of the conversation (context-budget-layered-summaries), at most 200 characters, never older than three hours, never for a paused or finished project, nor for a conversation that is not the owner's alone
 waitingOnYou: { why: string, items: string[] } | null                // only when state is 'waiting-on-you' (§3.1.2)
 checks: { last: ISO | null, next: ISO | null, nextWords: string | null, here: boolean, requested: { eligibleAt: ISO } | null }
@@ -80,6 +81,10 @@ actions: {
 **3.1.6 `actions`.** From the same fold the action routes use. `checkNow.allowed` is false with words when paused ("It is paused.") or done ("It is finished."); `notBefore` is the time from which a tap runs at once instead of being queued (null when it runs at once now, and null when `checks.here` is false: on a machine that does not run checks every tap is queued). `pause` is `resume` when paused, `pause` when open, `null` when done. `finish.allowed` is true only when every automatic item's last result is a pass (true when the project has none), every `owner-judged` item that can be checked on its own is checked by the owner, and it is open (the read uses the last check's automatic results; the Finish route uses the same `finishTarget` test for the owner's checks and the binding, and re-gathers the automatic results at the tap, so a stale pass in the read can never close anything); otherwise `why` names what is missing ("<n> item(s) still need your check." / "Not every automatic check passes yet.").
 
 The read stays owner-only (spec work-front-doors §4.4); a member's or guest's phone still gets the empty answer. The 10-second read cache is dropped after every write in §3.2–3.5, so the answer a route returns is fresh.
+
+The owner can open a row to see an explanation before the project facts. A current pause keeps its existing wording. A copied pause shows when it was recorded and uses the past tense. A wait date says when the question returns to the owner. A project can still say Moving when the latest automatic restart was deferred. Only a recorded decline in the current interruption can supply that explanation.
+
+The destination gives another project or the time of the last successful review. It never identifies another computer. An unreachable computer can be a separate explanation when there is no destination. With no explanation or destination, a complete read for a quiet or stalled project gives “No reason recorded.” An incomplete or unavailable journal gives “I couldn’t check the reason.” Opening the row changes no state or retry rule.
 
 ### 3.2 Ask for an update (no Face ID)
 

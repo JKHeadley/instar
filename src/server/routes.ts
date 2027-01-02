@@ -2022,6 +2022,7 @@ export interface RouteContext {
   /** Integrated-Being LedgerSessionRegistry (v2). Null when v2Enabled=false. */
   ledgerSessionRegistry: import('../core/LedgerSessionRegistry.js').LedgerSessionRegistry | null;
   /** Initiative tracker — persisted record of multi-phase long-running work. */
+  projectCopy?: import('./projectListCopy.js').ProjectListCopy;
   initiativeTracker: import('../core/InitiativeTracker.js').InitiativeTracker | null;
   /** Project-scope round runner (Phase 1b PR 3). Single chokepoint for
    *  /advance, /halt, /ack, /accept-partial. Null when initiativeTracker
@@ -3803,7 +3804,7 @@ export function createRoutes(ctx: RouteContext): Router {
       const now = Date.now();
       if (!workBoardProjectTitles || now - workBoardProjectTitles.at > 30_000) {
         let rows: Array<{ conversationKey: string; title: string | null }> = [];
-        try { rows = [...readRegistryTopics(registryTopicSources()).topics, ...(ctx.chiefOfStaffLoop?.projectsOverview() ?? [])]; } catch { /* @silent-fallback-ok: no name is shown, the card keeps its project link */ }
+        try { rows = [...readRegistryTopics(shownTopicSources().sources).topics, ...(ctx.chiefOfStaffLoop?.projectsOverview() ?? [])]; } catch { /* @silent-fallback-ok: no name is shown, the card keeps its project link */ }
         workBoardProjectTitles = { at: now, titles: new Map(rows.flatMap((r) => (r.title ? [[r.conversationKey, r.title] as const] : []))) };
       }
       return workBoardProjectTitles.titles.get(projectKey) ?? null;
@@ -3909,7 +3910,15 @@ export function createRoutes(ctx: RouteContext): Router {
       closedProjects: () => ctx.chiefOfStaffLoop?.closedProjectTimes() ?? new Map<string, number>(),
     };
   };
+  /** What the person is shown: the kept copy of the home's records while there is one, else this machine's own. */
+  const shownTopicSources = () => {
+    const copy = ctx.projectCopy?.display();
+    return { copy, sources: { ...registryTopicSources(), ...(copy ? { tracker: copy, otherMachine: () => false } : {}) } };
+  };
   const _projectsRoute = mountProjectsRoutes(router, {
+    momentum: ctx.projectMomentumUnion,
+    sessionOwner: key => ctx.sessionOwnershipRegistry?.read(key),
+    capacity: id => ctx.machinePoolRegistry?.getCapacity(id),
     milestones: () => readSharedMilestones(ctx.config.stateDir),
     reviewJobs: ctx.scheduler,
     reviewRunning: (slug, runId, sessionId) => !!ctx.scheduler?.getActiveScriptRunIds().includes(runId)
@@ -3923,14 +3932,19 @@ export function createRoutes(ctx: RouteContext): Router {
       return ctx.chiefOfStaffLoop.projectsOverview() ?? 'failed';
     },
     // Topics with an active project in the registry and no Chief of Staff tracking; reading them starts none.
-    registryTopics: () => readRegistryTopics({
-      ...registryTopicSources(),
+    registryTopics: () => {
+      const { copy, sources } = shownTopicSources();
+      const records = readRegistryTopics({
+      ...sources,
       // This computer's log is the whole conversation only while no other computer serves it.
       lastMessageAt: (id) => {
         const owner = ctx.sessionOwnershipRegistry?.ownerOf(String(id)) ?? null;
         return owner === null || owner === ctx.meshSelfId ? ctx.telegram?.latestTopicEntries([id]).get(id)?.timestamp ?? null : null;
       },
-    }),
+      });
+      if (copy && records.topics.length && Date.now() - copy.at > 86_400_000) records.projectsAsOf = copy.at;
+      return records;
+    },
     // What each conversation last worked on, and what it is on now.
     newestSummary: oncePerTurn((id: number) => { const store = ownersLayers(id); return store && newestClosedChunk(store, String(id)); }),
     currentWork: oncePerTurn((id: number) => ownersLayers(id)?.read(String(id), 'h1', 'current') ?? null),
@@ -29533,6 +29547,24 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // ── Initiatives (multi-phase long-running work tracker) ─────────
 
   const initiativeIdRe = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+  // Gate only writes to copied projects and creation of projects. Local tasks and reads stay local.
+  router.use(['/initiatives', '/projects'], (req, res, next) => {
+    if (!ctx.projectCopy || !['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method)) return next();
+    if (!bearerMatches(req, ctx.config.authToken) && res.locals.dashboardScopedSession !== true) return next();
+    const root = req.path === '/';
+    const creating = root && req.method === 'POST' && (req.baseUrl.toLowerCase().endsWith('/projects') || req.body?.kind === 'project');
+    if (root && !creating) return next();
+    if (req.path === '/validate' && req.method === 'POST') return next();
+    let id = null as string | null;
+    if (!root) {
+      try { id = decodeURIComponent(req.path.split('/')[1]); }
+      catch { /* @silent-fallback-ok: the original route handles malformed paths */ return next(); }
+    }
+    const refusal = ctx.projectCopy.display()?.refusal(id, res.locals.dashboardScopedSession === true);
+    if (!refusal) return next();
+    res.status(409).json(refusal);
+  });
 
   router.get('/initiatives', (req, res) => {
     if (!ctx.initiativeTracker) {

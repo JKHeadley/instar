@@ -39,6 +39,7 @@ const BLOCKED_FILES = new Set(['config.json', 'secrets', 'machine']);
 // defense against that failure mode. Any entry under one of these prefixes is
 // skipped during snapshot creation regardless of config source.
 const BLOCKED_PATH_PREFIXES = new Set([
+  'state/chat-copies/', '.instar/state/chat-copies/',
   'logs/studio-serving-trace',
   '.instar/logs/studio-serving-trace',
   ...ORIGIN_LOCAL_BACKUP_PREFIXES,

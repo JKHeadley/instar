@@ -207,6 +207,21 @@ describe('the section', () => {
     expect(rows.slice(3).map((r) => r[0]).sort()).toEqual(['telegram:1', 'telegram:2']);
     expect(new Set(rows.map((r) => r[1])).size).toBe(4);
   });
+  it('adds one line before the facts without losing the pause date or quote or changing the summary', async () => {
+    const { projectsSection } = await import(path.join(CONSOLE, 'projects.js'));
+    const at = new Date(T0).toISOString();
+    const pause = row({ pausedBy: { who: 'owner', at, quote: 'Garden notes', messageRef: 'instar-app:tap' } });
+    const paused = projectsSection(composeProjects([pause], null, ctxNow)).querySelector('.project-body');
+    const day = new Date(T0).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    expect(paused.textContent).toContain('You paused it on ' + day + ' in the Instar app: "Garden notes"');
+    const data = composeProjects([row({ lastVerdict: 'moving', lastReport: null })], null, ctxNow);
+    const folded = projectsSection(data).querySelector('.project-row summary').textContent;
+    data.projects[0].stopCause = 'The last request to resume work was declined.';
+    const project = projectsSection(data).querySelector('.project-row');
+    expect(project.querySelector('summary').textContent).toBe(folded);
+    expect(project.querySelector('.project-body > .need-sub:first-child')?.textContent).toBe(data.projects[0].stopCause);
+    expect(project.querySelector('.project-body > :nth-child(2)').classList.contains('project-facts')).toBe(true);
+  });
   it('every state has its own sign: a project that only says it is done never carries the sign of a finished one', async () => {
     const { projectsSection } = await import(path.join(CONSOLE, 'projects.js'));
     const states = ['waiting-on-you', 'stopped-retrying', 'stalled', 'drifting', 'claims-done', 'moving', 'quiet', 'unknown', 'paused', 'done'];

@@ -33,6 +33,7 @@ import { topicsKeptOpen } from './quietAgentChats.js';
 import { isOpenAttentionStatus } from '../core/AttentionLifecycle.js';
 import { machinesWithoutPlacements, ownerChoices, ownerPlacedInTree } from './chatPlacementServer.js';
 import { ChatMovePlaces } from './chatMovePlaces.js';
+import { ProjectListCopy } from './projectListCopy.js';
 import { readRegistryTopics } from './workProjectsRoutes.js';
 import { createPairingOutcomeNotice } from './pairingOutcomeNotice.js';
 import {GraphSourceInventoryBinding} from './GraphSourceInventoryBinding.js';
@@ -1104,6 +1105,7 @@ export class AgentServer {
   private desktopSetupTarget: DesktopSetupTarget | null = null;
   private poolLink?: import('./routes.js').RouteContext['poolLink'];
   private poolPollCache?: import('./PoolPollCache.js').PoolPollCache | null;
+  private readonly projectCopy: ProjectListCopy;
   private meshSelfId?: string;
   /** sibling-machine-reach: stops the holdings cache's refresh timers on shutdown. */
   private siblingHoldingsStop: (() => void) | null = null;
@@ -7255,7 +7257,15 @@ export class AgentServer {
     expireReports();
     this.performanceExpiry = setInterval(expireReports, 3600000);
     this.performanceExpiry.unref();
+    this.projectCopy = new ProjectListCopy({
+      stateDir: options.config.stateDir, home: options.config.projects?.home, self: options.meshSelfId,
+      coordinator: options.coordinator, read: options.meshSignedRead,
+    });
+    this.projectCopy.start();
+    const displayTracker = () => this.projectCopy.display() ?? options.initiativeTracker ?? null;
     const routeCtx: import('./routes.js').RouteContext = {
+      // The home draws from its own records and keeps its short cache.
+      projectCopy: options.config.projects?.home && options.config.projects.home !== options.meshSelfId ? this.projectCopy : undefined,
       needsChiefOfStaffHeaders: (origin) => ({ [needsOriginHeader]: needsOriginTokens[origin] }),
       currentPolling: options.currentPolling,
       requestStartSnapshot: () => ({ timeOriginMs: performance.timeOrigin, entries: requestStarts.toArray() }),
@@ -8908,7 +8918,7 @@ export class AgentServer {
         // The projects the Work page takes from the project records, paused ones too, for the row's project.
         recordedProjects: () => {
           const chief = this.state.get<number>('chief-of-staff-topic');
-          const records = readRegistryTopics({ tracker: options.initiativeTracker ?? null, topicName: () => null, otherMachine: () => false,
+          const records = readRegistryTopics({ tracker: displayTracker(), topicName: () => null, otherMachine: () => false,
             chiefOfStaffTopicId: typeof chief === 'number' ? chief : null,
             closedProjects: () => options.chiefOfStaffLoop?.closedProjectTimes?.() ?? new Map() });
           return records.couldNotCheck.length ? null : { keys: new Set(records.topics.map(row => row.conversationKey)), partOf: records.partOf ?? new Map() };
@@ -8944,7 +8954,7 @@ export class AgentServer {
               if (!Number.isSafeInteger(item?.topicId)) return null;
               reserved.add(item.topicId);
             }
-            const registry = readRegistryTopics({ tracker: options.initiativeTracker ?? null,
+            const registry = readRegistryTopics({ tracker: displayTracker(),
               topicName: () => null, otherMachine: () => false,
               chiefOfStaffTopicId: typeof chief === 'number' ? chief : null, closedProjects: () => new Map() });
             if (registry.couldNotCheck.length) return null;
@@ -9344,7 +9354,7 @@ export class AgentServer {
     // The projects registry places a project's own Telegram topic in the tree (read-only; no Chief of Staff tracking).
     // A project the Chief of Staff has closed stays out, also while its registry record still says active.
     const graphRegistryProjects = () => {
-      const rows = options.initiativeTracker?.list({ kind: 'project' }) ?? [];
+      const rows = displayTracker()?.list({ kind: 'project' }) ?? [];
       return rows.filter(openAfterClosing(rows, options.chiefOfStaffLoop?.closedProjects?.() ?? new Map()));
     };
     // Membership takes the registry keys from the same project list the tree places (one registry read a response).
@@ -11619,6 +11629,7 @@ export class AgentServer {
 
   async stop(): Promise<void> {
     this.routeContext?.commitmentReplicaStore?.stop();
+    this.projectCopy?.stop();
     try { this.authCallerRecord?.stop(); } catch { /* @silent-fallback-ok: a last flush never blocks shutdown */ }
     clearInterval(this.performanceExpiry);
     this.routeStartRecord?.close();

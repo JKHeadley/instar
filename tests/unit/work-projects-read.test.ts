@@ -14,6 +14,142 @@ const proj = (over: Partial<CosProjectRow> = {}): CosProjectRow => ({
 });
 const board = (cards: Array<Record<string, unknown>>, lane = 'waiting-on-you') => ({ status: 200, body: { lanes: [{ lane, cards }, { lane: 'archived', cards: [{ id: 'wc_arch', title: 'old', projectKey: 'telegram:107' }] }] } });
 
+describe('the explanation on an open project row', () => {
+  const now = Date.parse('2032-02-11T12:00:00Z');
+  const at = new Date(now - 1000).toISOString();
+  const ctx = { here: true, tickMs: 1, now, timeZone: 'UTC' };
+  const conversationKey = 'telegram:42';
+  const project = (fields: Partial<CosProjectRow> = {}) => proj({ conversationKey, lastVerdict: 'stalled', lastCheckAt: at, ...fields });
+  const row = (r: CosProjectRow) => composeProjects([r], null, ctx).projects[0];
+  const record = (recordType: string, body: object, logical = 1, writerRole = 'server') => ({
+    origin: 'garden', data: { conversationKey, recordType, writerRole, body: { conversationKey, ...body }, hlc: { physical: now, logical, node: 'garden' } },
+  });
+  const episode = record('stop-record', { episodeKey: 'pots', lastTurnEndMs: now - 800, closedAtMs: null });
+  const wake = (state: string, attempt = 1, episodeKey = 'pots') => record('wake-intent', {
+    id: 'try' + attempt, episodeKey, attempt, state, reason: 'capacity', refusedAt: now - 500,
+  }, attempt);
+  it('keeps an unattributed pause ahead of an offline computer and dates a copied pause in the past', () => {
+    const p = composeProjects(null, null, ctx, { topics: [{ conversationKey, title: 'Planters', paused: { at } }], couldNotCheck: [] }).projects[0];
+    expect(p.stateWords).toMatch(/^Paused since /);
+    expect(work.projectStopCause(p, undefined, ctx, undefined, true)).toBeUndefined();
+    expect(work.projectStopCause(p, undefined, ctx, undefined, true, now - 5000)).toMatch(/^Last known .*This project was paused\.$/);
+  });
+  it('dates only the last outstanding agent item and never borrows the next check date', () => {
+    const owner = project({ lastVerdict: 'waiting-on-user' });
+    expect(work.projectStopCause(row(owner), owner, ctx)).toBeUndefined();
+    const r = project({ lastVerdict: 'moving', agentWait: { itemId: 'pot', until: '2032-02-14T02:00:00Z', reason: 'Paint must dry.' },
+      nextCheckAt: at, doneDefinition: [{ id: 'pot', kind: 'judgment', text: 'Inspect glaze' }], doneItems: {} });
+    const local = { ...ctx, timeZone: 'America/Los_Angeles' };
+    const moving = composeProjects([r], null, local).projects[0];
+    expect(moving.stateWords).toBe('Waiting on us until Feb 13: Paint must dry.');
+    expect(work.projectStopCause(moving, r, local)).toBeUndefined();
+    r.lastVerdict = 'stalled';
+    expect(work.projectStopCause(row(r), r, local)).toBe('Waiting on us until February 13.');
+    r.doneDefinition.push({ id: 'tray', kind: 'deterministic', text: 'Choose tray' });
+    expect(work.projectStopCause(row(r), r, ctx, () => [])).toBe('No reason recorded.');
+  });
+  it('keeps current wait words and report reasons without hiding a later decline behind old news', () => {
+    for (const lastWaitFacet of ['all-held', 'fix-in-progress', 'owner'] as const) {
+      const r = project({ lastVerdict: 'moving', lastWaitFacet });
+      expect(row(r).stateWords).toBe(WAIT_FACET_WORDS[lastWaitFacet]);
+      expect(work.projectStopCause(row(r), r, ctx, () => [episode, wake('declined')])).toBeUndefined();
+    }
+    const generic = composeProjects(null, null, ctx, { topics: [{ conversationKey, title: 'Planters', lastMessageAt: at }], couldNotCheck: [] }).projects[0];
+    expect(generic.why).toBe(UNTRACKED_WHY);
+    expect(work.projectStopCause(generic, undefined, ctx, () => [episode, wake('declined')])).toBe('The last request to resume work was declined.');
+    const r = project({ lastReport: { at, verdict: 'stalled', note: 'The kiln needs repair.' } });
+    expect(work.projectStopCause(row(r), r, ctx)).toBeUndefined();
+    r.lastReport!.at = new Date(now - 5000).toISOString();
+    expect(work.projectStopCause(row(r), r, ctx, () => [episode, wake('declined')])).toBe('The last request to resume work was declined.');
+  });
+  it('requires a recorded failed check that has not been superseded by progress', () => {
+    const r = project({ lastCheckUnreadable: true });
+    expect(work.projectStopCause(row(r), r, ctx, () => [episode, wake('declined')])).toBe('I couldn’t read the evidence for the last check.');
+    r.lastProgressAt = new Date(now).toISOString();
+    expect(work.projectStopCause(row(r), r, ctx, () => [])).toBe('No reason recorded.');
+  });
+  it('only describes the latest server decline in the open episode and never changes Moving', () => {
+    const r = project({ lastVerdict: 'moving' });
+    const p = row(r);
+    const declined = wake('declined');
+    expect(work.projectStopCause(p, r, ctx, () => [episode, declined])).toBe('The last request to resume work was declined.');
+    expect(p.state).toBe('moving');
+    for (const state of ['sent', 'uncertain', 'minted', 'refused'])
+      expect(work.projectStopCause(p, r, ctx, () => [episode, declined, wake(state, 2)])).toBeUndefined();
+    for (const entries of [[], [episode, wake('declined', 1, 'older')], [episode, { ...declined, data: { ...declined.data, writerRole: 'project-session' } }],
+      [episode, declined, record('stop-record', { episodeKey: 'pots', closedAtMs: now }, 4)]])
+      expect(work.projectStopCause(p, r, ctx, () => entries)).toBeUndefined();
+    expect(work.projectStopCause(p, { ...r, lastProgressAt: new Date(now).toISOString() }, ctx, () => [episode, declined])).toBeUndefined();
+    expect(work.projectStopCause({ ...p, state: 'done' }, r, ctx, () => [episode, declined])).toBeUndefined();
+  });
+  it('reads once for unresolved rows and never for excluded or already explained rows', async () => {
+    const app = express(), router = express.Router();
+    app.use((req, _res, next) => {
+      if (req.get('x-member')) Object.assign(req, { instarDevicePerson: { ok: true, role: 'team', tier: 'member', userId: 'visitor' } });
+      next();
+    });
+    app.use(router);
+    let calls = 0, allowed = false, complete = false, resolved = false;
+    let throws = false, empty = false;
+    const momentum = () => {
+      calls++;
+      if (throws) throw new Error('Unreadable');
+      return { complete, entries: empty ? [] : [episode, wake('declined')] };
+    };
+    const route = mountProjectsRoutes(router, {
+      now: () => now, bearerOk: req => !req.get('x-member'), boardFor: () => null, mayNameTopic: () => allowed,
+      projects: () => [project({ lastCheckUnreadable: resolved }), project({ conversationKey: 'telegram:43',
+        lastVerdict: resolved ? 'waiting-on-user' : 'moving' })],
+      momentum, appsFor: () => { if (complete || throws) work.readListMomentum(momentum); return null; },
+    });
+    const read = async () => {
+      route.invalidate();
+      return (await request(app).get('/work/projects').expect(200)).body.projects;
+    };
+    expect((await read())[0].stopCause).toBe('I couldn’t check the reason.');
+    allowed = true;
+    resolved = true;
+    await read();
+    expect(calls).toBe(0);
+    resolved = false;
+    route.invalidate();
+    const member = await request(app).get('/mobile/work/projects').set('x-member', '1').expect(200);
+    expect(member.body.projects).toEqual([]);
+    expect(calls).toBe(0);
+    expect((await read())[0].stopCause).toBe('I couldn’t check the reason.');
+    expect(calls).toBe(1);
+    throws = true;
+    expect((await read())[0].stopCause).toBe('I couldn’t check the reason.');
+    expect(calls).toBe(2);
+    throws = false;
+    complete = true;
+    empty = true;
+    expect((await read())[0].stopCause).toBe('No reason recorded.');
+    expect(calls).toBe(3);
+    empty = false;
+    const rows = await read();
+    expect(calls).toBe(4);
+    expect(rows[0].stopCause).toBe('The last request to resume work was declined.');
+    expect(rows[1].stopCause).toBeUndefined();
+  });
+  it('requires the active owner and its observed offline capacity even when the journal cannot be read', async () => {
+    const app = express(), router = express.Router();
+    app.use(router);
+    let seen: string | undefined = at;
+    const route = mountProjectsRoutes(router, {
+      now: () => now, bearerOk: () => true, boardFor: () => null, projects: () => [project({ lastCheckUnreadable: true })],
+      momentum: () => { throw new Error('Unreadable'); },
+      sessionOwner: sessionKey => ({ sessionKey, ownershipEpoch: 2, status: 'active', ownerMachineId: 'shed' }),
+      capacity: machineId => ({ machineId, online: false, routerReceivedAt: seen }),
+    });
+    const read = async () => (await request(app).get('/work/projects').expect(200)).body.projects[0].stopCause;
+    expect(await read()).toBe('I can’t reach the computer running this project.');
+    seen = undefined;
+    route.invalidate();
+    expect(await read()).toBe('I couldn’t read the evidence for the last check.');
+  });
+});
+
 describe('progress journal for the projects list', () => {
   it('shares even an incomplete read across rows, isolates readers and drops it on invalidation', async () => {
     const app = express();

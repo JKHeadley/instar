@@ -376,6 +376,7 @@ function projectRow(p, ctx) {
   details = el('details', { class: `project-row tone-${p.tone}`, 'data-project': p.key, open: openRows.has(p.key) },
     summary,
     el('div', { class: 'project-body' },
+      p.stopCause ? el('p', { class: 'need-sub', text: p.stopCause }) : null,
       el('p', { class: 'need-sub project-facts', text: [p.stateWords, p.doneLine, p.cardsLine].filter(Boolean).join(' · ') }),
       p.workLine ? el('p', { class: 'need-sub project-last-work', text: p.workLine }) : null,
       p.stoppedLine ? el('p', { class: 'card-line', text: p.stoppedLine }) : null,
@@ -458,6 +459,10 @@ export function projectsSection(data, { openKey = null } = {}) {
   const wrap = el('section', { class: 'list-section projects-section', id: 'sec-projects' },
     el('div', { class: 'list-head' }, el('h2', { class: 'eyebrow', text: 'Projects' }), v.ok ? el('span', { class: 'list-count', text: String(v.count) }) : null));
   if (!v.ok) { wrap.append(el('p', { class: 'need-sub', text: 'The projects could not be read, so this may not be everything.' })); return wrap; }
+  if (Number.isFinite(data.projectsAsOf)) {
+    const date = new Date(data.projectsAsOf);
+    wrap.append(el('p', { class: 'need-sub', text: `Projects as of ${date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}, ${date.toLocaleDateString()}` }));
+  }
   const ctx = { reload: () => reloadSection(wrap) };
   const row = (p) => projectRow(p, ctx);
   if (v.line) wrap.append(el('p', { class: 'need-sub', role: 'status', text: v.line }));

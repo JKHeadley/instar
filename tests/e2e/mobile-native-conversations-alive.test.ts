@@ -43,7 +43,7 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/mobile-native-conversations-alive.test.ts' });
 });
 
-async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLoop?: object, live = false, peerUrl?: string) {
+async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLoop?: object, live = false, peerUrl?: string, kept?: (stateDir: string) => object) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'native-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -58,6 +58,7 @@ async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLo
     sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
     scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
     threadline: { ownerName: 'Justin' },
+    ...(kept ? { projects: { home: 'oak' } } : {}),
   } as unknown as InstarConfig;
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
@@ -72,7 +73,7 @@ async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLo
   const readMarkers = new ConversationReadMarkerStore({ stateDir });
   readMarkers.markCatchUpSettled();
   const server = new AgentServer({ config, sessionManager, telegram: telegram as never, state: new StateManager(stateDir), initiativeTracker: tracker, tunnel, workBoard: () => null, chiefOfStaffLoop: chiefOfStaffLoop as never, ...(live ? { liveConfig: new LiveConfig(stateDir), readMarkers } : {}),
-    ...(peerUrl ? { resolvePeerUrls: () => [{ machineId: 'm_second', url: peerUrl, kind: 'lan' as const }] } : {}) });
+    ...(peerUrl ? { resolvePeerUrls: () => [{ machineId: 'm_second', url: peerUrl, kind: 'lan' as const }] } : {}), ...(kept?.(stateDir) ?? {}) } as never);
   servers.push(server);
   return { server, stateDir, spawned, tracker };
 }
@@ -186,6 +187,42 @@ describe('native app conversations — production wiring', () => {
       place(404, 403);
       expect(await read()).toEqual({ 401: 'telegram:401', 402: 'telegram:401', 403: 'telegram:403', 404: 'telegram:403', [app]: 'telegram:401 telegram:401' });
     } finally { vi.restoreAllMocks(); }
+  });
+
+  it('after a takeover a chat stands under its project from the kept copy, for the owner only', async () => {
+    const topics = [401, 402].map((topicId) => ({ topicId, topicName: `Invented topic ${topicId}` }));
+    const telegram = { on: () => undefined, getAllTopicMappings: () => topics, getTopicHistory: () => [], latestTopicEntries: () => new Map(),
+      getTopicContentVersion: () => 1, humanTopicHistory: { has: () => false, remember: () => undefined }, topicHasHuman: () => false, topicWorkEvidence: () => false };
+    const parents = new Map([['telegram:402', 'telegram:401']]);
+    const time = new Date().toISOString();
+    const joinedAs = { status: 'active', role: 'standby', pairedAt: time, lastSeen: time };
+    const machines = { oak: { ...joinedAs, name: 'Oak' }, elm: { ...joinedAs, name: 'Elm' } };
+    const { server } = await boot(true, telegram, {
+      tree: () => new Map([['telegram:402', { conversationKey: 'telegram:402', parentConversationKey: 'telegram:401' }]]),
+      creationPlacementSnapshot: () => ({ version: 'v1', complete: true, parents, confirmedProjects: new Set() }), closedProjects: () => new Map(), closedProjectTimes: () => new Map(),
+    }, false, undefined, (stateDir) => ({ meshSelfId: 'elm', coordinator: { enabled: false, isLeaseObserveOnly: false,
+      managers: { identityManager: Object.assign(new MachineIdentityManager(stateDir), { loadRegistry: () => ({ version: 1, machines }) }) } },
+      meshSignedRead: async () => ({ status: 200, ok: true, result: { home: 'oak', at: Date.now(), rows: [{ id: 'orchard', kind: 'project', status: 'active', title: 'Orchard', description: 'Plant',
+        telegramTopicId: '401', links: [], createdAt: time, updatedAt: time }] } }) }));
+    const own = await request(server.getApp()).get('/mobile/conversations').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e');
+    expect(Object.fromEntries(own.body.conversations.map((row: { id: number; projectConversationKey?: string }) => [row.id, row.projectConversationKey]))).toEqual({ 401: 'telegram:401', 402: 'telegram:401' });
+    // A phone that has lost its place gets nothing of the copy.
+    const dev = makeDevice(), devices = server.mobilePairing!.devices;
+    const made = devices.createPending({ deviceName: 'e2e phone', label: null, publicKey: dev.publicKey, host: HOST });
+    if (!made.ok) throw new Error('setup');
+    const code = server.mobilePairing!.confirm.issue(made.device.id, Date.now() + 60_000);
+    const send = (method: 'GET' | 'POST', p: string, body?: unknown) => {
+      const raw = body === undefined ? undefined : Buffer.from(JSON.stringify(body)), at = String(Date.now());
+      const q = (method === 'GET' ? request(server.getApp()).get(p) : request(server.getApp()).post(p).set('Content-Type', 'application/json'))
+        .set('Host', HOST).set('X-Instar-Device', made.device.id).set('X-Instar-Device-Time', at).set('X-Instar-Device-Sig', dev.sign(canonicalString(made.device.id, HOST, method, p, at, raw)));
+      return raw ? q.send(raw.toString()) : q;
+    };
+    expect((await send('POST', '/mobile/device/confirm', { code })).body.status).toBe('active');
+    expect(JSON.stringify((await send('GET', '/mobile/conversations')).body)).toContain('"projectConversationKey":"telegram:401"');
+    expect(devices.revoke(made.device.id)).toBe(true);
+    const gone = await send('GET', '/mobile/conversations');
+    expect(gone.status).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(gone.body)).not.toMatch(/telegram:401|Orchard/);
   });
 
   it('a chat without a person\'s message stands folded in the owner\'s list; a project, a fixed chat, one in use and one not read do not', async () => {
