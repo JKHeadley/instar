@@ -45883,6 +45883,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       {
         pickupOnly: !telegram && !dryRun,
         pickup: start ? {
+          handOff: makeHandOffPromise<string>({
+            getSessionForTopic: key => target(key)?.session() ?? null,
+            isSessionAlive: session => ctx.sessionManager.isSessionAlive(session),
+            injectObserved: (session, text) => ctx.sessionManager.injectPasteNotificationObserved(session, text),
+          }),
           visible: key => {
             if (key.startsWith('telegram:')) return !!telegram;
             try { return !!target(key); }
@@ -46760,7 +46765,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       });
       return;
     }
-    if (hasDeadline && beaconEnabled !== true) {
+    // An explicit opt-out can carry internal pickup times. A soft deadline still alerts the person.
+    const internalDeadline = hasOptOutReason && !softDeadlineAt;
+    if (hasDeadline && beaconEnabled !== true && !internalDeadline) {
       res.status(400).json({ error: 'commitment deadlines require "beaconEnabled": true' });
       return;
     }

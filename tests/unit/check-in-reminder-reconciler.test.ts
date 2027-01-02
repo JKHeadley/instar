@@ -296,19 +296,21 @@ describe('silent pickup before a promise falls due', () => {
     const pickup = {
       inspect: vi.fn(async (_topic: number | string): Promise<'none' | 'live' | 'unknown' | 'paused'> => 'none'),
       visible: () => true,
-      stopped: () => false,
-      manualClose: vi.fn(() => null),
+      stopped: (): boolean | 'unknown' => false,
+      handOff: vi.fn(async (_key: string, _brief: string) => true),
+      manualClose: vi.fn((): number | null => null),
       start: vi.fn(async (_topic: number | string, _brief: string) => ({ started: true })),
       startBlocked: vi.fn((_key: string): string | null => null),
       tellChief: vi.fn(async (_lines: string[]) => {}),
     };
     const send = vi.fn();
     const hold = vi.fn((_topic: number) => false);
-    const pass = (selfMachineId = 'east', dryRun = false) => new CheckInReminderReconciler({
-      tracker: tracker as never, pickup, send, promiseStopHolds: hold, now: () => NOW,
+    const handOffPromise = vi.fn(async (_topic: number, _brief: string) => true);
+    const pass = (selfMachineId = 'east', dryRun = false, now = NOW) => new CheckInReminderReconciler({
+      tracker: tracker as never, pickup, send, handOffPromise, promiseStopHolds: hold, now: () => now,
       lateEpoch: { read: () => NOW, writeOnce: ms => ms },
     }, { enabled: true, dryRun, selfMachineId }).runPass();
-    return { tracker, pickup, send, hold, pass };
+    return { tracker, pickup, send, hold, pass, handOffPromise };
   }
 
   it('reports hidden, unverified and team promises once without naming their conversations', async () => {
@@ -368,6 +370,135 @@ describe('silent pickup before a promise falls due', () => {
     expect(pickup.start.mock.calls.map(([address]) => address)).toEqual([key]);
     expect(pickup.start.mock.calls[0][1]).toContain('promise--3');
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('retries a refused app handoff and reports the still open promise once a day later', async () => {
+    const key = 'app:abcdabcd-abcd-4abc-8abc-abcdabcdabcd';
+    const due = at(0.5);
+    const { pickup, pass, tracker, send, handOffPromise } = setup([
+      row(-1, { sourceConversationKey: key, sourceVerified: true, nextUpdateDueAt: due }),
+    ]);
+    pickup.inspect.mockResolvedValue('live');
+    pickup.handOff.mockResolvedValueOnce(false);
+    await pass('east', false, NOW - 1);
+    expect(pickup.handOff).not.toHaveBeenCalled();
+    await pass();
+    expect(pickup.handOff).toHaveBeenCalledWith(key, expect.stringContaining(due));
+    expect(tracker._rows.get('promise--1')?.dueSoonNudgeFor).toBeUndefined();
+    await pass();
+    await pass();
+    expect(tracker._rows.get('promise--1')?.dueSoonNudgeFor).toBe(due);
+    const tomorrow = Date.parse(at(24.5));
+    await pass('east', false, tomorrow - 1);
+    expect(pickup.tellChief).not.toHaveBeenCalled();
+    await pass('east', false, tomorrow);
+    await pass('east', false, tomorrow + 1);
+    expect(pickup.tellChief).toHaveBeenCalledTimes(1);
+    expect(pickup.tellChief.mock.calls[0][0]).toEqual([expect.stringContaining('in ' + key)]);
+    expect(pickup.handOff).toHaveBeenCalledTimes(2);
+    expect(handOffPromise).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('rechecks visibility, saved stops and verified ownership after inspecting a live thread', async () => {
+    const threadTs = '1'.repeat(10) + '.' + '2'.repeat(6);
+    const key = 'slack:TDEMO:CDEMO:' + threadTs;
+    const { pickup, pass, tracker, send } = setup([row(-1, {
+      sourceConversationKey: key, sourceVerified: true, hardDeadlineAt: at(0),
+      boundTuple: { platform: 'slack', channelId: 'CDEMO', threadTs },
+    })]);
+    pickup.inspect.mockResolvedValue('live');
+    pickup.inspect.mockImplementationOnce(async () => {
+      pickup.visible = () => false;
+      return 'live' as const;
+    });
+    await pass();
+    pickup.visible = () => true;
+    for (const held of [true, 'unknown'] as const) {
+      pickup.stopped = () => false;
+      pickup.inspect.mockImplementationOnce(async () => {
+        pickup.stopped = () => held;
+        return 'live' as const;
+      });
+      await pass();
+    }
+    pickup.stopped = () => false;
+    pickup.inspect.mockImplementationOnce(async () => {
+      await tracker.mutate('promise--1', r => ({ ...r, requesterIsOwner: false }));
+      return 'live' as const;
+    });
+    await pass();
+    expect(pickup.handOff).not.toHaveBeenCalled();
+    expect(pickup.tellChief).not.toHaveBeenCalled();
+    await tracker.mutate('promise--1', r => ({ ...r, requesterIsOwner: true }));
+    await pass();
+    expect(pickup.handOff).toHaveBeenCalledTimes(1);
+    expect(pickup.handOff).toHaveBeenCalledWith(key, expect.stringContaining(at(0)));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('retries a refused live handoff and counts each accepted pickup time once', async () => {
+    const { pickup, pass, tracker, send, handOffPromise } = setup([
+      row(1, { beaconEnabled: false, nextUpdateDueAt: at(1), hardDeadlineAt: at(-1) }),
+    ]);
+    pickup.inspect.mockResolvedValue('live');
+    handOffPromise.mockResolvedValueOnce(false);
+    await pass();
+    expect(handOffPromise).not.toHaveBeenCalled();
+    await pass('east', false, Date.parse(at(0.5)));
+    expect(handOffPromise).toHaveBeenCalledTimes(1);
+    expect(tracker._rows.get('promise-1')?.dueSoonNudgeFor).toBeUndefined();
+    await pass('east', false, Date.parse(at(1)));
+    await pass('east', false, Date.parse(at(2)));
+    expect(handOffPromise).toHaveBeenCalledTimes(2);
+    expect(handOffPromise).toHaveBeenLastCalledWith(1, expect.stringContaining(at(1)));
+    await tracker.mutate('promise-1', c => ({ ...c, nextUpdateDueAt: at(25) }));
+    await pass('east', false, Date.parse(at(25)));
+    expect(handOffPromise).toHaveBeenCalledTimes(3);
+    expect(handOffPromise).toHaveBeenLastCalledWith(1, expect.stringContaining(at(25)));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('tells the Chief once after a full day open in a live session', async () => {
+    const { pickup, pass, handOffPromise, send } = setup([row(2, { hardDeadlineAt: at(0) })]);
+    pickup.inspect.mockResolvedValue('live');
+    await pass();
+    const tomorrow = Date.parse(at(24));
+    await pass('east', false, tomorrow - 1);
+    expect(pickup.tellChief).not.toHaveBeenCalled();
+    await pass('east', false, tomorrow);
+    await pass('east', false, tomorrow + 1);
+    expect(pickup.tellChief.mock.calls).toEqual([[[expect.stringContaining('promise-2')]]]);
+    expect(handOffPromise).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('nudges a session started earlier without reviving stopped or completed work', async () => {
+    const { pickup, pass, hold, tracker, handOffPromise } = setup([
+      row(1, { nextUpdateDueAt: at(2) }),
+      row(2, { nextUpdateDueAt: at(2), status: 'delivered' }),
+    ]);
+    await pass();
+    pickup.inspect.mockResolvedValue('live');
+    const near = () => pass('east', false, Date.parse(at(1.75)));
+    hold.mockReturnValue(true);
+    await near();
+    hold.mockReturnValue(false);
+    pickup.manualClose.mockReturnValue(NOW);
+    await near();
+    expect(handOffPromise).not.toHaveBeenCalled();
+    pickup.manualClose.mockReturnValue(null);
+    await near();
+    expect(handOffPromise).toHaveBeenCalledTimes(1);
+    expect(handOffPromise).toHaveBeenCalledWith(1, expect.stringContaining(at(2)));
+    await tracker.mutate('promise-1', c => ({ ...c, nextUpdateDueAt: at(3) }));
+    pickup.inspect.mockImplementationOnce(async () => {
+      await tracker.mutate('promise-1', c => ({ ...c, status: 'delivered' }));
+      return 'live' as const;
+    });
+    await pass('east', false, Date.parse(at(3)));
+    expect(handOffPromise).toHaveBeenCalledTimes(1);
+    expect(pickup.start).toHaveBeenCalledTimes(1);
   });
 
   it('reserves the earliest three starts across passes and defers a later next update', async () => {

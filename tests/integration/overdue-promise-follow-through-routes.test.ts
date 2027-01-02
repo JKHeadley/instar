@@ -169,6 +169,34 @@ describe('overdue promise follow-through — routes', () => {
     expect(onTopicMessage).not.toHaveBeenCalled();
   });
 
+  it('hands a hard deadline only to the running session of the verified Slack thread', async () => {
+    const threadTs = '1'.repeat(10) + '.' + '2'.repeat(6);
+    const key = 'slack:TDEMO:CDEMO:' + threadTs;
+    const startConversation = vi.fn();
+    context.ordersBridge = {
+      startConversation,
+      pickupTarget: ({ ref }: { ref: string }) => ref === key ? {
+        session: () => 'kiln-thread', stopped: () => false, standDown: () => null,
+      } : null,
+    };
+    Object.assign(context.sessionManager as object, { isSessionAlive: (name: string) => name === 'kiln-thread' });
+    const hardDeadlineAt = new Date(Date.now() + 60_000).toISOString();
+    const c = tracker.record({
+      type: 'one-time-action', source: 'agent', userRequest: 'Check the firing.', agentResponse: 'Inspect the kiln.',
+      sourceConversationKey: key, sourceVerified: true, hardDeadlineAt, beaconEnabled: false,
+    } as never);
+    for (let i = 0; i < 2; i++) {
+      const result = await api('/commitments/check-in-reminder/pass', { method: 'POST', body: '{}' });
+      expect(result.body.errors).toEqual([]);
+    }
+    expect(injected).toEqual([{ session: 'kiln-thread', text: expect.stringContaining(hardDeadlineAt) }]);
+    expect(injected[0].text).toContain('Keep this handoff internal');
+    expect(tracker.get(c.id)?.dueSoonNudgeFor).toBe(hardDeadlineAt);
+    expect(startConversation).not.toHaveBeenCalled();
+    expect(onTopicMessage).not.toHaveBeenCalled();
+    expect(sends).toEqual([]);
+  });
+
   it('the pass starts verified app and Slack promises once and sends one internal letter for stops', async () => {
     const thread = 'slack:TDEMO:CDEMO:' + '1'.repeat(10) + '.' + '2'.repeat(6);
     const keys = ['app:abcdabcd-abcd-4abc-8abc-abcdabcdabcd', 'slack:TDEMO:CDEMO', thread];
@@ -200,9 +228,8 @@ describe('overdue promise follow-through — routes', () => {
     await run();
     expect(send).toHaveBeenCalledTimes(1);
     const letter = String(send.mock.calls[0][5]);
-    for (const key of keys) expect(letter).toContain('in ' + key + ' is due');
-    expect(letter).not.toMatch(/CGONE|CUNVERIFIED|Weigh/);
-    expect(letter.split('Its conversation cannot be started or named here.')).toHaveLength(3);
+    expect(letter).not.toMatch(/app:|slack:|CGONE|CUNVERIFIED|Weigh/);
+    expect(letter.split('Its conversation cannot be started or named here.')).toHaveLength(keys.length + 3);
     expect(startConversation).not.toHaveBeenCalled();
     stopped = false;
     await run();
@@ -367,12 +394,47 @@ describe('overdue promise follow-through — routes', () => {
     expect(injected).toHaveLength(0);
   });
 
+  it.each(['nextUpdateDueAt', 'hardDeadlineAt'])('POST keeps an opted-out %s internal across live passes', async field => {
+    context.ordersBridge = { startConversation: vi.fn() };
+    context.state = { get: () => undefined, listSessions: () => [] };
+    const due = new Date(Date.now() - 60_000).toISOString();
+    const choice = { beaconEnabled: false, followThroughOptOutReason: 'Internal review only' };
+    const created = await api('/commitments', { method: 'POST', body: JSON.stringify({
+      type: 'one-time-action', userRequest: 'Review the glaze.', topicId: 7,
+      agentResponse: `I will check the kiln before ${inThreeHours()}.`, ...choice, [field]: due,
+    }) });
+    expect(created.status).toBe(201);
+    expect(tracker.get(created.body.id)).toMatchObject({ ...choice, [field]: due });
+    expect(created.body.dateMissing).toBeUndefined();
+    for (let i = 0; i < 2; i++) {
+      const result = await api('/commitments/check-in-reminder/pass', { method: 'POST', body: '{}' });
+      expect(result.body.errors).toEqual([]);
+    }
+    expect(injected).toHaveLength(1);
+    expect(injected[0].text).toContain(due);
+    expect(injected[0].text).toContain('Keep this handoff internal');
+    expect(sends).toHaveLength(0);
+    expect(onTopicMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps soft dates out of the opt-out exception and requires a follow-through choice', async () => {
+    const iso = new Date(Date.now() + 3600_000).toISOString();
+    const sample = { type: 'one-time-action', userRequest: 'Inspect the glaze.', topicId: 7,
+      agentResponse: 'I will inspect the glaze.', beaconEnabled: false, nextUpdateDueAt: iso };
+    for (const extra of [{}, { followThroughOptOutReason: 'Internal only', softDeadlineAt: iso }]) {
+      expect((await api('/commitments', { method: 'POST', body: JSON.stringify({ ...sample, ...extra }) })).status).toBe(400);
+    }
+  });
+
   it('POST /commitments carries dateMissing for "by <time>" with no promised time; none when one is set', async () => {
     const noDate = await api('/commitments', { method: 'POST', body: JSON.stringify({
       type: 'one-time-action', userRequest: 'x', agentResponse: `I'll have it done before ${inThreeHours()}.`, topicId: 7, followThroughOptOutReason: 'fixture',
     }) });
     expect(noDate.status).toBe(201);
-    expect(noDate.body.dateMissing?.suggestedSoftDeadlineAt).toMatch(/Z$/);
+    expect(noDate.body.dateMissing?.suggestedNextUpdateDueAt).toMatch(/Z$/);
+    expect(noDate.body.dateMissing.ask).toContain('"nextUpdateDueAt"');
+    expect(noDate.body.dateMissing.ask).not.toContain('softDeadlineAt');
+    expect(noDate.body.dateMissing.suggestedSoftDeadlineAt).toBeUndefined();
     const withDate = await api('/commitments', { method: 'POST', body: JSON.stringify({
       type: 'one-time-action', userRequest: 'x', agentResponse: `I'll have it done before ${inThreeHours()}.`, topicId: 7,
       beaconEnabled: true, softDeadlineAt: new Date(Date.now() + 3600_000).toISOString(),

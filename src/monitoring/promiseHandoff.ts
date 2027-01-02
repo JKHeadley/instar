@@ -16,16 +16,16 @@ import type { Session } from '../core/types.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export interface HandOffDeps {
+export interface HandOffDeps<T = number> {
   /** The tmux session mapped to a topic on THIS machine, or null. */
-  getSessionForTopic: (topicId: number) => string | null;
+  getSessionForTopic: (topicId: T) => string | null;
   isSessionAlive: (session: string) => boolean;
   /** SessionManager.injectPasteNotificationObserved. */
   injectObserved: (session: string, text: string) => Promise<{ state: string }>;
   log?: (line: string) => void;
 }
 
-export function makeHandOffPromise(deps: HandOffDeps): (topicId: number, text: string) => Promise<boolean> {
+export function makeHandOffPromise<T = number>(deps: HandOffDeps<T>): (topicId: T, text: string) => Promise<boolean> {
   return async (topicId, text) => {
     const session = deps.getSessionForTopic(topicId);
     if (!session) return false;
