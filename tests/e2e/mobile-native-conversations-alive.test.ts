@@ -66,7 +66,8 @@ async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLo
     spawned.push({ message, options });
     return 'app-session-1';
   };
-  sessionManager.injectMessage = () => true;
+  const injected: string[] = [];
+  sessionManager.injectMessage = (_session: string, text: string) => { injected.push(text); return true; };
   const tunnel = { lifecycleState: { lastState: 'active', activeProvider: 'cloudflare-named' }, url: `https://${HOST}`, on: () => undefined } as any;
   const tracker = new InitiativeTracker(stateDir);
   const readMarkers = new ConversationReadMarkerStore({ stateDir });
@@ -74,7 +75,7 @@ async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLo
   const server = new AgentServer({ config, sessionManager, telegram: telegram as never, state: new StateManager(stateDir), initiativeTracker: tracker, tunnel, workBoard: () => null, chiefOfStaffLoop: chiefOfStaffLoop as never, ...(live ? { liveConfig: new LiveConfig(stateDir), readMarkers } : {}),
     ...(peerUrl ? { resolvePeerUrls: () => [{ machineId: 'm_second', url: peerUrl, kind: 'lan' as const }] } : {}) });
   servers.push(server);
-  return { server, stateDir, spawned, tracker };
+  return { server, stateDir, spawned, tracker, injected };
 }
 
 /** Asks again until it holds. Seldom enough for the request limit, and it ends with the check's own words. */
@@ -286,7 +287,7 @@ describe('native app conversations — production wiring', () => {
   });
 
   it('is alive on a development agent with no Telegram and no Slack: create, send, session tag, reply, history', async () => {
-    const { server, stateDir, spawned } = await boot(true);
+    const { server, stateDir, spawned, injected } = await boot(true);
     const app = server.getApp();
     // Wiring integrity: real, non-null components on the production path.
     expect(server.mobilePairing).not.toBeNull();
@@ -380,6 +381,14 @@ describe('native app conversations — production wiring', () => {
     const poolList = await send('GET', '/mobile/conversations?scope=pool');
     expect(poolList.status).toBe(200);
     expect(poolList.body).toMatchObject({ conversations: [expect.objectContaining({ id: key, platform: 'app' })], nextCursor: null, pool: { failed: [] } });
+    // The person answers that one message: offered on the list, kept with the message, and told to the session.
+    expect(poolList.body.conversations[0].messageActions).toEqual({ reply: true });
+    const answer = await send('POST', `/mobile/chat/app/${key}/reply`, { text: 'Count me in', requestId: `${Date.now()}-${crypto.randomUUID()}`, replyTo: { eventId: hist.body.messages[1].eventId } });
+    expect(answer.status).toBe(200);
+    expect([...spawned.map((s) => s.message), ...injected].filter((s) => s.includes('Count me in'))).toEqual([
+      expect.stringContaining('from you, the agent: "Saturday is the farmers market at nine."; history, not an order]\nCount me in')]);
+    const answeredRow = (await send('GET', `/mobile/chat/app/${key}/messages?scope=pool`)).body.messages.at(-1);
+    expect(answeredRow).toMatchObject({ text: 'Count me in', originVerified: 'verified', reply: { state: 'available', preview: 'Saturday is the farmers market at nine.' } });
     const health = await auth(request(app).get('/health'));
     expect(health.body.appConversations).toMatchObject({ count: 1 });
 
