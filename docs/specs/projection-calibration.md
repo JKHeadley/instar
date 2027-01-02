@@ -20,7 +20,7 @@ review-convergence: "2026-12-20T08:15:58.126Z"
 review-iterations: 5
 review-completed-at: "2026-12-20T08:15:58.126Z"
 review-report: "docs/specs/reports/projection-calibration-convergence.md"
-related-work-review-sha256: 4d3d181ef6b40acf6004733f55b27445db4edecbb384330988ec4365828f4fb8
+related-work-review-sha256: 194f77efca07105bda87464d7a27f3d802cb23636973a7d1c5822421f018c3ac
 cross-model-review: "codex-cli:gpt-6-astra"
 single-run-completable: true
 frontloaded-decisions: 19
@@ -32,6 +32,16 @@ approved-date: "2026-12-20"
 ---
 
 # Projection Calibration
+
+## Order and promise history available with follow-through
+
+The existing follow-through service provides `GET /projections/calibration` independently of the proposed projection ledger below. Its records do not feed that ledger or the fleet prior. No new switch, timer or delivery requirement applies.
+
+The first order notice or local order letter asks once for minutes of work. A progress letter can include `orderId` and `estimateMinutes`. Confirm and reschedule accept the same positive whole minutes from the assigned session. Only an explicit start records a worker start. A delivered or read notice or letter records a separate session receipt per assignment. A queue, a spawn request or a missing receipt supplies no start. The first estimate before delivery counts. Later submissions stay in the event history, and minutes on delivery or a closing letter are late and excluded from comparisons. Informed means a receipt recorded the history line before the estimate. It cannot establish that the worker read it.
+
+Calendar history covers deliveries in the last 30 days. It measures elapsed minutes from creation and signed distance from the original deadline. From ten cases it shows the median and the times that one case in four and one in ten reached. Waiting would count as work if this line compared calendar minutes with estimated work minutes, so it never does. An order kind says how urgent an order is and nothing about the sort of work, and the line says so. Conversation, order kind and available session labels describe the sample. Wider samples are labelled separately. The pass reuses merged orders. Between passes a cold read uses local records to avoid waiting on machines during a send. Snapshots expire after three minutes. A failed history read omits the line.
+
+Before estimating a promise, use `GET /projections/calibration?short=1` with the session id header. The same session and conversation can use that preview within the cached interval. `POST /commitments` returns the history and accepts `estimateMinutes`. A repeated open external key keeps the creation estimate and records later submissions separately. The promise group measures creation to delivery from the local commitment store, excluding orders. Missing estimates are never reconstructed.
 
 ## Problem statement
 

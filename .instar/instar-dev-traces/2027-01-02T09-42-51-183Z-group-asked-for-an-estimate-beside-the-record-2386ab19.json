@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-asked-for-an-estimate-beside-the-record",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T09:42:51.183Z",
+  "artifactPath": "upgrades/side-effects/group-asked-for-an-estimate-beside-the-record.md",
+  "artifactSha256": "19ae1d1b0fcb58f0b671f2c6f72b37b474d5af8c0f87a115e3c9127ec0a5e151",
+  "coveredFiles": [
+    "src/data/awareness/orders-come-back.md",
+    "src/monitoring/CommitmentTracker.ts",
+    "src/orders/FollowThroughPass.ts",
+    "src/orders/OrderService.ts",
+    "src/orders/OrderStore.ts",
+    "src/orders/orderCalibration.ts",
+    "src/orders/orderModel.ts",
+    "src/orders/orderWiring.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/orderRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/orders-come-back-alive.test.ts",
+    "tests/integration/orders-routes.test.ts",
+    "tests/unit/orders-store-service.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It adds one question, one line and one record entry to existing orders. It blocks nothing and sends no new message.",
+  "eli16Path": "upgrades/side-effects/asked-for-an-estimate-beside-the-record.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-asked-for-an-estimate-beside-the-record.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d8cf376a1d18a8ed5ffeb8ce24531813eb76d7afe271bdbb65ea7c62b3ac27a9",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T09:42:52.160Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
