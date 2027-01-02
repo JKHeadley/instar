@@ -20,6 +20,7 @@ export type MeshVerbFenceClass = 'liveness' | 'read' | 'conversation' | 'work' |
 export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: MeshVerbFenceClass; why: string }>> = Object.freeze({
   // ── ownership and placement ──
   place: { cls: 'work', why: 'places a session on the target' },
+  'holder-request': { cls: 'authority', why: 'can move a conversation or clear its pin on the lease holder' },
   claim: { cls: 'authority', why: 'pulls a topic to the claimant' },
   release: { cls: 'liveness', why: 'gives ownership up; never grants anything' },
   transfer: { cls: 'work', why: 'moves a session to the target' },
