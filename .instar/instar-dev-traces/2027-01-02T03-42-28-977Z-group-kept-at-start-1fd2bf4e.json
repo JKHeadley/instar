@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-kept-at-start",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-02T03:42:28.977Z",
+  "artifactPath": "upgrades/side-effects/group-kept-at-start.md",
+  "artifactSha256": "edcce111990a184983e2792060aec5996b6c28d8101139eb2a2d30a715d27f97",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ForwardedTopicContext.ts",
+    "src/core/SpawningTopicsRegistry.ts",
+    "src/messaging/ColdStartFallbackReply.ts",
+    "tests/e2e/telegram-message-during-start.test.ts",
+    "tests/unit/quota-death-restart.test.ts",
+    "tests/unit/respawn-collision-notice.test.ts",
+    "tests/unit/spawningTopicsRegistry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One list beside an existing mark and its hand-over. No setting, no stored form changes. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/kept-at-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-kept-at-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ff121ac3aba6c467646008f32514c86261689ae80af22d83becaa5dceed0677f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T03:42:29.403Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change repeats nothing by itself: a message that waited is taken off the list before it is handed over. If a start fails, a waiting message starts the session once more, and each such start uses up at least one waiting message. No registered class names this fault."
+  }
+}
