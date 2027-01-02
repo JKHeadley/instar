@@ -79,6 +79,7 @@ export function validateIntentRecord(raw: unknown): IntentRecord | null {
   const r = raw as Record<string, unknown>;
   switch (r.t) {
     case 'receipt': {
+      if (r.repeatCheck !== undefined && r.repeatCheck !== 'practice' && r.repeatCheck !== 'live') return null;
       if (!isId(r.sourceKey) || !['telegram', 'slack', 'app'].includes(r.provider as string)) return null;
       if (!isId(r.conversationKey) || !isId(r.nativeId) || !isIso(r.at)) return null;
       if (!arr(r.aliases, 8) || !r.aliases.every(isId)) return null;
@@ -139,6 +140,19 @@ export function validateIntentRecord(raw: unknown): IntentRecord | null {
       return isId(r.sourceKey) && isIso(r.at) ? r as unknown as IntentRecord : null;
     case 'spend':
       return isId(r.machineId) && typeof r.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.day) && isNum(r.cents, 0, 1e9) ? r as unknown as IntentRecord : null;
+    case 'repeat': {
+      if (!isId(r.sourceKey) || !isIso(r.at) || typeof r.practice !== 'boolean') return null;
+      if ([r.unanswered, r.expired].some(v => v !== undefined && v !== true)) return null;
+      if (!arr(r.questions, 2) || !r.questions.every(isIso)) return null;
+      if (r.ids !== null && (!arr(r.ids, 5) || !r.ids.every(isId) || new Set(r.ids).size !== r.ids.length)) return null;
+      if (!arr(r.days, 6) || !r.days.every(d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))) return null;
+      if (!arr(r.targets, 2) || !r.targets.every(v => {
+        const x = v as Record<string, unknown> | null;
+        return x && isId(x.session) && isIso(x.at) && isNum(x.attempts, 0, 3) && Number.isInteger(x.attempts)
+          && ['pending', 'sending', 'accepted', 'failed', 'practice'].includes(x.status as string);
+      })) return null;
+      return r as unknown as IntentRecord;
+    }
     case 'pass': {
       if (r.kind !== 'light' && r.kind !== 'full') return null;
       if (!isIso(r.at) || typeof r.ok !== 'boolean' || !optId(r.summaryDocId)) return null;
@@ -171,6 +185,7 @@ export function recordKeyOf(rec: IntentRecord): string {
     case 'cursor': return `cu-${h(`${rec.machineId}\u0000${rec.log}`)}`;
     case 'tombstone': return `tb-${h(rec.sourceKey)}`;
     case 'spend': return `sp-${h(`${rec.machineId}\u0000${rec.day}`)}`;
+    case 'repeat': return `rn-${h(rec.sourceKey)}`;
     case 'pass': return `ps-${rec.kind}`;
   }
 }
@@ -192,7 +207,7 @@ function schemaFor(allowed: ReadonlySet<string>): StoreFieldSchema {
   };
 }
 
-export const intentRequestStoreSchema = schemaFor(new Set(['receipt', 'reply', 'state', 'merge', 'episode', 'cursor', 'tombstone', 'spend', 'pass']));
+export const intentRequestStoreSchema = schemaFor(new Set(['receipt', 'reply', 'state', 'merge', 'episode', 'cursor', 'tombstone', 'spend', 'pass', 'repeat']));
 export const intentReceiptStoreSchema = schemaFor(new Set(['receipt']));
 
 export function buildIntentRecordData(rec: IntentRecord, op: ReplicatedOp = 'put') {
