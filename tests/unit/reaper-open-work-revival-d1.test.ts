@@ -526,7 +526,7 @@ describe('source pins (D1.1 / D1.4 / D1.5)', () => {
 
   it('server.ts binds the stop recorder before Telegram polling starts and above the adapter construction', () => {
     const src = read('commands/server.ts');
-    const decl = src.indexOf('const recordOperatorStop = (topicId: number | null): void => {');
+    const decl = src.indexOf("const recordOperatorStop: import('../messaging/wakeForMessage.js').StopRecorder =");
     const construct = src.indexOf("if (telegramTopology?.mode === 'server-polling' && telegramConfig) {");
     const bind = src.indexOf('telegram.onSentinelStopRecord = (topicId: number) => {');
     const start = src.indexOf('await telegram.start();');

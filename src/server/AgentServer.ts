@@ -2213,7 +2213,7 @@ export class AgentServer {
     enforcedTerminationStatus?: (() => unknown) | null;
     promiseStopHolds?: (topicId: number, createdAt: string) => boolean;
     /** Records operator stop instructions for the drainer's R2.6 validation. */
-    operatorStopRecorder?: (topicId: number | null) => void;
+    operatorStopRecorder?: import('../messaging/wakeForMessage.js').StopRecorder;
     /** Records the time of an `/autonomous/stop-all` in memory (D1.3: the reconciler's future-run stop check). */
     stopAllRecorder?: () => void;
     /** SleepWakeDetector — timer-drift sleep detection with CPU-starvation guard.
