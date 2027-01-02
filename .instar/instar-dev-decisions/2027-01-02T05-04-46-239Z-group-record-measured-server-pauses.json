@@ -1,0 +1,130 @@
+{
+  "ts": "2027-01-02T05:04:46.239Z",
+  "slug": "group-record-measured-server-pauses",
+  "headCommit": "ab73e1599ac63ac82cb8006b6cb0cd0957a0abef",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 21,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/BlockingIntervalLog.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/data/awareness/gap-diagnosis.md",
+      "src/data/feature-ladders.json"
+    ],
+    "addedLines": 11,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "00e7ef7642b6de4fe4d17e05a499168f52fa1ddda7ef9128eb451065613dd04a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This updates the rollout policy for an existing diagnostic and its approved tier two specification.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T05-04-22-873Z-group-record-measured-server-pauses-d2810926.json",
+      "hash": "e1a6a2b7b28214ccaaff805cdd1df6bcf8ab47ab",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-record-measured-server-pauses.md",
+      "hash": "07c92263740af6883db2761d0e2c4e4304f78c4c",
+      "stagedHash": "07c92263740af6883db2761d0e2c4e4304f78c4c"
+    },
+    "spec": {
+      "path": "docs/specs/lease-git-off-event-loop.md",
+      "hash": "0b7719f1051ff856250961b5abcf55433652fcf1",
+      "stagedHash": "0b7719f1051ff856250961b5abcf55433652fcf1",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/lease-git-off-event-loop-convergence.md",
+        "stagedHash": "0881d51fac87db68f793453f3ac392c1b5e36555"
+      }
+    },
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 169
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "2a1d1cdf2cc8a643495d51cab2d2dddc9734bedf",
+        "stagedBlob": "c4eb2ee6cd0dae4e2fb0cea7baee629e9786c189"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "b28ca6b86c43bbed24abcbebaeb638f875a8c02e",
+        "stagedBlob": "fa22304a5f636149bcc585f180e89e7e68889901"
+      },
+      {
+        "path": "src/core/BlockingIntervalLog.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "722d8ebc43c3fa00ba1b64078a27cb32e10f7242",
+        "stagedBlob": "0684b3d8480a9e3fd71c2c47ded794db5b924eef"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "26c9e095dbdd40b27ba36d88336d6e4c77a0c6a8",
+        "stagedBlob": "9d10522dc5bd8165c734ac1afc4bd7c204fd9e47"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "edeb525cfccc6fc42f6ac2fc58d5f8e2f29a6e4f",
+        "stagedBlob": "093ec724e26e12f45f392cd08893b318d19fa7a6"
+      },
+      {
+        "path": "src/data/awareness/gap-diagnosis.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f9e34738c9ce7c555ed46dbb56e78e1c0df31c09"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "6fc071951491e05dd553be1bda73ae50ac044e3e",
+        "stagedBlob": "d2a857c17a89bd4c6f130abe2ae1038f2983464e"
+      }
+    ]
+  }
+}

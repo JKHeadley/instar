@@ -221,6 +221,7 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
     // detects cross-topic work overlap, and emits ONE deduped in-process councilor
     // nudge (signal-only; never gates). docs/specs/parallel-activity-coherence.md.
     parallelWorkSentinel: {},
+    blockingDiagnosis: true,
     // tmux Event-Loop Resilience, Increment 1 (tmux-event-loop-resilience-spec).
     // (A) async hot path: on for every agent. server.ts reads a missing `enabled` as
     // on, so nothing is saved here; an explicit `false` is one agent's off switch.

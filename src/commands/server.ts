@@ -8527,10 +8527,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       stateDir: config.stateDir,
       callTimeoutMs: config.monitoring?.tmuxResilience?.asyncHotPath?.timeoutMs,
     });
-    // Freeze diagnosis (lease-git-off-event-loop §2.1): dev-gated, read at boot. Server process only,
+    // Freeze diagnosis (lease-git-off-event-loop §2.1): on by default at boot. Server process only,
     // so CLI commands never record or print. Signal only — see BlockingIntervalLog.
     configureBlockingIntervalLog({
-      enabled: resolveDevAgentGate((config.monitoring as { blockingDiagnosis?: boolean } | undefined)?.blockingDiagnosis, config),
+      enabled: config.monitoring?.blockingDiagnosis ?? true,
     });
     // The late-bound notify sink — set in the §C wiring block once telegram exists. Until
     // then (and on a non-telegram install) it is a no-op, so an early episode is dropped

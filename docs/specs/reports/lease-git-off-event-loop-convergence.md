@@ -85,3 +85,16 @@ There is no person-facing journey or trust surface. The intended outcome comes f
 ## Convergence verdict
 
 The narrow cycle reached its six-round cap. Its only remaining design findings, five of them, were inside the claim-over-renewal fix, which was then removed from scope into CMT-088 under the Chief of Staff's stated fallback. The remaining scope had no design finding in the last two rounds. The constitution check ran twice after the trim, and twice more after the fixes; concrete flags were fixed, and threshold judgments are listed above. The spec is ready for its owner's approval and the build.
+
+## January 1, 2027 rollout review
+
+One focused round covered the default, opt-out and rollback, diagnostic coverage, and related work. Codex GPT-6 passed the original reviewed body (e317fdd2). It checked the implementation, retained-entry overflow and the 19 claim-check references. Constitutional Alignment, Claude Opus 5.6, checked lessons and found zero critical, zero high, two medium and two low findings. Its final comparison (cb651544) confirmed all were resolved.
+
+The wording now includes other wrapped programs and unlabelled callers, names the shipped freeze-attribution report, records the dated real-gap result, and explains that omitted entries still contribute to totals. The seven-day PR search was narrower than the overall related-work search, and the older freeze-attribution work was added separately.
+
+Standards-Conformance Gate: ran (113 standards, five findings). The spawn sentence now uses its pre-freeze completion as evidence. The retention boundary and dropped-entry count are retained. Filling 256 entries of at least one second on one thread takes over four minutes, beyond the usual supervisor restart interval, and totals include completed calls beyond the list. The entry display and local-line thresholds shape the diagnostic output; no action depends on the list alone. The spawn timeouts and the overhead criterion are unchanged from the November review. The December evidence met that overhead criterion. No waiver was used.
+
+The spec owner approves the revised body after reading both reviews and their dispositions.
+
+Two sentences of the related-work block were reworded afterwards for the commit gate; Constitutional Alignment confirmed the final body.
+related-work-review-sha256: a808c98405ed7ca374060c2f180753f8d3c027f4b7cf35f2206e169be3be6d55
