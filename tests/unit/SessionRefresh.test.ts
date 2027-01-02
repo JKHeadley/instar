@@ -7,6 +7,7 @@
  * silently absent because respawnSessionForTopic doesn't kill, only spawns).
  */
 
+import { MeshRpcClient } from '../../src/core/MeshRpcClient.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,11 +15,15 @@ import path from 'node:path';
 import { SessionRefresh } from '../../src/core/SessionRefresh.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { SessionManager } from '../../src/core/SessionManager.js';
+import { OwnershipApplier } from '../../src/core/OwnershipApplier.js';
+import { SessionOwnershipRegistry, InMemorySessionOwnershipStore } from '../../src/core/SessionOwnershipRegistry.js';
+import { SessionReaper } from '../../src/monitoring/SessionReaper.js';
 import type { StateManager } from '../../src/core/StateManager.js';
 import type { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import type { TopicResumeMap } from '../../src/core/TopicResumeMap.js';
 
 function makeDeps(overrides: {
+  placement?: import('../../src/core/SessionRefresh.js').SessionRefreshDeps['deadTopicPlacement'];
   topicId?: number | null;
   uuid?: string | null;
   stateSession?: { id: string; tmuxSession: string } | null;
@@ -98,6 +103,7 @@ function makeDeps(overrides: {
       });
 
   const refresh = new SessionRefresh({
+    deadTopicPlacement: overrides.placement,
     sessionManager: sessionManager as SessionManager,
     state: state as StateManager,
     telegram: overrides.noTelegram ? null : (telegram as TelegramAdapter),
@@ -776,6 +782,436 @@ describe('SessionRefresh', () => {
       expect((await refresh.refreshSession(move)).ok).toBe(true);
       expect(await refresh.refreshSession(move)).toMatchObject({ ok: false, code: 'rate_limited' });
       expect(unboundRespawner).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('restart with incomplete placement', () => {
+    function machine(shared = true) {
+      const store = new InMemorySessionOwnershipStore();
+      const seen = new Set<string>();
+      const registry = new SessionOwnershipRegistry({
+        store, seenNonce: key => seen.has(key), recordNonce: key => { seen.add(key); },
+      });
+      return { registry, store, shared, emit: vi.fn() };
+    }
+    const placement = (local = machine()) => ({
+      ownership: () => local,
+      self: () => 'oak', activeOwner: (): string | null => null, hardPin: () => null,
+      displayName: () => 'Pine', peers: () => ['pine', 'fir'],
+    });
+    const request = { sessionName: 'orchard-chat', followUpPrompt: 'Finish the drawing', fresh: true };
+    const missing = { stateSession: null, sessionForTopic: request.sessionName, topicId: 42 };
+
+    function acquire(local: ReturnType<typeof machine>, sender: string) {
+      const ctx = { sessionKey: '42', sender, nonce: 'assign' };
+      expect(local.registry.cas({ type: 'place', machineId: sender }, ctx).ok).toBe(true);
+      expect(local.registry.cas({ type: 'claim', machineId: sender }, { ...ctx, nonce: 'take' }).ok).toBe(true);
+    }
+
+    const apply = (local: ReturnType<typeof machine>, selfMachineId: string, remote: NonNullable<ReturnType<SessionOwnershipRegistry['read']>>) =>
+      new OwnershipApplier({ store: local.store, selfMachineId, reader: { query: () => ({ entries: [{
+        topic: 42, machine: remote.ownerMachineId,
+        data: { owner: remote.ownerMachineId, epoch: remote.ownershipEpoch, status: remote.status },
+      }] }) } }).tick();
+
+    type Reply = { ok: boolean; result?: unknown; reason?: string; status?: number; kind?: string };
+    function running() {
+      const oak = machine();
+      const session = { id: 'leaf', tmuxSession: request.sessionName, status: 'running', telegramTopicId: 42 };
+      const sessions = [session];
+      let now = 0;
+      const absent = { ok: true, result: { restartStatus: { topic: 42, recordId: null } } };
+      const send = vi.fn(async (_id: string): Promise<Reply> => absent);
+      const pool = { ...placement(oak), send, hardPin: (): string | null => null, isStandingDown: () => false };
+      const d = makeDeps({ topicId: 42, stateSessions: sessions, placement: pool, clock: () => now });
+      d.telegram.restartBinding = () => session.tmuxSession;
+      vi.mocked(d.sessionManager.isSessionAlive!).mockReturnValue(true);
+      const beat = (elapsed = 0) => {
+        now += elapsed;
+        return d.refresh.resumeWaiting({ ownership: true });
+      };
+      return { ...d, oak, pool, send, absent, session, sessions, beat };
+    }
+
+    it('restores a released owner without restarting the live session', async () => {
+      const d = running();
+      acquire(d.oak, 'pine');
+      const released = d.oak.registry.cas({ type: 'release', machineId: 'pine' },
+        { sender: 'pine', sessionKey: '42', nonce: 'leave' });
+      expect(released.ok).toBe(true);
+      const before = d.refresh.restartStatus(42);
+      await d.beat();
+      expect(d.oak.registry.read('42')).toMatchObject({ status: 'active', ownerMachineId: 'oak', ownershipEpoch: 5 });
+      expect(d.oak.emit).toHaveBeenCalledWith('42', { ok: true, record: d.oak.registry.read('42') }, 'reconcile', 'pine');
+      const replica = machine();
+      expect(apply(replica, 'pine', d.oak.emit.mock.calls[0]![1].record).materialized).toBe(1);
+      expect(replica.registry.ownerOf('42')).toBe('oak');
+      expect(d.refresh.restartStatus(42)).toEqual(before);
+      expect(d.callOrder).toEqual([]);
+      await d.beat(300_000);
+      expect(d.send.mock.calls.map(args => args[0])).toEqual(['pine', 'fir']);
+      expect(d.oak.emit).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits five minutes after silence and requires explicit absence on every peer', async () => {
+      const d = running();
+      d.send.mockResolvedValueOnce(d.absent).mockRejectedValueOnce(new Error('offline'));
+      await d.beat();
+      await d.beat(299_999);
+      expect(d.send).toHaveBeenCalledTimes(2);
+      expect(d.oak.registry.read('42')).toBeNull();
+      for (const reply of [{ topic: 42, recordId: 'live' }, { topic: 42 }, { topic: 43, recordId: null }]) {
+        d.send.mockResolvedValueOnce({ ok: true, result: { restartStatus: reply } });
+        await d.beat(300_000);
+        expect(d.oak.registry.read('42')).toBeNull();
+      }
+      await d.beat(300_000);
+      expect(d.oak.registry.ownerOf('42')).toBe('oak');
+      expect(d.send).toHaveBeenCalledTimes(10);
+    });
+
+    it('keeps an observed competing owner and a newer release during the peer read', async () => {
+      for (const release of [false, true]) {
+        const d = running();
+        const leave = () => d.oak.registry.cas({ type: 'release', machineId: 'pine' },
+          { sender: 'pine', sessionKey: '42', nonce: 'leave' });
+        acquire(d.oak, 'pine');
+        expect(leave().ok).toBe(true);
+        d.send.mockImplementationOnce(async () => {
+          acquire(d.oak, 'pine');
+          if (release) expect(leave().ok).toBe(true);
+          return d.absent;
+        });
+        await d.beat();
+        expect(d.oak.registry.read('42')).toMatchObject({
+          ownerMachineId: 'pine', status: release ? 'released' : 'active', ownershipEpoch: release ? 6 : 5,
+        });
+        expect(d.oak.emit).not.toHaveBeenCalled();
+      }
+    });
+
+    it('rejects a changed session, pin, stand-down or new peer while replies arrive', async () => {
+      for (const change of ['ended', 'replaced', 'duplicate', 'pin', 'stand-down', 'peer']) {
+        const d = running();
+        d.send.mockImplementationOnce(async () => {
+          if (change === 'ended') d.session.status = 'completed';
+          if (change === 'replaced') d.sessions[0] = { ...d.session, id: 'bud' };
+          if (change === 'duplicate') d.sessions.push({ ...d.session, id: 'bud' });
+          if (change === 'pin') d.pool.hardPin = () => 'pine';
+          if (change === 'stand-down') d.pool.isStandingDown = () => true;
+          if (change === 'peer') d.pool.peers = () => ['pine', 'fir', 'elm'];
+          return d.absent;
+        });
+        await d.beat();
+        expect(d.send).toHaveBeenCalledTimes(2);
+        expect(d.oak.registry.read('42')).toBeNull();
+      }
+    });
+
+    it('skips isolated, unshared, pinned, standing down and unrelated placing sessions', async () => {
+      for (const reason of ['alone', 'unshared', 'pin', 'stand-down', 'placing', 'duplicate']) {
+        const d = running();
+        if (reason === 'alone') d.pool.peers = () => [];
+        if (reason === 'unshared') d.oak.shared = false;
+        if (reason === 'pin') d.pool.hardPin = () => 'fir';
+        if (reason === 'stand-down') d.pool.isStandingDown = () => true;
+        if (reason === 'duplicate') d.sessions.push({ ...d.session, id: 'bud', tmuxSession: 'seed' });
+        if (reason === 'placing') d.oak.registry.cas({ type: 'place', machineId: 'oak' },
+          { sessionKey: '42', sender: 'oak', nonce: 'router' });
+        const before = d.oak.registry.read('42');
+        await d.beat();
+        expect(d.send).not.toHaveBeenCalled();
+        expect(d.oak.registry.read('42')).toEqual(before);
+      }
+    });
+
+    it('finishes only its own interrupted placement after fresh proof for the same session', async () => {
+      const d = running();
+      const write = d.oak.store.casWrite.bind(d.oak.store);
+      vi.spyOn(d.oak.store, 'casWrite').mockImplementationOnce(write)
+        .mockImplementationOnce(() => ({ ok: false, observed: d.oak.store.read('42') }));
+      await d.beat();
+      const placed = d.oak.registry.read('42');
+      expect(placed?.status).toBe('placing');
+      expect(d.oak.emit).not.toHaveBeenCalled();
+      d.sessions[0] = { ...d.session, id: 'bud' };
+      await d.beat(300_000);
+      expect(d.send).toHaveBeenCalledTimes(2);
+      d.sessions[0] = d.session;
+      d.send.mockResolvedValueOnce({ ok: false });
+      await d.beat();
+      expect(d.oak.registry.read('42')).toEqual(placed);
+      await d.beat(300_000);
+      expect(d.send).toHaveBeenCalledTimes(6);
+      expect(d.oak.registry.read('42')).toMatchObject({ status: 'active', ownerMachineId: 'oak', ownershipEpoch: 2 });
+      expect(d.oak.emit).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes its own released conversation back past a silent computer, never past an unclear one', async () => {
+      const ownRelease = (last = 'oak') => {
+        const d = running();
+        acquire(d.oak, last);
+        expect(d.oak.registry.cas({ type: 'release', machineId: last },
+          { sender: last, sessionKey: '42', nonce: 'leave' }).ok).toBe(true);
+        return d;
+      };
+      const status = (restartStatus: unknown) => ({ ok: true, status: 200, result: { machineId: 'fir', restartStatus } });
+      // The real sender decides what counts as no reply.
+      const over = (fetchFn: () => Promise<{ status: number; json: () => Promise<unknown> }>, sign = () => 'seal') => () =>
+        new MeshRpcClient({ selfMachineId: 'oak', sign, nonce: () => 'once', fetchFn })
+          .send({ machineId: 'fir', url: 'https://fir.test' }, { type: 'session-status', restartTopic: 42 }, 0);
+      const silent: Array<[string, Reply | (() => Promise<Reply>)]> = [
+        ['offline', over(async () => { throw new TypeError('fetch failed'); })],
+        ['no address', { ok: false, reason: 'no-url' }],
+        ['tunnel without its computer', { ok: false, status: 530, kind: 'cloudflare' }],
+        ['older program', { ok: true, status: 200, result: { machineId: 'fir' } }],
+      ];
+      const unclear: Array<[string, Reply | (() => Promise<Reply>)]> = [
+        ['empty 503 body', over(async () => ({ status: 503, json: async () => null }))],
+        ['empty 200 body', over(async () => ({ status: 200, json: async () => null }))],
+        ['own seal fails', over(async () => ({ status: 200, json: async () => ({}) }), () => { throw new Error('no key'); })],
+        ['another computer says absent', { ok: true, status: 200, result: { machineId: 'elm', restartStatus: { topic: 42, recordId: null } } }],
+        ['runs there', status({ topic: 42, recordId: 'live' })],
+        ['cannot decide', { ok: true, status: 200, result: {} }],
+        ['empty reply', { ok: true, status: 200 }],
+        ['another computer answers', { ok: true, status: 200, result: { machineId: 'elm' } }],
+        ['wrong topic', status({ topic: 43, recordId: null })],
+        ['no record named', status({ topic: 42 })],
+        ['broken answer', status(undefined)],
+        ['not asked yet', { ok: false }],
+        ['its own 503', { ok: false, status: 503, kind: 'cloudflare' }],
+        ['530 without a tunnel', { ok: false, status: 530, kind: 'tailscale' }],
+        ['refused through the tunnel', { ok: false, status: 530, kind: 'cloudflare', reason: 'wrong-recipient' }],
+        ['no handler', { ok: false, status: 501, reason: 'no-handler' }],
+        ['held back here', { ok: false, status: 409, reason: 'below-minimum-build' }],
+      ];
+      const answer = (d: ReturnType<typeof running>, reply: Reply | (() => Promise<Reply>)) => typeof reply === 'function'
+        ? d.send.mockImplementationOnce(reply) : d.send.mockResolvedValueOnce(reply);
+      for (const [name, reply] of [...silent, ...unclear]) {
+        const claimed = silent.some(([n]) => n === name);
+        const d = ownRelease();
+        answer(d.send.mockResolvedValueOnce(d.absent) && d, reply);
+        await d.beat();
+        expect(d.oak.registry.ownerOf('42'), name).toBe(claimed ? 'oak' : null);
+        expect(d.oak.emit, name).toHaveBeenCalledTimes(claimed ? 1 : 0);
+        expect(d.callOrder, name).toEqual([]);
+      }
+
+      // Released by another computer: every one must say that it is not there.
+      for (const [name, reply] of [...silent, ...unclear]) {
+        const d = ownRelease('pine');
+        answer(d.send.mockResolvedValueOnce(d.absent) && d, reply);
+        await d.beat();
+        expect(d.oak.registry.ownerOf('42'), name).toBeNull();
+      }
+
+      // A claim refused once is finished later past the same silence, but not past an unclear answer.
+      const d = ownRelease();
+      const write = d.oak.store.casWrite.bind(d.oak.store);
+      vi.spyOn(d.oak.store, 'casWrite').mockImplementationOnce(write)
+        .mockImplementationOnce(() => ({ ok: false, observed: d.oak.store.read('42') }));
+      answer(d.send.mockResolvedValueOnce(d.absent) && d, silent[0]![1]);
+      await d.beat();
+      expect(d.oak.registry.read('42')?.status).toBe('placing');
+      for (const [name, reply] of unclear) {
+        answer(d.send.mockResolvedValueOnce(d.absent) && d, reply);
+        await d.beat(300_000);
+        expect(d.oak.registry.read('42')?.status, name).toBe('placing');
+      }
+      answer(d.send.mockResolvedValueOnce(d.absent) && d, silent[0]![1]);
+      await d.beat(300_000);
+      expect(d.oak.registry.ownerOf('42')).toBe('oak');
+    });
+
+    it('exposes an unresolved equal epoch when a competing claim arrives late', async () => {
+      const d = running();
+      const pine = machine();
+      d.send.mockResolvedValueOnce(d.absent).mockImplementationOnce(async () => {
+        // Pine already answered. Its write is still invisible to Oak.
+        acquire(pine, 'pine');
+        return d.absent;
+      });
+      await d.beat();
+      const oakRow = d.oak.registry.read('42');
+      const pineRow = pine.registry.read('42');
+      expect(oakRow?.ownershipEpoch).toBe(2);
+      expect(pineRow?.ownershipEpoch).toBe(2);
+      expect(apply(d.oak, 'oak', pineRow!)).toMatchObject({ examined: 1, materialized: 0 });
+      expect(apply(pine, 'pine', oakRow!)).toMatchObject({ examined: 1, materialized: 0 });
+      expect(d.oak.registry.ownerOf('42')).toBe('oak');
+      expect(pine.registry.ownerOf('42')).toBe('pine');
+    });
+
+    it('waits for both negative answers before clearing the saved conversation', async () => {
+      const send = vi.fn(async () => ({ ok: true, result: { restartStatus: { topic: 42, recordId: null } } }));
+      const d = makeDeps({ ...missing, placement: { ...placement(), send } });
+      const result = d.refresh.respawnDeadBound(request);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(d.callOrder).toEqual([]);
+      expect(await result).toMatchObject({ ok: true });
+      expect(d.callOrder).toEqual(['removeResume', 'respawner']);
+    });
+
+    it('publishes before starting and retires the idle copy when its machine returns', async () => {
+      const pine = machine();
+      const oak = machine();
+      const ctx = { sender: 'pine', sessionKey: '42', nonce: 'reserve' };
+      pine.registry.cas({ type: 'place', machineId: 'pine' }, ctx);
+      pine.registry.cas({ type: 'claim', machineId: 'pine' }, { ...ctx, nonce: 'accept' });
+      const old = pine.registry.read('42')!;
+      expect(old.ownershipEpoch).toBe(2);
+      const d = makeDeps({ ...missing,
+        placement: { ...placement(oak), peers: () => ['pine'], send: async () => ({ ok: false }) },
+        respawnerImpl: async () => {
+          expect(oak.emit).toHaveBeenCalledWith('42', expect.objectContaining({ ok: true }), 'failover', undefined);
+          expect(oak.registry.ownerOf('42')).toBe('oak');
+          return 'new-chat';
+        },
+      });
+      let message = 1;
+      Object.assign(d.state, { set: vi.fn() });
+      d.telegram.ownerRestartMessage = () => ({ topic: 42, chat: 3, message, receivedAt: Date.now() });
+      expect(await d.refresh.restartCommand?.(request.sessionName, 42)).toMatchObject({ code: 'restart_waiting' });
+      expect(oak.registry.read('42')).toBeNull();
+      message++;
+      expect(await d.refresh.restartCommand(request.sessionName, 42)).toMatchObject({ ok: true });
+      expect(d.respawner).toHaveBeenCalledTimes(1);
+      const winner = oak.registry.read('42')!;
+      expect(winner.status).toBe('active');
+      expect(winner.ownershipEpoch).toBeGreaterThan(old.ownershipEpoch);
+      expect(pine.store.casWrite({ ...winner, nonce: 'applier' }).ok).toBe(true);
+      expect(oak.store.casWrite({ ...old, nonce: 'applier' }).ok).toBe(false);
+      expect(pine.registry.ownerOf('42')).toBe('oak');
+      expect(oak.registry.ownerOf('42')).toBe('oak');
+      const terminate = vi.fn(async () => ({ terminated: true }));
+      const reaper = new SessionReaper({
+        pressure: () => ({ tier: 'normal' }),
+        listRunningSessions: () => [{ id: 'old', tmuxSession: 'old-chat' }],
+        topicBinding: () => 42,
+        topicOwnerElsewhereInfo: (topic: number) => {
+          const id = pine.registry.ownerOf(String(topic));
+          return id && id !== 'pine' ? { machineId: id, displayName: id } : null;
+        },
+        remoteOwnerHasLiveSession: (_topic: number, id: string) => ({ state: id === 'oak', reachableAt: Date.now() }),
+        terminate, clearReaping: vi.fn(),
+      } as never, { enabled: true, dryRun: false, topicMovedCloseout: true, closeoutLivenessGate: true, topicMovedConfirmTicks: 1 });
+      await reaper.tick();
+      expect(terminate).toHaveBeenCalledWith('old', expect.any(String), expect.objectContaining({ localPostTransferCloseout: true }));
+    });
+
+    it('keeps the saved conversation when either ownership write loses', async () => {
+      for (const lose of [1, 2]) {
+        const oak = machine();
+        const write = oak.store.casWrite.bind(oak.store);
+        let attempt = 0;
+        vi.spyOn(oak.store, 'casWrite').mockImplementation(row =>
+          ++attempt === lose ? { ok: false, observed: oak.store.read('42') } : write(row));
+        const d = makeDeps({ ...missing, placement: { ...placement(oak),
+          send: async () => ({ ok: true, result: { restartStatus: { topic: 42, recordId: null } } }),
+        } });
+        expect(await d.refresh.respawnDeadBound(request)).toMatchObject({ code: 'restart_unconfirmed' });
+        expect(attempt).toBe(lose);
+        expect(oak.emit).not.toHaveBeenCalled();
+        expect(d.callOrder).toEqual([]);
+      }
+    });
+
+    it('claims an unfinished placement that an earlier attempt left behind', async () => {
+      const oak = machine();
+      oak.registry.cas({ type: 'place', machineId: 'oak' }, { sender: 'oak', sessionKey: '42', nonce: 'left-over' });
+      expect(oak.registry.read('42')?.status).toBe('placing');
+      const d = makeDeps({ ...missing, placement: { ...placement(oak),
+        send: async () => ({ ok: true, result: { restartStatus: { topic: 42, recordId: null } } }),
+      } });
+      expect(await d.refresh.respawnDeadBound(request)).toMatchObject({ ok: true });
+      expect(d.respawner).toHaveBeenCalledOnce();
+      expect(oak.registry.read('42')).toMatchObject({ status: 'active', ownerMachineId: 'oak' });
+    });
+
+    it('expires a program restart at fifteen minutes even on peer return', async () => {
+      let now = 1;
+      const send = vi.fn(async () => ({ ok: false }));
+      const d = makeDeps({ ...missing, clock: () => now, placement: { ...placement(machine(false)), send } });
+      expect(await d.refresh.respawnDeadBound(request)).toMatchObject({ code: 'restart_waiting', message: expect.stringContaining('Pin it') });
+      now += 15 * 60_000;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await d.refresh.resumeWaiting({ online: 'pine' });
+        expect(warn).toHaveBeenCalledWith(expect.any(String), 42, expect.stringContaining('Pine does not answer'));
+        await d.refresh.resumeWaiting({ claimed: 42 });
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(d.callOrder).toEqual([]);
+      } finally { warn.mockRestore(); }
+    });
+
+    it('resumes the original request once after the existing engine claims it', async () => {
+      let owner: string | null = null;
+      const p = { ...placement(), activeOwner: () => owner, send: async () => ({ ok: false }) };
+      const d = makeDeps({ ...missing, placement: p });
+      expect(await d.refresh.respawnDeadBound(request)).toMatchObject({ code: 'restart_waiting' });
+      owner = 'oak';
+      await d.refresh.resumeWaiting({ claimed: 42 });
+      await d.refresh.resumeWaiting({ online: 'pine' });
+      expect(d.callOrder).toEqual(['removeResume', 'respawner']);
+      expect(d.respawner).toHaveBeenCalledWith(request.sessionName, 42, request.followUpPrompt);
+    });
+
+    it('follows a takeover on another computer without asking it on every heartbeat', async () => {
+      let owner: string | null = null;
+      const send = vi.fn(async (id: string, cmd: { type: string }) => {
+        if (!owner) return { ok: false };
+        if (cmd.type === 'session-status') return { ok: true, result: { restartStatus: { topic: 42, recordId: id } } };
+        return { ok: true, result: { ok: true, topicId: 42, newSessionName: 'new-chat' } };
+      });
+      const d = makeDeps({ ...missing, placement: { ...placement(), activeOwner: () => owner, send } });
+      expect(await d.refresh.respawnDeadBound(request)).toMatchObject({ code: 'restart_waiting' });
+      owner = 'fir';
+      await d.refresh.resumeWaiting({ ownership: true });
+      await d.refresh.resumeWaiting({ ownership: true });
+      expect(send).toHaveBeenCalledTimes(4);
+      expect(send).toHaveBeenLastCalledWith('fir', expect.objectContaining({ type: 'refresh-live-topic', fresh: true }), expect.any(Number));
+      expect(d.callOrder).toEqual([]);
+    });
+
+    it('drops a waiting request when a stop precedes the peer return', async () => {
+      let stopped = false;
+      const p = { ...placement(), stopped: () => stopped, send: async () => ({ ok: false }) };
+      const d = makeDeps({ ...missing, placement: p });
+      await d.refresh.respawnDeadBound(request);
+      expect(d.callOrder).toEqual([]);
+      stopped = true;
+      await d.refresh.resumeWaiting({ online: 'pine' });
+      stopped = false;
+      await d.refresh.resumeWaiting({ claimed: 42 });
+      expect(d.callOrder).toEqual([]);
+    });
+
+    it('never starts locally after the live holder loses the restart reply', async () => {
+      const send = async (id: string, cmd: { type: string }) => {
+        if (cmd.type !== 'session-status') throw new Error('lost reply');
+        return { ok: true, result: { restartStatus: { topic: 42, recordId: id === 'pine' ? 'live' : null } } };
+      };
+      const d = makeDeps({ ...missing, placement: { ...placement(), send } });
+      expect(await d.refresh.respawnDeadBound(request)).toMatchObject({ code: 'restart_unconfirmed' });
+      await d.refresh.resumeWaiting({ online: 'pine' });
+      expect(d.callOrder).toEqual([]);
+    });
+
+    it('checks the observed record and waits for the model settings before killing it', async () => {
+      const profileAt = '2025-02-01T10:00:00Z';
+      let applied: string | undefined;
+      const pullProfile = vi.fn(async () => { applied = profileAt; });
+      const d = makeDeps({ topicId: 42, stateSession: { id: 'live', tmuxSession: request.sessionName },
+        placement: { ...placement(), profileAt: () => applied, pullProfile } });
+      d.telegram.restartBinding = () => request.sessionName;
+      vi.mocked(d.sessionManager.isSessionAlive!).mockReturnValue(true);
+      const cmd = { type: 'refresh-live-topic' as const, topicId: 42, profileAt, recordId: 'old', fresh: true };
+      expect(await d.refresh.restartObserved?.(cmd, 'fir')).toMatchObject({ ok: false });
+      expect(pullProfile).not.toHaveBeenCalled();
+      expect(d.callOrder).toEqual([]);
+      expect(await d.refresh.restartObserved({ ...cmd, recordId: 'live' }, 'fir')).toMatchObject({ ok: true });
+      expect(pullProfile).toHaveBeenCalledWith(42, 'fir');
+      expect(d.callOrder[0]).toBe('killSession');
     });
   });
 
