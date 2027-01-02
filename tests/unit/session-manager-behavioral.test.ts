@@ -916,6 +916,11 @@ describe('SessionManager.isTranscriptRecentlyActive', () => {
     expect(sm.isTranscriptRecentlyActive(session(), 120_000)).toBe(false);
   });
 
+  it('tells when a session with a login folder of its own last wrote to its record', () => {
+    writeTranscript(10 * 60_000);
+    expect(sm.transcriptMtimeMs(session())).toBe(fs.statSync(writtenPath!).mtimeMs);
+  });
+
   it('returns false with no claudeSessionId (unresolvable ⇒ not activity evidence)', () => {
     writeTranscript(1_000);
     expect(sm.isTranscriptRecentlyActive(session({ claudeSessionId: undefined }), 120_000)).toBe(false);

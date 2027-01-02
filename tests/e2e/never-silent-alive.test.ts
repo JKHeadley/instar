@@ -19,6 +19,7 @@ import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { buildNeverSilent, neverSilentConfig, type NeverSilentWiringInput } from '../../src/monitoring/neverSilent/neverSilentWiring.js';
 import { observeRejectedConversationReply, setNeverSilentInstance } from '../../src/server/neverSilentRoutes.js';
+import { SessionMonitor } from '../../src/monitoring/SessionMonitor.js';
 import type { IntelligenceProvider, InstarConfig } from '../../src/core/types.js';
 import type { TapAnswer } from '../../src/messaging/settledCard.js';
 
@@ -150,6 +151,38 @@ describe('never-silent conversations — production wiring', () => {
     expect(src).toContain("neverSilent.observeLogged('telegram'");
     expect(src).toContain("neverSilent.observeLogged('slack'");
     expect(src).toContain('neverSilent.start()');
+  });
+
+  it('a session that went quiet with a message waiting is judged by this wiring and restarted once', async () => {
+    const { stateDir } = await boot();
+    let answer = 'working-slow';
+    const referee = { evaluate: async () => `{"class":"${answer}","confidence":0.95,"actions":"none","reason":"sample"}` } as unknown as IntelligenceProvider;
+    const { ns } = wiring(stateDir, { refereeFor: (fw) => (fw === 'codex-cli' ? referee : null) });
+    const start = Date.parse('2031-05-06T10:00:00Z');
+    let now = start; const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const restarts: string[] = [];
+      const monitor = new SessionMonitor({
+        getActiveTopicSessions: () => new Map([[42, 'agent-topic']]), captureSessionOutput: () => 'timetable read', isSessionAlive: () => true,
+        getTopicHistory: () => [{ text: 'Which train?', fromUser: true, timestamp: new Date(start).toISOString() }], sendToTopic: async () => undefined,
+        quietStatePath: path.join(stateDir, 'state', 'quiet.json'),
+        quietSession: {
+          screen: async () => 'timetable read', isProtected: () => false, workState: async () => 'idle', recordChangedAt: () => start,
+          judge: ns.judgeSession, restart: async (name) => { restarts.push(name); return true; },
+        },
+      });
+      const minutes = async (n: number) => { for (let i = 0; i < n; i++) { now += 60_000; await monitor.poll(); } };
+      await monitor.poll();
+      await minutes(12);
+      expect(restarts).toEqual([]);
+      answer = 'gone-quiet';
+      await minutes(30);
+      expect(restarts).toEqual(['agent-topic']);
+    } finally { clock.mockRestore(); }
+    const src = fs.readFileSync(path.join(__dirname, '../../src/commands/server.ts'), 'utf8');
+    expect(src).toContain('_judgeSilentSession = neverSilent.judgeSession;');
+    expect(src).toContain("followUpPrompt, reason: 'quiet-with-message-waiting', beforeKill");
+    expect(src).toContain('_quietRestartPrompt = async (name) => quietRestartPrompt(await keyConversationLines(name), keyNoticeTexts);');
   });
 
   it('stays silent when a later text is stopped long after a question was answered', async () => {

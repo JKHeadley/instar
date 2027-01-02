@@ -9659,6 +9659,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         framework: session.framework ?? 'claude-code',
         sessionId,
         projectDir: session.cwd ?? this.config.projectDir,
+        ...this.claudeConfigHomeOption(session),
       });
       if (!jsonlPath) return null;
       return fs.statSync(jsonlPath).mtimeMs;
