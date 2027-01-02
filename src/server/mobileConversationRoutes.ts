@@ -20,6 +20,8 @@ import {DegradationReporter} from '../monitoring/DegradationReporter.js';
  *   DELETE /mobile/conversations/:key                delete   {requestId}
  *   POST   /mobile/chat/app/:key                     send     {text, requestId}
  *   GET    /mobile/chat/app/:key/messages?before=    browse (backwards, (at,eventId) order)
+ *   POST   /mobile/chat/app/:key/reply               answer one message {text, requestId, replyTo: {eventId}}
+ *   GET    /mobile/chat/app/:key/reply-previews?eventId=  the answered messages, fresh, for up to 50 answers
  *   GET    /mobile/chat/app/:key/events?cursor=      sync (this machine's ingest order)
  *   POST   /mobile/conversations/read                 read report {marks:[{ref,id,atMs,machine?}]} (mobile-unread-messages §3.5)
  *   GET    /mobile/conversations/read-markers?cursor= this machine's merged read markers (Bearer only; the catch-up between machines)
@@ -63,7 +65,8 @@ import {
   canonicalConversationKey, cleanConversationTitle, derivedEventId, isAppConversationKey, newAppConversationKey, removeAuthorityTokens,
 } from '../core/appConversationText.js';
 import { isOwnerPerson } from '../core/MobilePeople.js';
-import { messagePreview, type BrowsedMessage, type DeviceSignedOrigin, type MachineReceipt, type MediaMessageEvent, type MessageEvent } from '../core/AppConversationStore.js';
+import type { StoredReplyReference } from '../core/quotedReply.js';
+import { messagePreview, type StoredAppEvent, type BrowsedMessage, type DeviceSignedOrigin, type MachineReceipt, type MediaMessageEvent, type MessageEvent } from '../core/AppConversationStore.js';
 import { signReceipt, signRedaction, signRedactionV2, sha256Hex, type MachineSigner, type OriginVerdict } from '../core/AppRecordSignatures.js';
 import {
   MAX_ATTACHMENTS, pushPreviewBody, type AppAttachment,
@@ -136,6 +139,8 @@ export interface ConversationListRow {
   /** Owner only, for display: a Telegram chat the agent made, silent for fourteen days, in which no person is known to
    *  have written (quietAgentChats). It proves nothing: `agentWorkOnly` stays the only proof. */
   quietAgentChat?: true;
+  /** What this reader may do with one message of this conversation. Absent: nothing beyond sending. */
+  messageActions?: { reply: true };
 }
 
 /** The unread fields of a row as the app receives them (§3.5). */
@@ -240,6 +245,7 @@ function sanitizePeerMessage(raw: unknown, machine: string, display?: OriginDisp
     deliveryState: typeof m.deliveryState === 'string' && /^(pending|delivered|refused|intercepted|unknown)$/.test(m.deliveryState) ? m.deliveryState : 'unknown',
     originVerified: 'unknown', machine,
     ...(files > 0 ? { filesOnOtherMachine: files } : {}),
+    ...(m.reply && typeof m.reply === 'object' ? { reply: { eventId: replyEventId({ eventId: (m.reply as { eventId?: unknown }).eventId }) } } : {}),
     ...(typeof m.senderName === 'string' && m.senderName.length > 0 ? { senderName: m.senderName.slice(0, 128) } : {}),
     ...(m.senderRole === 'owner' || m.senderRole === 'msp' || m.senderRole === 'team' ? { senderRole: m.senderRole } : {}),
     // A peer's origin row is re-checked; its display bits are replaced by this machine's (§4).
@@ -438,6 +444,8 @@ export interface MobileConversationRouteDeps {
   /** `mobilePairing.native.media.enabled`, resolved at boot. */
   mediaEnabled?: boolean;
   machineId: () => string;
+  /** False while a machine of this agent that answers now cannot keep "this message answers that one". */
+  quotedReplies?: () => boolean;
   /** Whether this server can answer a "Catch me up" tap now; the page shows the button only then. */
   catchUp?: () => boolean;
   /**
@@ -640,6 +648,23 @@ export function answerRouted(s: Pick<AppConversationService, 'appendDelivery' | 
   return { status: 503, body: { error: 'owner-unavailable', detail: 'Your message is saved, but the machine that runs this conversation is not available right now. Try again shortly.' } };
 }
 
+type AnsweringMessage = Pick<BrowsedMessage, 'text' | 'origin' | 'receivedAt' | 'receipt' | 'attachments' | 'replyTo'>;
+type BrowsedSource = StoredAppEvent & (MessageEvent | MediaMessageEvent);
+
+/** The id inside `replyTo: { eventId }`, or null when it holds anything else. */
+function replyEventId(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const { eventId, ...more } = raw as Record<string, unknown>;
+  return typeof eventId === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(eventId) && Object.keys(more).length === 0 ? eventId : null;
+}
+
+/** One stored message of a live conversation, by its event id. */
+function messageSource(s: AppConversationService, key: string, eventId: string): BrowsedSource | null {
+  if (!s.liveConversation(key)) return null;
+  const ev = s.store.getEvent(key, eventId);
+  return ev && (ev.kind === 'message' || ev.kind === 'media-message') ? ev : null;
+}
+
 export function createMobileConversationRouter(deps: MobileConversationRouteDeps): Router {
   const router = Router();
   const now = deps.now ?? Date.now;
@@ -686,6 +711,30 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     };
   };
 
+
+  /** Named only while every machine that answers now keeps the link; an older one would drop it and call the message unproven. */
+  const repliesOn = (): boolean => { try { return deps.quotedReplies?.() !== false; } catch { return false; } }; // @silent-fallback-ok — unreadable machine list: no Reply button
+  const replyRow = (req: Request, key: string, eventId: string): Record<string, unknown> => {
+    const ev = messageSource(svc!, key, eventId);
+    if (!ev || !deps.pairing.mayReadStored(devicePersonOf(req), key, ev)) return { state: 'unavailable' };
+    const agent = deps.config.projectName ?? 'agent';
+    return {
+      state: 'available', eventId: ev.eventId, messageId: ev.messageId, at: ev.at,
+      preview: messagePreview(ev.kind === 'media-message' ? { text: ev.text, attachments: ev.attachments } : { text: ev.text }),
+      senderName: ev.role === 'agent' ? agent.charAt(0).toUpperCase() + agent.slice(1) : ev.senderName ?? svc!.ownerName(),
+    };
+  };
+  /** Only a full valid signature proves which message was meant. A masked request keeps no signed body, and a row that
+   *  only another machine holds was not checked here. */
+  const unproven = (row: Record<string, unknown>): Record<string, unknown> => row.state === 'available' ? { ...row, verified: false } : row;
+  /** What an answering message shows of the one it answers, for this reader and now. The stored address itself is never given out. */
+  const replyField = (req: Request, key: string, m: AnsweringMessage, known?: OriginVerdict): { reply?: Record<string, unknown> } => {
+    if (!m.replyTo) return {};
+    const verdict = known ?? svc!.verify({ ...m, conversationKey: key });
+    if (verdict === 'failed' || !m.replyTo.eventId) return { reply: { state: 'unavailable' } };
+    const row = replyRow(req, key, m.replyTo.eventId);
+    return { reply: verdict === 'verified' ? row : unproven(row) };
+  };
 
   /** Sends and conversation mutations keep separate buckets, so renames can never starve sends. */
   const rateIn = (bucket: Map<string, number[]>, deviceId: string): boolean => {
@@ -1103,8 +1152,10 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     let recorded: RecordedProjects | null = null;
     try { recorded = scope ? deps.recordedProjects?.() ?? null : null; } catch { /* @silent-fallback-ok: unreadable project records leave the confirmed projects, as before. */ }
     const mayShowParent = (key: string): boolean => (key.startsWith('app:') ? !svc?.store.isHiddenConversation?.(key.slice(4)) : true) && deviceMayUse(deps.pairing, req, key);
+    const mayAnswer = principalOf(req).kind === 'device' && repliesOn();
     const withTree = (rows: ConversationListRow[]): ConversationListRow[] => rows.map((r) => {
-      const { projectConversationKey: _project, ...base } = r;
+      const { projectConversationKey: _project, ...plain } = r;
+      const base: ConversationListRow = mayAnswer && person && r.platform === 'app' && deps.pairing.mayUse(person, String(r.id), 'send') ? { ...plain, messageActions: { reply: true } } : plain;
       let row: ConversationListRow = base;
       if (base.platform === 'app') {
         const { parentConversationKey: _parent, creationSource: _source, hierarchyState: _state, ...ordinary } = base;
@@ -1504,7 +1555,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
   });
 
   // ── Send ──
-  router.post('/mobile/chat/app/:key', async (req: Request, res: Response) => {
+  const sendApp = async (req: Request, res: Response, asReply: boolean): Promise<void> => {
     const deviceId = gate(req, res); if (!deviceId) return;
     const s = svc!;
     const requests = s.deps.requests;
@@ -1516,6 +1567,10 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const text = typeof body.text === 'string' ? body.text.trim() : '';
     if (!validRequestId(res, body.requestId)) return;
     const requestId = body.requestId;
+    // Which message this one answers. An exact stop is only a stop: its quote is not looked at, so nothing can hold it up.
+    if (!asReply && body.replyTo !== undefined) { res.status(400).json({ error: 'invalid-reply-reference' }); return; }
+    const quotedId = asReply && !isExactStopMessage(text) ? replyEventId(body.replyTo) : null;
+    if (asReply && !isExactStopMessage(text) && (!quotedId || req.originalUrl.includes('?'))) { res.status(400).json({ error: 'invalid-reply-reference' }); return; }
     // Media (§4.3): a body with attachments creates a `media-message`. An exact emergency stop
     // never waits on its files: it is handled as the text it is and the uploads simply expire.
     const wantsMedia = body.attachments !== undefined && !isExactStopMessage(text);
@@ -1528,7 +1583,8 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     }
     if ((text.length < 1 && !wantsMedia) || text.length > 4000) { res.status(400).json({ error: 'text must be 1-4000 characters' }); return; }
     // The idempotency hash covers the text and each file's signed fields (§4.3).
-    const hash = signedFiles ? hashOf('app-send', key, text, ...signedFileHashParts(signedFiles)) : hashOf('app-send', key, text);
+    const op = quotedId ? ['app-reply', quotedId] : ['app-send'];
+    const hash = signedFiles ? hashOf(...op, key, text, ...signedFileHashParts(signedFiles)) : hashOf(...op, key, text);
     const seed = `${deviceId}\u0000${requestId}`;
     const messageId = derivedEventId('msg', seed);
     const eventId = derivedEventId('op', seed);
@@ -1559,6 +1615,21 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     // A pruned old request must never become a NEW stop against a later session.
     // Retained results were answered above; fresh exact stops still bypass feature/rate gates.
     if (!requestIdAgeOk(requestId, now())) { res.status(400).json({ error: 'request-id-too-old' }); return; }
+
+    // The answered message, as this person may see it now. Gone and "not yours to see" are one answer.
+    const answered = (): BrowsedSource | null => {
+      if (!quotedId) return null;
+      const ev = messageSource(s, key, quotedId);
+      return ev && deps.pairing.mayReadStored(devicePersonOf(req), key, ev) ? ev : null;
+    };
+    const sourceGone = (): void => { res.status(409).json({ error: 'reply-source-unavailable', detail: 'The message you’re replying to isn’t available. Your text wasn’t sent.' }); };
+    let replyTo: StoredReplyReference | null = null;
+    if (quotedId) {
+      if (!repliesOn()) { res.status(503).json({ error: 'quoted-replies-unavailable', detail: 'Another computer of your agent needs an update before it can handle replies. Your text wasn’t sent.' }); return; }
+      const source = answered();
+      if (!source) { sourceGone(); return; }
+      replyTo = { conversationKey: canonicalConversationKey(key), eventId: source.eventId, messageId: source.messageId };
+    }
 
     // Step 2a — an exact emergency stop skips the feature setting and the rate limit.
     const exactStop = isExactStopMessage(text);
@@ -1602,6 +1673,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       eventId, conversationKey: key, messageId, role: 'operator' as const, text: delivered,
       at: receivedAt, machineId: deps.machineId(), receivedAt,
       ...(signed.origin ? { origin: signed.origin } : {}), ...(signed.receipt ? { receipt: signed.receipt } : {}),
+      ...(replyTo ? { replyTo } : {}),
       // People and roles §3.3: who sent it, recorded at accept time.
       ...(sender ? { senderName: sender.name, senderRole: sender.role } : {}), ...(senderPerson ? { senderPerson } : {}),
     };
@@ -1629,6 +1701,11 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         featureEvidence.record('mobilePairing.native.media', { kind: 'error', reason: 'files could not be claimed for the message', context: { messageId, files: uploadIds.length, status: refused.status } });
         requests.release(deviceId, requestId); res.status(refused.status).json(refused.body); return;
       }
+    }
+    // The files took a moment: the answered message must still be there, and still this person's to see.
+    if (replyTo && !answered()) {
+      if (msg.kind === 'media-message') s.media.releaseClaim(uploadIds, messageId);
+      requests.release(deviceId, requestId); sourceGone(); return;
     }
     // Publish and append with no await between them (media review finding 1): nothing can remove
     // a blob after it is published and before the event that references it is stored.
@@ -1803,7 +1880,10 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     s.appendDelivery(key, messageId, outcome, seed);
     featureEvidence.record('mobilePairing.native', { kind: outcome === 'delivered' && originVerdict !== 'failed' ? 'fired' : 'error', reason: originVerdict === 'failed' ? `failed verdict on a message: ${outcome}` : `message ${outcome}`, context: { messageId, deviceId, outcome, originVerdict, files: stored.length, redacted: removedKinds.size > 0, senderRole: sender?.role ?? null } });
     finish(200, { ok: true, outcome, conversationKey: key, eventId, messageId, deliveryState: outcome, ...extras });
-  });
+  };
+  router.post('/mobile/chat/app/:key', (req: Request, res: Response) => sendApp(req, res, false));
+  // An answer to one message has its own path: a machine that does not know it says so, and the link is never lost in silence.
+  router.post('/mobile/chat/app/:key/reply', (req: Request, res: Response) => sendApp(req, res, true));
 
   // Where a conversation runs and whether it can be brought back (app-conversations-in-the-pool §2.2). A
   // conversation whose machine is down has no session row, so the session menu can't say this.
@@ -1871,7 +1951,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const display = deps.originDisplay?.() ?? { ...DEFAULT_ORIGIN_DISPLAY };
     const originCtx = { display, selfMachineId: deps.machineId(), agentName: deps.config.projectName ?? 'agent' };
     const rows = shown.map((m) => {
-      const row = historyRow(m, (x) => svc!.verify({ ...x, conversationKey: key }), svc!, originCtx);
+      const row: Record<string, unknown> = { ...historyRow(m, (x) => svc!.verify({ ...x, conversationKey: key }), svc!, originCtx), ...replyField(req, key, m) };
       const heldFrom = reader === null || isOwnerPerson(reader) ? deps.pairing.heldFrom(key, m) : [];
       return heldFrom.length > 0 ? { ...row, heldFrom } : row;
     });
@@ -1900,6 +1980,12 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       : { results: [], failed: [] };
     const byId = new Map<string, Record<string, unknown>>();
     for (const r of rows) byId.set(String(r.eventId), { ...r, machine: self });
+    // Only the address of a peer's answered message is taken over; its text is looked up here, for this reader.
+    for (const p of peers.results) for (const r of p.rows) {
+      const link = r.reply as { eventId?: unknown } | undefined;
+      if (!link) continue;
+      r.reply = typeof link.eventId === 'string' ? unproven(replyRow(req, key, link.eventId)) : { state: 'unavailable' };
+    }
     for (const p of peers.results) for (const r of p.rows) {
       const mine = byId.get(String(r.eventId));
       if (!mine) { byId.set(String(r.eventId), r); continue; }
@@ -1940,6 +2026,24 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     res.json({ title: name.charAt(0).toUpperCase() + name.slice(1), body: pushPreviewBody(m.attachments ?? [], typeof m.text === 'string' ? m.text : '') });
   });
 
+  // ── Answered messages, fresh ──
+  router.get('/mobile/chat/app/:key/reply-previews', (req: Request, res: Response) => {
+    if (!readGate(req, res)) return;
+    const key = String(req.params.key);
+    if (!allowed(req, res, key)) return;
+    if (!svc!.liveConversation(key)) { res.status(404).json({ error: 'unknown-conversation' }); return; }
+    const asked = (Array.isArray(req.query.eventId) ? req.query.eventId : [req.query.eventId]).map((eventId) => replyEventId({ eventId }));
+    if (asked.length > 50 || asked.some((id) => !id)) { res.status(400).json({ error: 'invalid-event-id' }); return; }
+    const reader = devicePersonOf(req);
+    const messages = [...new Set(asked as string[])].flatMap((eventId) => {
+      const ev = messageSource(svc!, key, eventId);
+      if (!ev || !deps.pairing.mayReadStored(reader, key, ev)) return [];
+      const field = replyField(req, key, ev);
+      return field.reply ? [{ eventId, reply: field.reply }] : [];
+    });
+    res.json({ conversationKey: key, messages });
+  });
+
   // ── Sync ──
   router.get('/mobile/chat/app/:key/events', async (req: Request, res: Response) => {
     if (!readGate(req, res)) return;
@@ -1961,14 +2065,14 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         if (e.kind === 'pin' && !svc!.store.getMessageEvent(key, about)) return false;
         return deps.pairing.mayReadMessageId(devicePersonOf(req), key, about);
       }).map((e) => {
-        const { origin: _origin, receipt: _receipt, ingestSeq: _seq, creationContext: _creationContext, ...rest } = e as typeof e & { origin?: DeviceSignedOrigin; receipt?: MachineReceipt; creationContext?: AppCreationContext };
+        const { origin: _origin, receipt: _receipt, ingestSeq: _seq, creationContext: _creationContext, replyTo: _replyTo, ...rest } = e as typeof e & { replyTo?: StoredReplyReference; origin?: DeviceSignedOrigin; receipt?: MachineReceipt; creationContext?: AppCreationContext };
         return {
           ...rest,
           ...(e.kind === 'message' || e.kind === 'media-message' ? (() => {
             const verdict = svc!.verify(e);
             const via = svc!.originApprovedVia(e, verdict);
             const client = svc!.originClient(e, verdict);
-            return { originVerified: verdict, ...(via ? { originApprovedVia: via } : {}), ...(client ? { originClient: client, ...originDeviceOf(e) } : {}) };
+            return { originVerified: verdict, ...(via ? { originApprovedVia: via } : {}), ...(client ? { originClient: client, ...originDeviceOf(e) } : {}), ...replyField(req, key, e, verdict) };
           })() : {}),
           ...(e.kind === 'media-message' ? { attachments: attachmentRows(e.attachments, svc!) } : {}),
           // A server transcript is scrubbed on read too (a peer may have stored it unscrubbed).
