@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { getDefaultJobs } from '../../src/commands/init.js';
+import { installBuiltinJobs } from '../../src/scheduler/InstallBuiltinJobs.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const TEMPLATE = path.resolve(__dirname, '../../src/scaffold/templates/jobs/instar/reflection-trigger.md');
@@ -128,7 +129,8 @@ for line in sys.stdin.buffer:
     try: events.append(dict(json.loads(line.decode("utf-8", "replace"))))
     except (ValueError, TypeError): pass
 ` +
-    canonical.slice(canonical.indexOf('for e in [e for e in events')).replace('if not parsed:', 'if not events:');
+    canonical.slice(canonical.indexOf('for e in [e for e in events')).replace('if not parsed:', 'if not events:')
+      .replace(/echo "1\. Add the insight[^\n]*/, () => 'echo "1. Update .instar/MEMORY.md with the insight (append to the file)"');
   const migrator = new PostUpdateMigrator({ projectDir: root, stateDir: root, port: 4042, hasTelegram: false, projectName: 'test' });
   // The template literal in the jq version consumed the backslashes before parentheses.
   const jq = old.slice(0, old.indexOf('tail -500')) + `tail -500 "$RECENT_LOGS" 2>/dev/null | jq -r 'select(.type | IN("job_triggered","job_gate_skip","job_skipped") | not) | "(.timestamp) [(.type)] (.summary // .metadata.slug // "")"' | tail -100
@@ -148,4 +150,39 @@ tail -500 "$RECENT_LOGS" 2>/dev/null | jq -r '.type' 2>/dev/null | sort | uniq -
     }
   }
   expect(old).not.toBe(canonical);
+});
+
+it.each([
+  ['insight-harvest', /Add patterns worth preserving[^\n]*/, 'Also update MEMORY.md with any patterns worth preserving long-term.'],
+  ['reflection-trigger', /echo "1\. Add the insight[^\n]*/, 'echo "1. Update .instar/MEMORY.md with the insight (append to the file)"'],
+])('%s names the part of MEMORY.md an export keeps, on fresh and on installed agents', (slug, line, before) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'memory-place-'));
+  dirs.push(root);
+  const now = (getDefaultJobs(4042) as Job[]).find(j => j.slug === slug)!.execute.value;
+  const install = () => installBuiltinJobs({ agentStateDir: root, packageRoot: path.resolve(__dirname, '../..'), port: 4042 });
+  expect(install().errors).toEqual([]);
+  const installed = path.join(root, 'jobs', 'instar', `${slug}.md`);
+  const shipped = fs.readFileSync(installed, 'utf8');
+  for (const text of [now, shipped]) {
+    const place = text.match(line)?.[0] ?? '';
+    expect(place).toMatch(/at the end of \.instar\/MEMORY\.md, below the line that begins with Auto-generated from SemanticMemory/);
+    expect(place).toContain('Never write above that line');
+  }
+
+  fs.writeFileSync(installed, shipped.replace(line, () => before));
+  expect(install().errors).toEqual([]);
+  expect(fs.readFileSync(installed, 'utf8')).toBe(shipped);
+
+  const file = path.join(root, 'jobs.json');
+  const old = now.replace(line, () => before);
+  const migrator = new PostUpdateMigrator({ projectDir: root, stateDir: root, port: 4042, hasTelegram: false, projectName: 'test' });
+  for (const [value, wanted] of [[old, now], [old + ' # custom', old + ' # custom']]) {
+    fs.writeFileSync(file, JSON.stringify([{ slug, enabled: false, execute: { type: 'prompt', value } }]));
+    for (let i = 0; i < 2; i++) {
+      const result = { upgraded: [] as string[], skipped: [] as string[], errors: [] as string[] };
+      migrator['migrateLegacyDefaultJobs'](result);
+      expect(result.errors).toEqual([]);
+      expect(JSON.parse(fs.readFileSync(file, 'utf8'))[0]).toEqual({ slug, enabled: false, execute: { type: 'prompt', value: wanted } });
+    }
+  }
 });

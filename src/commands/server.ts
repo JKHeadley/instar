@@ -23730,6 +23730,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       },
       isPinnedSessionLive: (tmuxSession, sessionId) =>
         sessionManager.listRunningSessions().some((s) => s.tmuxSession === tmuxSession && s.id === sessionId),
+      onRead: (envelope) => messageRouter.reportTranscriptRead(envelope),
       onDeadLetter: (envelope, reason) => { messageRouter.reportTerminalFailure(envelope, reason); },
       // relay-asof-holder-skew §2: a role with no accepted holder yet is re-resolved each pass.
       redeliverUnresolved: (envelope, claim) => messageRouter.redeliverSameAgentLocal(envelope, claim),

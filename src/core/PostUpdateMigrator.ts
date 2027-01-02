@@ -172,6 +172,7 @@ import {
   PROMISE_ORIGIN_LINE,
   OUTBOUND_REVIEW_GUIDANCE,
   MEMORY_NOTE_LINE,
+  MEMORY_INDEX_CHECK,
   MEMORY_REVIEW,
 } from '../scaffold/templates.js';
 import { generateClaudeMd, INBOX_SUMMARY_LINE, MACHINE_COHERENCE_NOTICE, SECRET_SYNC_PUSH_GUIDANCE, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, RETIRED_MESSAGE_CHECK_WORDING, CROSS_AGENT_GROUNDING_SENTENCE, PRIVATE_VIEWS_SENTENCE, PEER_DARK_REPORT_GUIDE } from '../scaffold/templates.js';
@@ -4946,6 +4947,9 @@ export class PostUpdateMigrator {
       changes: [{
         prior: '\nEvaluate each entry against these criteria:\n',
         next: '\n' + MEMORY_REVIEW + '\n',
+      }, {
+        prior: 'by usefulness and propose removing them.\n\n### 5. Organization\n',
+        next: 'by usefulness and propose removing them.\n\n' + MEMORY_INDEX_CHECK + '\n\n### 5. Organization\n',
       }, {
         prior: `-d '{"category":"memory","insight":"...","confidence":"high"}'`,
         next: `-d '{"category":"memory","title":"Duplicate entries","description":"Describe the repeated pattern and what to keep."}'`,
@@ -9875,7 +9879,9 @@ if [[ "$ACTIVE" != "true" ]]; then`;
         ['reflection-trigger', [
           '33d31092537ba93e70fc6c0c550a95d54829673b7fbce832c55013ae5f8e5d45',
           'ed8ab6983895509bc0126425f2e466edb9427011ad2e111d58950109234abd14',
+          '2191c2ac2037fe5d3b9afc497d51dec901ebd72981a7deda0812285490b90873',
         ]],
+        ['insight-harvest', '69a68d6e75ecc4ce274eca1bd7a9e7166e85783caeb366f363ed973da17a1f29'],
         ['templates-drift-verifier', digest(OLD_TEMPLATES_DRIFT_COMMAND)],
         ['memory-export', 'cd74926127c62a2bdefcb06707cc158ec99a316d04bf4a64eaf623bb74181031'],
         ['feedback-retry', 'c1a1f627c33bd646ae3246a2dbb86ae213a579821fc9b1282be264fc9f5231d0'],

@@ -811,6 +811,19 @@ export class MessageStore implements IMessageStore {
     return this.readEnded('archive', messageId);
   }
 
+  /** A late receipt changes the archived record in place. It never goes back into the inbox. */
+  markArchivedRead(messageId: string, reason: string): boolean {
+    const ended = this.readEnded('archive', messageId);
+    if (!ended || ended.message.id !== messageId) return false;
+    const from = ended.delivery.phase;
+    if (from === 'read') return true;
+    if (from !== 'received' && from !== 'relaying') return false;
+    ended.delivery.transitions.push({ from, to: 'read', at: new Date().toISOString(), reason });
+    ended.delivery.phase = 'read';
+    this.writeWhole(path.join(this.basePath, 'archive', messageId + '.json'), ended);
+    return true;
+  }
+
   /** Read a message that was given up (deadLetter), or null. get() stays null for it: the retry acts on that. */
   async getDeadLettered(messageId: string): Promise<MessageEnvelope | null> {
     return this.readEnded('dead-letter', messageId);

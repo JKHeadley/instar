@@ -13,7 +13,9 @@ There are two ways to start. Pick the one that fits you.
 
 ## From the terminal
 
-You need Node.js 22.13 or later and one of Claude Code or Codex signed in to your subscription. Then run:
+You need Node.js 22.13 or later with npm and npx. If you don’t have it, [install Node.js](https://nodejs.org/en/download) first. If you see `npx: command not found`, check that Node.js and npm are installed, then open a new terminal.
+
+You also need a Claude or ChatGPT subscription. If you’re starting without Claude Code or Codex, run `npx instar@latest install` to install your choice and sign in. If you already have Claude Code or Codex, use the command below.
 
 ```bash
 npx instar

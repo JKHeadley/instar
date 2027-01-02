@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-notes-arrivals-and-first-steps",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T07:03:21.565Z",
+  "artifactPath": "upgrades/side-effects/group-notes-arrivals-and-first-steps.md",
+  "artifactSha256": "2d9b1eef2e190ef5188bc6f67263353a8ba9db88ff46d45540660b89eda5face",
+  "coveredFiles": [
+    "site/src/content/docs/installation.md",
+    "site/src/content/docs/quickstart.md",
+    "site/src/pages/index.astro",
+    "src/commands/init.ts",
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/messaging/DeliveryRetryManager.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/MessageStore.ts",
+    "src/scaffold/templates.ts",
+    "src/scaffold/templates/jobs/instar/insight-harvest.md",
+    "src/scaffold/templates/jobs/instar/reflection-trigger.md",
+    "tests/e2e/messages-reach-renamed-sessions-wiring.test.ts",
+    "tests/integration/messages-relay-machine-route.test.ts",
+    "tests/unit/approval-where-required-skill-text.test.ts",
+    "tests/unit/delivered-means-read.test.ts",
+    "tests/unit/messages-cross-machine-relay.test.ts",
+    "tests/unit/reflection-trigger-activity-digest.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three corrections. One adds a step to the text of a memory clean-up. One returns an arrival over the signed notice that exists. One changes words and links on the website. Nobody gets a message and no setting is added.",
+  "eli16Path": "upgrades/side-effects/notes-arrivals-and-first-steps.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-notes-arrivals-and-first-steps.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2351240f06cc518f27df4022154c54ced89b72025710c2ae62ed07086c4c7f01",
+    "excludedPaths": [],
+    "withheldPathCount": 17,
+    "checkedAt": "2027-01-02T07:03:22.948Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "An arrival that cannot reach the sending computer is tried once more after five minutes, and then it ends."
+  }
+}

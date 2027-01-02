@@ -104,6 +104,34 @@ describe('memory-hygiene learning example', () => {
     expect(run(root).upgraded).toEqual([]);
   });
 
+  it('measures the index a session loads, on fresh installs and once on installed skills', () => {
+    const root = fresh();
+    const copy = file(root, '.claude');
+    const current = fs.readFileSync(copy, 'utf8');
+    const step = current.split('### 4. Size Check')[1]?.split('### 5. Organization')[0] ?? '';
+    const script = step.split('~~~sh\n')[1]?.split('\n~~~')[0];
+    expect(script).toBeTruthy();
+    const measure = () => execFileSync('sh', ['-c', script!], { cwd: root, encoding: 'utf8' }).trim().split(/\s+/);
+    expect(measure()).toEqual(['no', 'index']); // said plainly, so that silence means the command failed
+    const index = path.join(root, '.instar/agent-memory/MEMORY.md');
+    fs.mkdirSync(path.dirname(index), { recursive: true });
+    fs.writeFileSync(index, 'é\n'.repeat(3)); // bytes count, not characters
+    expect(measure()).toEqual(['3', '9', '.instar/agent-memory/MEMORY.md']);
+
+    const prior = current.replace(/Then measure Claude Code's auto-memory index\.[\s\S]*?(?=### 5\. Organization)/, '');
+    expect(prior).not.toBe(current);
+    fs.writeFileSync(copy, prior + '\nLocal addition');
+    expect(run(root).errors).toEqual([]);
+    expect(fs.readFileSync(copy, 'utf8')).toBe(current + '\nLocal addition');
+    expect(run(root).upgraded).toEqual([]);
+    const own = prior.replace('propose removing them.', 'ask me first.');
+    fs.writeFileSync(copy, own);
+    const again = run(root);
+    expect(again.upgraded).toEqual([]);
+    expect(again.skipped.some((line) => line.includes('memory-hygiene') && line.includes('customized'))).toBe(true);
+    expect(fs.readFileSync(copy, 'utf8')).toBe(own);
+  });
+
   it('teaches dated notes on fresh installs and upgrades', () => {
     const projectDir = fresh();
     const migrator = new PostUpdateMigrator({ projectDir, stateDir: path.join(projectDir, '.instar'), port: 4042, hasTelegram: false, projectName: 'test' });

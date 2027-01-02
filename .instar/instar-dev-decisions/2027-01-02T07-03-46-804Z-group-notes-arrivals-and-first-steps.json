@@ -1,0 +1,160 @@
+{
+  "ts": "2027-01-02T07:03:46.804Z",
+  "slug": "group-notes-arrivals-and-first-steps",
+  "headCommit": "ab73e1599ac63ac82cb8006b6cb0cd0957a0abef",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 111,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "site/src/pages/index.astro",
+      "src/commands/init.ts",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/messaging/DeliveryRetryManager.ts",
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/MessageStore.ts",
+      "src/scaffold/templates.ts",
+      "src/scaffold/templates/jobs/instar/insight-harvest.md",
+      "src/scaffold/templates/jobs/instar/reflection-trigger.md"
+    ],
+    "addedLines": 97,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2351240f06cc518f27df4022154c54ced89b72025710c2ae62ed07086c4c7f01",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "An arrival that cannot reach the sending computer is tried once more after five minutes, and then it ends."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three corrections. One adds a step to the text of a memory clean-up. One returns an arrival over the signed notice that exists. One changes words and links on the website. Nobody gets a message and no setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T07-03-21-565Z-group-notes-arrivals-and-first-steps-aec2f755.json",
+      "hash": "dcd03d90c3f571daf15c0e7186ff46efad7f3370",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-notes-arrivals-and-first-steps.md",
+      "hash": "3b6d130bca9aea9e1c5233f48ce95dd010f197f1",
+      "stagedHash": "3b6d130bca9aea9e1c5233f48ce95dd010f197f1"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 116
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1347
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1475
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "site/src/pages/index.astro",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "701dd65a6569ea00e8cd23f45c2b834720590327",
+        "stagedBlob": "5a930155530892d17fa1564a6975e8c38f33db4e"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "07e3b46ccdd40d1f511aec16286e0f184bce1778",
+        "stagedBlob": "10a40892955a792c4b94ae55ffd9d0a869073b0f"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "2a1d1cdf2cc8a643495d51cab2d2dddc9734bedf",
+        "stagedBlob": "f078ab53518ab1007b7ce7c42858c4528aaa1061"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "a4bb5a3851076b04f50db11784fb633fbb5514d6",
+        "stagedBlob": "af02d6510ca590e0cf03268ae471dc22d4ebbbad"
+      },
+      {
+        "path": "src/messaging/DeliveryRetryManager.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "80980e57161fe06bfe25c68b497e804c60d48acc",
+        "stagedBlob": "6697b46f198e046c49452b6b024657fc18306e0c"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 50,
+        "deleted": 8,
+        "baseBlob": "b375599d53dac1662c07faac029d07af04aa0744",
+        "stagedBlob": "71e3aefc9d3979e75ccd58bdba72179a7386888b"
+      },
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "d103921672ff218edd40f0235434e011b586cacc",
+        "stagedBlob": "fd6291cebee40c5a31f5f22e19e8950ab98f71fe"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "1d927846bc2d503513e2f4e47031e539e0498f90",
+        "stagedBlob": "e6432c29d4df41a0eec27391b417c9d04f008417"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/insight-harvest.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f341477b2c72e4ba292f48f3e3b5e3ebd08259ed",
+        "stagedBlob": "f594c5fe2028718913548829b69a2056ebfba78d"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/reflection-trigger.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ea30722e2bbe85d262baa7448910d429dc7086d0",
+        "stagedBlob": "157b4ee97736a5ac93bdedba693f5c1b031d9549"
+      }
+    ]
+  }
+}
