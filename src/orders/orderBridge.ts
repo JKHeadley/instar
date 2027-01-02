@@ -61,7 +61,7 @@ export interface PickupTarget {
   standDown(): string | null;
   bindingMatches(): boolean;
   claim(): TopicClaim;
-  spawn(notice: string, recheck: () => boolean): Promise<boolean>;
+  spawn(notice: string, recheck: () => boolean, pickupStopped: () => boolean): Promise<boolean>;
 }
 export type PickupResolver = (key: ConversationKeys) => PickupTarget | null;
 
@@ -82,9 +82,9 @@ export interface TopicStartDeps {
   /** False when the topic is bound to a project this server does not run. */
   bindingMatches?: (topicId: number) => boolean;
   /** Restart a registered dead session. Must not post anything to the person. */
-  respawn: (session: string, topicId: number, brief: string) => Promise<void>;
+  respawn: (session: string, topicId: number, brief: string, pickupStopped: () => boolean) => Promise<void>;
   /** Start a new session for a topic that never had one. */
-  spawn: (topicId: number, brief: string) => Promise<void>;
+  spawn: (topicId: number, brief: string, pickupStopped: () => boolean) => Promise<void>;
 }
 
 /**
@@ -112,6 +112,7 @@ export function buildTopicStartPath(d: TopicStartDeps): StartConversation {
         if (alive === 'indeterminate') return { started: false, reason: 'session status is unknown' };
         if (alive) return { started: false, reason: 'a session is already running for it' };
       }
+      const decision = new Date().toISOString();
       const since = opts?.since;
       if (target || since) {
         const stopped = target ? target.stopped(since ?? '') : d.operatorStoppedSince?.(topicId, since ?? '');
@@ -123,6 +124,11 @@ export function buildTopicStartPath(d: TopicStartDeps): StartConversation {
       if (target ? !target.bindingMatches() : d.bindingMatches && !d.bindingMatches(topicId)) return { started: false, reason: 'the conversation is bound to another project' };
       const claim = target ? target.claim() : d.claim(topicId);
       if (!claimAllowsStart(claim)) return { started: false, reason: `the conversation's ownership answered ${claim}` };
+      // Only a confirmed stop since this decision cancels a newly created session.
+      const pickupStopped = () => {
+        const stop = target ? target.stopped(decision) : d.operatorStoppedSince?.(topicId, decision);
+        return stop === true;
+      };
       if (target && ref) {
         // The app start can wait for a message or a memory check under its lock.
         const recheck = () => {
@@ -132,16 +138,17 @@ export function buildTopicStartPath(d: TopicStartDeps): StartConversation {
           return (!name || !d.isAlive(name)) && current.stopped(opts?.since ?? '') === false
             && current.standDown() === null && current.bindingMatches() && claimAllowsStart(current.claim());
         };
-        const started = await target.spawn(`Internal notice. Write nothing in the conversation because of this.\n${brief}`, recheck);
+        const started = await target.spawn(`Internal notice. Write nothing in the conversation because of this.\n${brief}`, recheck, pickupStopped);
         return { started, reason: started ? 'started its session' : 'the conversation declined the start' };
       }
       if (live) {
-        await d.respawn(live, topicId, brief);
+        await d.respawn(live, topicId, brief, pickupStopped);
         return { started: true, reason: 'restarted its session' };
       }
-      await d.spawn(topicId, brief);
+      await d.spawn(topicId, brief, pickupStopped);
       return { started: true, reason: 'started its session' };
     } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code === 'PICKUP_STOPPED') return { started: false, reason: 'the operator stopped this conversation during startup' };
       if (ref) {
         // Exception messages and stacks can include the brief or session name.
         const code = (err as NodeJS.ErrnoException | null)?.code;

@@ -156,10 +156,12 @@ describe('a stop still counts after a server restart', () => {
     const live = new Map<string, string>();
     const killed = vi.fn(() => true);
     const record = vi.fn();
+    const since = iso(Date.now());
     const appStart = vi.fn(async () => true);
-    const state = { hidden: false, other: false, reachable: true, remote: false };
+    const state = { hidden: false, other: false, reachable: true, remote: false, stop: 0 };
     let finish!: (name: string) => void;
     const slack = {
+      getChannelMessages: () => [],
       getChannelResume: () => undefined,
       getSessionForChannel: (key: string) => live.get(key),
       registerChannelSession: (key: string, name: string) => live.set(key, name),
@@ -171,7 +173,10 @@ describe('a stop still counts after a server restart', () => {
       conversationSpawnProfile: () => ({ options: {} }), recordConversationSpawn: record, sessionLaunchedOn: () => null,
       sessionManager: {
         memoryAudienceKind: () => 'owner', isSessionAlive: (name: string) => name === 'inbound',
-        spawnInteractiveSession: () => new Promise<string>(resolve => { finish = resolve; }),
+        spawnInteractiveSession: (_brief: string, _name: unknown, opts: { pickupStopped?: () => boolean }) =>
+          new Promise<string>((resolve, reject) => {
+            finish = name => opts.pickupStopped?.() ? reject(Object.assign(new Error('cancelled'), { code: 'PICKUP_STOPPED' })) : resolve(name);
+          }),
         killSessionByTmuxName: killed,
       },
       conversationRegistry: { resolveByKey: (key: string) => ({
@@ -182,7 +187,7 @@ describe('a stop still counts after a server restart', () => {
         sessionFor: () => null, serves: () => true,
       },
       _appSessionStarter: appStart, _spawnAdmission: null, config: {},
-      operatorStopTimes: { lastStop: () => 0 }, processStopAt: () => 0, savedStopHolds: wake.savedStopHolds,
+      operatorStopTimes: { lastStop: () => state.stop }, processStopAt: () => 0, savedStopHolds: wake.savedStopHolds,
       _standDownRegistryRef: () => null, _standDownEnabled: false, _cosProtocol: null, _cosLoop: null,
       _orchestratorSpawnInFlight: new Set(), scopeVerifier: { loadTopicBindings: () => ({}) },
       _meshSelfId: 'east', _ownershipReadForDrain: () => ({ status: 'active', ownerMachineId: state.remote ? 'west' : 'east' }),
@@ -201,7 +206,7 @@ describe('a stop still counts after a server restart', () => {
     });
     return {
       state, live, killed, record, appStart, spawning: fixture.spawning as Map<string, number>,
-      start: (key: string) => start(key, 'Check the kiln.', { since: iso(Date.now()) }),
+      start: (key: string) => start(key, 'Check the kiln.', { since }),
       finish: () => finish('pickup'),
     };
   }
@@ -236,6 +241,18 @@ describe('a stop still counts after a server restart', () => {
     } finally {
       log.mockRestore();
     }
+  });
+
+  it('a stop while Slack starts prevents registration and releases the waiting key', async () => {
+    const f = pickupFixture();
+    const start = f.start('slack:TDEMO:CDEMO');
+    later(10);
+    f.state.stop = Date.now();
+    f.finish();
+    expect(await start).toEqual({ started: false, reason: expect.stringContaining('operator stopped') });
+    expect(f.record).not.toHaveBeenCalled();
+    expect(f.live.size).toBe(0);
+    expect((await f.start('slack:TDEMO:CDEMO')).reason).toContain('operator stopped');
   });
 
   it('a late Slack pickup ends only its own session when inbound work wins', async () => {

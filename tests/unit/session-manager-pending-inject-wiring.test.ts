@@ -152,6 +152,26 @@ describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
     };
   }
 
+  it('a stopped pickup ends its new pane before the brief can be delivered or replayed', async () => {
+    const kill = vi.spyOn(manager, 'killSession');
+    const deliver = vi.spyOn(manager as unknown as { handleReadyAndInject(): Promise<void> }, 'handleReadyAndInject').mockResolvedValue(undefined);
+    const opts = { telegramTopicId: 7, pickupStopped: () => mockTmuxSessions.size === 1 };
+    await expect(manager.spawnInteractiveSession('Inspect the kiln.', 'kiln', opts)).rejects.toThrow('Pickup stopped');
+    expect(kill).toHaveBeenCalledOnce();
+    expect(deliver).not.toHaveBeenCalled();
+    expect(mockTmuxSessions.size).toBe(0);
+    expect(pendingFiles()).toEqual([]);
+  });
+
+  it('a stopped pickup cannot end or write into the session a message opened first', async () => {
+    const name = await manager.spawnInteractiveSession(undefined, 'garden');
+    const inject = vi.spyOn(manager, 'injectMessage').mockReturnValue(true);
+    const opts = { telegramTopicId: undefined, pickupStopped: () => true };
+    await expect(manager.spawnInteractiveSession('Inspect the soil.', 'garden', opts)).rejects.toThrow('Pickup stopped');
+    expect(mockTmuxSessions.has(name)).toBe(true);
+    expect(inject).not.toHaveBeenCalled();
+  });
+
   it('records the pending inject at spawn and clears it after the inject runs', async () => {
     // Deterministic readiness: resolve true immediately so the inject runs on
     // the next microtask instead of polling capture-pane for 90s.
