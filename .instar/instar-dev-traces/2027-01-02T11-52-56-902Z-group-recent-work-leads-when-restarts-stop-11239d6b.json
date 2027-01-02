@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-recent-work-leads-when-restarts-stop",
+  "sessionId": "4c0578b2-1409-4da4-9cc0-3ec30b755cf4",
+  "timestamp": "2027-01-02T11:52:56.902Z",
+  "artifactPath": "upgrades/side-effects/group-recent-work-leads-when-restarts-stop.md",
+  "artifactSha256": "ac655e1a2f220abc60fe52cb4b0a91ae2d309d18bf66b814a6ab874ed5010e93",
+  "coveredFiles": [
+    "src/server/workProjectsRoutes.ts",
+    "tests/e2e/work-door-project-rows-alive.test.ts",
+    "tests/integration/work-door-project-actions.test.ts",
+    "tests/unit/console-project-rows.test.ts",
+    "tests/unit/work-projects-quiet-stalled.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Display-only change inside the existing Work projects route, preserving all verdicts, retry limits, permissions, and storage.",
+  "eli16Path": "upgrades/side-effects/recent-work-leads-when-restarts-stop.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-recent-work-leads-when-restarts-stop.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5e3bf4a3b39e08659d195bef22b421494c3f58e74d99dae01b1b332db95b9a59",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T11:52:57.470Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

@@ -21,6 +21,10 @@ And three buttons on the phone:
 2. **Pause / Resume.** Stops the Chief of Staff from checking, restarting or nudging the project, until resumed. This needs Face ID on Justin's phone.
 3. **Mark checked** on an item only Justin can judge. Also Face ID. When every such item is checked and every automatic check passes, the Chief of Staff finishes the project on its next check, just like the existing "Confirm it's done" button does.
 
+## When restarts stopped on their own
+
+When Instar stops restarting a project on its own because it hit a retry limit, the Work page still puts what matters most first. Paused and finished projects keep their headline, and a paused project asks nothing in Chats unless one of its own cards is waiting on you. If the project needs a decision from you, the headline says "Waiting on you". Otherwise, if real work happened within the last day and the latest check could be read, the headline says when work last happened, such as "Last work · yesterday" or today's local time, and the project moves down with working projects. The explanation of why automatic restarts stopped stays inside the project's details, and after one day without work the restart-limit sentence becomes the headline again.
+
 ## What it worked on last (26 Dec)
 
 An opened project also says what its conversation last worked on, with the time. The agent already writes such a summary each time a stretch of work ends; the page shows the newest one if it is less than three hours old. It is the agent's own note, not a promise and not proof that something is finished.

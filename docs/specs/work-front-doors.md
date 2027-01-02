@@ -387,6 +387,12 @@ Add one registry link with `ref` set to `work-goes-on-in:<project id>` or
 be named. The time of a successful review stays until the next scheduled
 run. While that run is in progress it can stay until the following scheduled
 time. A failed review, a disabled job or unreadable history removes the time.
-These details leave the quiet date and project state unchanged. A recorded
-pause takes precedence over activity inferred from a message, while a checked
-wait or completion by measurement keeps its own wording.
+These details leave the quiet date and project state unchanged. A recorded pause takes precedence over a parked retry limit and over activity inferred from a message, while a checked wait or completion by measurement keeps its own wording. A paused project asks nothing in Chats on its own (chatNeedsOwner is false); a work-board card waiting on the owner still keeps chatNeedsOwner true.
+
+For a project parked by an automatic retry limit this order counts for the displayed row, also where
+work-door-project-rows.md, 3.1.2 and 3.1.5, describes the parked state alone. Paused and done keep their own
+state. Otherwise an open owner decision leads with `waiting-on-you` and fills `waitingOnYou`; when only a
+work-board card waits, `waitingOnYou` stays null because the card names its own decision. Otherwise verified
+work less than 24 hours old, with a readable latest check, shows `moving` with "Last work · <time>" and no
+`chatActivity`. A message that arrived or a time in the future is no work. In all other cases the row keeps
+`stopped-retrying`. `stopped`, the parked flag and the retry rules stay unchanged.
