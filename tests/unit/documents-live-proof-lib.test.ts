@@ -11,10 +11,36 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LiveTestArtifactStore } from '../../src/core/LiveTestArtifactStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { CheckFailed, ScenarioMatrix, check, expectEqual, hasEvidence, hostResolverRules, newRunId, plainEvidence, sendTemplate } from '../../scripts/documents-live-proof-lib.js';
+import { MobilePairingService, type MobilePairingDeps } from '../../src/server/mobilePairingRoutes.js';
+import { mayApprove } from '../../src/server/mobileApprover.js';
+import { presenceEnrollMessage, verifyPresenceSignature } from '../../src/server/mobileConsoleTicket.js';
+import { makeDevice } from '../helpers/mobileDevice.js';
+import { CheckFailed, ScenarioMatrix, prepareProofApprover, check, expectEqual, hasEvidence, hostResolverRules, newRunId, plainEvidence, sendTemplate } from '../../scripts/documents-live-proof-lib.js';
 
 const tmp: string[] = [];
 afterEach(() => { for (const d of tmp.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/unit/documents-live-proof-lib.test.ts' }); });
+
+it('the document proof owner can invite and signs enrollment with a separate key', () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'doc-proof-owner-'));
+  tmp.push(stateDir);
+  const host = 'proof.example.test';
+  const config = { projectName: 'proof', stateDir, mobilePairing: { enabled: true, multiRoute: { enabled: false } } };
+  const svc = new MobilePairingService({ stateDir, config, holdsLease: () => true } as unknown as MobilePairingDeps);
+  try {
+    const phone = makeDevice();
+    const pending = svc.devices.createPending({ deviceName: 'Proof phone', label: null, publicKey: phone.publicKey, host });
+    if (!pending.ok) throw new Error('Could not pair the proof phone');
+    const id = pending.device.id;
+    svc.devices.applyConfirm(id, { ok: true });
+    expect(mayApprove(svc, id)).toBe(false);
+    const { publicKey, proof } = prepareProofApprover(svc, id, host);
+    expect(mayApprove(svc, id)).toBe(true);
+    expect(publicKey !== phone.publicKey).toBe(true);
+    expect(verifyPresenceSignature(publicKey, presenceEnrollMessage(id, host, publicKey), proof)).toBe(true);
+  } finally {
+    svc.stop();
+  }
+});
 
 describe('ScenarioMatrix', () => {
   it('a scenario that gathers evidence and passes its checks is PASS', async () => {
