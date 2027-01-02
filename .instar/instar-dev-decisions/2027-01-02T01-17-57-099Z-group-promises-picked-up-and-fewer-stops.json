@@ -1,0 +1,165 @@
+{
+  "ts": "2027-01-02T01:17:57.099Z",
+  "slug": "group-promises-picked-up-and-fewer-stops",
+  "headCommit": "ab73e1599ac63ac82cb8006b6cb0cd0957a0abef",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 480,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ScopeVerifier.ts",
+      "src/core/appInboundDispatch.ts",
+      "src/core/ownershipFollowsLiveWork.ts",
+      "src/data/awareness/overdue-promise-follow-through.md",
+      "src/data/effect-kinds.ts",
+      "src/messaging/wakeForMessage.ts",
+      "src/monitoring/CheckInReminderReconciler.ts",
+      "src/monitoring/lateNoticeCore.ts",
+      "src/orders/orderBridge.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 394,
+    "deletedLines": 86
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "187c66c1b33c698b27153c3ded5ac3ec124f01827b10c998a4778ddc060f7cbe",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A start is noted in the record before it happens, so a restart does not repeat it."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections. One extends an existing silent start for promises to two more places, with the same limits, and sends nothing to a person. One adds a tool that only reads to an existing list, so one approval request goes away and publishing still asks. No secret store is touched and no setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T01-17-26-684Z-group-promises-picked-up-and-fewer-stops-69efc5ad.json",
+      "hash": "bfbba17a58b38753deeb0b0979fbe9e2ca3986bd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-promises-picked-up-and-fewer-stops.md",
+      "hash": "609a0df464469266ef5f56ddebeda79bfcc4e74c",
+      "stagedHash": "609a0df464469266ef5f56ddebeda79bfcc4e74c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 69
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 140,
+        "deleted": 10,
+        "baseBlob": "2a1d1cdf2cc8a643495d51cab2d2dddc9734bedf",
+        "stagedBlob": "454325e579b509cfe31bbbf340e24b30f2454437"
+      },
+      {
+        "path": "src/core/ScopeVerifier.ts",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "6190e39232bf888a8f8b477b08116596bc263298",
+        "stagedBlob": "9301e67bfe1b2178c4427276737fa7eebd74f10b"
+      },
+      {
+        "path": "src/core/appInboundDispatch.ts",
+        "added": 35,
+        "deleted": 21,
+        "baseBlob": "1f661e4684a80cba1f02eac4f77b937d089db42a",
+        "stagedBlob": "eb1c15f1f21afbcbb4d3056e33705d0ac790bd38"
+      },
+      {
+        "path": "src/core/ownershipFollowsLiveWork.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "fc4f9c64d1e6583a9d6f29c9e303bab95b857099",
+        "stagedBlob": "4700e9e8daa899302710b99af6fcde52a9766238"
+      },
+      {
+        "path": "src/data/awareness/overdue-promise-follow-through.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "85e0e1cf398bc4b0d63ca4443d3021935664a6be",
+        "stagedBlob": "bdc551a7c3d0c59d6e82aa1b1ff68118cd4bed97"
+      },
+      {
+        "path": "src/data/effect-kinds.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "79893520dba3efea9bbe2e7e8a4afd0342335d5e",
+        "stagedBlob": "5ace1a6c319f72b314b944c1d2ee94b0467e5b0e"
+      },
+      {
+        "path": "src/messaging/wakeForMessage.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "40c71412b386e4d5f4af6cdb9a57652da074688c",
+        "stagedBlob": "952e3cd6cdaecc58eddc7feced82dd01206340f5"
+      },
+      {
+        "path": "src/monitoring/CheckInReminderReconciler.ts",
+        "added": 55,
+        "deleted": 22,
+        "baseBlob": "7871bb2aaa35464da35257965440b96eebf58631",
+        "stagedBlob": "35056d7ae8d8d578351abf604db4fa5ea61aaf9b"
+      },
+      {
+        "path": "src/monitoring/lateNoticeCore.ts",
+        "added": 25,
+        "deleted": 3,
+        "baseBlob": "31ea3b426bd31e6c45142d4a240e525b27838cdb",
+        "stagedBlob": "558bfd6181b63b41234cfe8d6d161899ab27467d"
+      },
+      {
+        "path": "src/orders/orderBridge.ts",
+        "added": 59,
+        "deleted": 10,
+        "baseBlob": "b3110f700b6998676ba26c3b75b6249dac89887a",
+        "stagedBlob": "1ac8154442206aeb8df7b5e15d49d2656b2bdedc"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 57,
+        "deleted": 14,
+        "baseBlob": "26653ba16ece60684310b28d1adfee422d17ae5a",
+        "stagedBlob": "186fa67723e5b90690462c59cd32ef80741406eb"
+      }
+    ]
+  }
+}

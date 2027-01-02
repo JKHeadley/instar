@@ -68,6 +68,9 @@ const names = [
   'mcp__codex_apps__github__fetch_workflow_run_jobs_and_rerun',
   'mcp__codex_apps__github__fetch_workflow_run',
   'mcp__other_engine__github__fetch_workflow_run_jobs',
+  // Beside the page guide, publishing, deleting, copying, lookalikes and other servers stay governed.
+  'mcp__claude-artifacts__publish_files', 'mcp__claude-artifacts__delete_artifact', 'mcp__claude-artifacts__copy_file',
+  'mcp__claude-artifacts__guide_and_publish', 'mcp__other_engine__guide',
 ];
 
 describe('generated connector hook, executed with governed-service state', () => {
@@ -82,6 +85,7 @@ describe('generated connector hook, executed with governed-service state', () =>
     const hook = fs.readFileSync(fresh, 'utf8');
     expect(hook).toContain(`const exactReadToolNames = new Set(${JSON.stringify([...EXACT_READ_TOOL_NAMES])});`);
     expect([...EXACT_READ_TOOL_NAMES].sort()).toEqual([
+      'mcp__claude-artifacts__guide',
       'mcp__codex_apps__automations__peek',
       'mcp__codex_apps__github__compare_commits',
       'mcp__codex_apps__github__fetch_workflow_run_jobs',

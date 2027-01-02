@@ -572,7 +572,7 @@ import { emptyJudgedSampleView } from '../monitoring/FeatureMetricsLedger.js';
 import { DP_COMPLETION_EVALUATE, DP_MESSAGING_TONE_GATE, PROVENANCE_COVERAGE, backlogTrackerExists, canonicalDecisionPoint, findWiredWithoutGraders } from '../data/provenanceCoverage.js';
 import { endedByAPerson } from '../monitoring/AutonomousProgressHeartbeat.js';
 import { CheckInReminderReconciler } from '../monitoring/CheckInReminderReconciler.js';
-import { buildDateMissingHint } from '../monitoring/lateNoticeCore.js';
+import { buildDateMissingHint, pickupKey } from '../monitoring/lateNoticeCore.js';
 import { detectPromisedTime } from '../monitoring/promisedUpdateDetector.js';
 import { connectEndHandoffs, makeHandOffPromise, makeLateEpochStore } from '../monitoring/promiseHandoff.js';
 import { CheckInReminderTicker, resolveCheckInTickIntervalMs } from '../monitoring/CheckInReminderTicker.js';
@@ -15050,7 +15050,7 @@ export function createRoutes(ctx: RouteContext): Router {
   const conversationRefForSession = (tmuxSession: string, platform: { platform: string; platformId?: number | string }): string | null => {
     if (platform.platform === 'telegram' && platform.platformId != null && /^\d+$/.test(String(platform.platformId))) return `telegram:${platform.platformId}`;
     try {
-      const reg = ctx.appConversations?.deps.registry;
+      const reg = ctx.appConversations?.deps.registry ?? ctx.conversationRegistry;
       if (platform.platform === 'slack' && typeof platform.platformId === 'string' && reg) {
         const d = reg.resolveByKey(platform.platformId);
         if (d && d.platform === 'slack') return d.key;
@@ -17283,6 +17283,18 @@ export function createRoutes(ctx: RouteContext): Router {
       recordPrincipalKillProvenance(req, req.params.id);
       // Before the kill, so a regular check in the gap can't restart it.
       try { holdSetupForSession(ctx.config.stateDir, target.tmuxSession, ctx.telegram?.getTopicForSession(target.tmuxSession)); } catch { /* @silent-fallback-ok — the stop itself must never fail over this */ }
+      // A successful kill can unregister the channel before the await returns.
+      let closedKey: string | null = null;
+      if (ctx.commitmentTracker && !target.jobSlug && !target.telegramTopicId) {
+        try {
+          const routing = ctx.slack?.getChannelForSession?.(target.tmuxSession);
+          closedKey = conversationRefForSession(target.tmuxSession, routing
+            ? { platform: 'slack', platformId: routing } : { platform: 'app' });
+        } catch (err) {
+          // @silent-fallback-ok — the close itself must still proceed
+          console.warn('[check-in-reminder] Could not identify the closing conversation', err);
+        }
+      }
       const result = await ctx.terminateSessionAuthority(target.id, 'operator-kill', {
         origin: 'operator',
         finalStatus: 'killed',
@@ -17298,16 +17310,18 @@ export function createRoutes(ctx: RouteContext): Router {
       const tracker = ctx.commitmentTracker;
       if (tracker && !target.jobSlug) {
         try {
-          const topic = target.telegramTopicId ?? ctx.telegram?.getTopicForSession(target.tmuxSession);
-          if (topic) {
+          const topic = closedKey ? undefined : target.telegramTopicId ?? ctx.telegram?.getTopicForSession?.(target.tmuxSession);
+          if (topic || closedKey) {
             const ended = Date.now();
             const dated = (row: import('../monitoring/CommitmentTracker.js').Commitment) =>
               !row.order && row.status === 'pending' && Date.parse(row.createdAt) <= ended
               && [row.nextUpdateDueAt, row.hardDeadlineAt, row.softDeadlineAt, row.checkInAt]
                 .some(value => Number.isFinite(Date.parse(value ?? '')));
-            for (const c of tracker.getActiveByTopicId(topic)) {
-              if (!dated(c)) continue;
-              await tracker.mutate(c.id, row => dated(row) && row.topicId === topic
+            const matches = (row: import('../monitoring/CommitmentTracker.js').Commitment) =>
+              dated(row) && (closedKey ? pickupKey(row) === closedKey : row.topicId === topic);
+            for (const c of topic ? tracker.getActiveByTopicId(topic) : tracker.getActive()) {
+              if (!matches(c)) continue;
+              await tracker.mutate(c.id, row => matches(row)
                 && (row.pickupEndedByHand ?? 0) < ended ? { ...row, pickupEndedByHand: ended } : row);
             }
           }
@@ -45750,6 +45764,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     return null;
   };
+  const canPickUpWithoutTelegram = () => !!ctx.ordersBridge?.startConversation && !!ctx.ordersBridge.pickupTarget;
   const runCheckInReminderPass = async ({ quiet }: { quiet: boolean }) => {
     const cfg = checkInReminderConfig();
     const tracker = ctx.commitmentTracker;
@@ -45774,14 +45789,27 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     };
     let history: ReturnType<typeof ctx.state.listSessions> | undefined;
     const start = ctx.ordersBridge?.startConversation;
+    const target = (key: string) => {
+      const ref = conversationKeys(key);
+      return ref && ctx.ordersBridge?.pickupTarget?.(ref);
+    };
     const paused = (topic: number) => !!ctx.chiefOfStaffLoop?.isOwnerPaused(`telegram:${topic}`)
       || !!ctx.standDownRegistry?.getByTopic(topic);
     const reconciler = new CheckInReminderReconciler(
       {
-        pickup: start && telegram ? {
+        pickupOnly: !telegram && !dryRun,
+        pickup: start ? {
+          visible: key => {
+            if (key.startsWith('telegram:')) return !!telegram;
+            try { return !!target(key); }
+            catch { return false; } // @silent-fallback-ok — an unknown audience permits only a restricted reminder
+          },
+          stopped: (key, since) => target(key)?.stopped(since) ?? 'unknown',
           intervalMs: resolveCheckInTickIntervalMs(cfg?.tickIntervalMs),
           startBlocked,
           manualClose: c => {
+            const key = pickupKey(c);
+            if (!key || !key.startsWith('telegram:') || !telegram) return c.pickupEndedByHand ?? null;
             const topic = c.topicId!;
             const name = telegram.getSessionForTopic(topic) ?? null;
             history ??= ctx.state.listSessions();
@@ -45799,6 +45827,20 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             return resumed ? null : ended;
           },
           inspect: async (topic, held) => {
+            if (typeof topic === 'string') {
+              const name = target(topic)?.session();
+              if (name && ctx.sessionManager.isSessionAlive(name)) return 'live';
+              const view = await sessions() as { sessions?: unknown[]; pool?: { failed?: unknown[]; truncated?: unknown[]; enabled?: boolean } } | null;
+              if (!Array.isArray(view?.sessions) || !Array.isArray(view.pool?.failed) || view.pool.truncated?.length
+                || (view.pool.enabled && !ctx.meshSelfId)) return 'unknown';
+              const ref = conversationKeys(topic);
+              if (!ref) return 'unknown';
+              const owner = ctx.sessionOwnershipRegistry?.ownerOf(ref.kind === 'app' ? ref.ref : ref.id);
+              const state = locateFromPoolListing(view, topic, owner ? [owner] : undefined).state;
+              if (state === 'live') return state;
+              return target(topic)?.standDown() ? 'paused' : state;
+            }
+            if (!telegram) return 'unknown';
             const local = telegram.getSessionForTopic(topic);
             if (local && ctx.sessionManager.isSessionAlive(local)) return 'live';
             if (!listing && (held || paused(topic)) && !chiefKey()) return held ? 'none' : 'paused';
@@ -45821,22 +45863,23 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             return paused(topic) ? 'paused' : state;
           },
           start: async (topic, brief, since) => {
+            if (typeof topic === 'string') return start(topic, brief, { since });
             if (paused(topic)) return { started: false };
             return start(`telegram:${topic}`, brief, { since });
           },
-          tellChief: async lines => {
+          tellChief: async (lines, refresh) => {
             const key = chiefKey();
             if (!key) return;
             const to = locateFromPoolListing(await sessions(), key);
             const match = /^telegram:(\d+)$/.exec(key);
-            const session = to.state === 'live' ? to.session : match && telegram.getSessionForTopic(Number(match[1]));
+            const session = to.state === 'live' ? to.session : match && telegram?.getSessionForTopic(Number(match[1]));
             if (!ctx.messageRouter || !session || session === '*' || session === 'best') throw new Error('No Chief of Staff letter destination');
             const agent = ctx.config.projectName ?? 'self';
             const result = await ctx.messageRouter.send(
               ctx.messageRouter.forceLocalSender({ agent, session: 'check-in-reminder', machine: 'local' }),
               { agent, session, machine: to.state === 'live' ? to.machineId : 'local' },
               'handoff', 'high', 'A promise needs attention',
-              [...lines, 'Check the records internally. Do not notify the person.'].join('\n'),
+              [...(refresh ? refresh() : lines), 'Check the records internally. Do not notify the person.'].join('\n'),
             );
             if (result.phase === 'failed' || result.delivered === false) throw new Error('Chief of Staff letter failed');
           },
@@ -45961,7 +46004,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (!resolveDevAgentGate(cfg?.enabled, ctx.config)) return 'feature-dark';
       if (cfg?.tickEnabled === false) return 'tick-disabled';
       if (!ctx.commitmentTracker) return 'no-tracker';
-      if (cfg?.dryRun === false && !ctx.telegram) return 'no-delivery-transport';
+      if (cfg?.dryRun === false && !ctx.telegram && !canPickUpWithoutTelegram()) return 'no-delivery-transport';
       return null;
     },
     runPass: runCheckInReminderPass,
@@ -46166,7 +46209,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             const tgConfigured = (ctx.config.messaging ?? []).some((m) => (m as { type?: string }).type === 'telegram');
             return !!ctx.telegram || tgConfigured || ctx.sessionManager.listRunningSessions().some((x) => conversationOfTmux(x.tmuxSession) === key);
           }
-          const reg = ctx.appConversations?.deps.registry;
+          const reg = ctx.appConversations?.deps.registry ?? ctx.conversationRegistry;
           if (key.startsWith('slack:')) return !!reg?.resolveByKey(key);
           if (key.startsWith('app:')) return !!ctx.appConversations;
           return false;
@@ -46339,7 +46382,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // one would make the soak — the whole point of the dark window — impossible
     // on an agent with no messaging configured, and would report the feature as
     // unavailable when it is merely quiet.
-    if (!ctx.telegram && cfg?.dryRun === false) {
+    if (!ctx.telegram && cfg?.dryRun === false && !canPickUpWithoutTelegram()) {
       res.status(503).json({ error: 'no-delivery-transport' });
       return;
     }

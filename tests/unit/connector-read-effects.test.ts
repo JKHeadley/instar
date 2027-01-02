@@ -61,6 +61,20 @@ describe('engine-neutral connector effects', () => {
     expect(deriveEffect(name, {})?.operation).not.toBe('read');
     expect(admission(name).verdict).toBe('ask');
   });
+  it('reading the page guide needs no grant', () => {
+    expect(deriveEffect('mcp__claude-artifacts__guide', { topic: 'pages' })?.operation).toBe('read');
+    expect(admission('mcp__claude-artifacts__guide')).toEqual({ verdict: 'not-gated', why: 'read' });
+  });
+  it.each([
+    'mcp__claude-artifacts__publish_files',
+    'mcp__claude-artifacts__delete_artifact',
+    'mcp__claude-artifacts__copy_file',
+    'mcp__claude-artifacts__guide_and_publish',
+    'mcp__other_engine__guide',
+  ])('%s beside the page guide still asks', (name) => {
+    expect(deriveEffect(name, {})?.operation).not.toBe('read');
+    expect(admission(name).verdict).toBe('ask');
+  });
   it('the exact read enrolls no grant route: same-level proof for codex_apps reads is unchanged', () => {
     for (const level of ['log', 'autonomous']) expect(requiresOwnerProofForSameLevelGrant('codex_apps', 'read', level)).toBe(false);
     // Existing proof behaviour beside it is unchanged.
