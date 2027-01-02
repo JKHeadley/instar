@@ -11,15 +11,21 @@ afterEach(async () => {
   dom?.window.close(); vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 
-async function boot(hash: string, handler: (url: string, options?: any) => { status?: number; body: unknown } | Promise<{status?:number;body:unknown}>, ctx?: { selfRefreshing: () => void }) {
+function openPage(hash: string) {
   vi.resetModules();
   dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: `http://localhost:4040/dashboard/console/${hash}` });
   for (const key of ['window', 'document', 'location', 'history', 'localStorage', 'sessionStorage']) vi.stubGlobal(key, (dom.window as any)[key]);
   vi.stubGlobal('requestAnimationFrame', (f: () => void) => setTimeout(f, 0));
   dom.window.scrollTo = vi.fn();
   dom.window.localStorage.setItem('instar_token', 'bearer');
+  return dom.window.document.querySelector('main')!;
+}
+
+async function boot(hash: string, handler: (url: string, options?: any) => { status?: number; body: unknown } | Promise<{status?:number;body:unknown}>, ctx?: { selfRefreshing: () => void }) {
+  const main = openPage(hash);
   const requests: Array<{ url: string; headers: Record<string, string>; method?:string; body?:string }> = [];
   vi.stubGlobal('fetch', async (url: string, options: any = {}) => {
+    if (url === '/health') return new Response('{}');
     requests.push({ url, headers: options.headers || {}, method:options.method,body:options.body });
     const response = await (url === '/dashboard/unlock-check' ? { body: { accepted: true } }
       : url === '/dashboard/unlock' ? { body: { token: 'bearer', operatorSessionToken: 'human-proof', operatorSessionExpiresAt: new Date(Date.now() + 900000).toISOString() } }
@@ -28,7 +34,6 @@ async function boot(hash: string, handler: (url: string, options?: any) => { sta
     return { status, ok: status < 400, json: async () => response.body };
   });
   const { renderConversations } = await import('../../dashboard/console/conversations.js');
-  const main = dom.window.document.querySelector('main')!;
   const render = () => renderConversations(main, ctx as any);
   await render();
   expect(requests).toHaveLength(0); // No owner read before PIN proof.
@@ -40,6 +45,191 @@ async function boot(hash: string, handler: (url: string, options?: any) => { sta
   for (let i = 0; i < 8; i++) await flush();
   return { main, requests, render };
 }
+
+describe('reaching saved chats from Conversations', () => {
+  const saved = [{ title: 'Hidden orchard' }];
+  async function screen(signedIn = false) {
+    const main = openPage('#/work/conversations');
+    const history = await import('../../dashboard/console/saved-chats.js');
+    const list = vi.fn(async () => saved), dispose = vi.fn();
+    vi.spyOn(history, 'savedChats').mockReturnValue({ list, dispose } as unknown as ReturnType<typeof history.savedChats>);
+    const { renderConversations } = await import('../../dashboard/console/conversations.js');
+    if (signedIn) {
+      const { rememberOperatorSession } = await import('../../dashboard/console/ui.js');
+      rememberOperatorSession({ operatorSessionToken: 'fixture', operatorSessionExpiresAt: new Date(Date.now() + 900000).toISOString() });
+    }
+    const render = () => renderConversations(main, undefined);
+    return { main, render, list, dispose };
+  }
+
+  function offline(main: HTMLElement, link = true) {
+    expect(main.textContent).toContain('The agent could not be reached.');
+    expect(main.textContent).not.toContain('Hidden orchard');
+    expect(main.textContent).not.toContain('Unlock');
+    expect(main.querySelector('button')?.textContent).toBe('Try again');
+    const links = main.querySelectorAll('a');
+    expect(links).toHaveLength(link ? 1 : 0);
+    if (link) {
+      expect(links[0].textContent).toBe('Chats saved in this browser');
+      expect(links[0].getAttribute('href')).toBe('#/work/chats');
+    }
+  }
+
+  it('offers saved chats when the wrapper returns an earlier health answer', async () => {
+    const { main, render } = await screen();
+    const { createNetState } = await import('../../dashboard/console/net-state.js');
+    const raw = vi.fn().mockResolvedValueOnce(new Response('{}')).mockRejectedValue(new TypeError('offline'));
+    const net = createNetState({ fetchFn: raw, storage: localStorage, origin: location.origin, getToken: () => 'fixture' });
+    // Only bearer reads are cacheable. Replay that path inside the fixture while
+    // keeping the page probe public. Require the real wrapper to supply the header.
+    const headers = { Authorization: 'Bearer fixture' };
+    try {
+      await net.fetch('/health', { headers });
+      let replayed = false;
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        const response = await net.fetch(url, { ...init, headers });
+        replayed = response.headers.has('X-Instar-Saved-At');
+        return response;
+      });
+      await render();
+      await flush();
+      expect(replayed).toBe(true);
+      offline(main);
+    } finally { net.clear(); }
+  });
+
+  it.each([200, 500, 503, 401, 403, 404])('keeps the original unlock button after a public health answer of %i', async status => {
+    const { main, render, list } = await screen();
+    const probe = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status }));
+    vi.stubGlobal('fetch', probe);
+    const work = render();
+    const button = main.querySelector('button');
+    expect(button?.textContent).toBe('Unlock');
+    await work;
+    await flush();
+    expect(main.querySelector('button')).toBe(button);
+    expect(list).not.toHaveBeenCalled();
+    expect(probe).toHaveBeenCalledTimes(1);
+    const [url, init] = probe.mock.calls[0];
+    expect(url).toBe('/health');
+    expect(init.cache).toBe('no-store');
+    expect(init.credentials).toBe('omit');
+    expect(init.headers).toBeUndefined();
+  });
+
+  it.each([502, 530])('offers saved chats for a health response of %i', async status => {
+    const { main, render } = await screen();
+    vi.stubGlobal('fetch', async () => new Response(null, { status }));
+    await render();
+    await flush();
+    offline(main);
+  });
+
+  it.each([502, 530])('offers saved chats for a signed graph response of %i', async status => {
+    const { main, render } = await screen(true);
+    vi.stubGlobal('fetch', async () => new Response('{}', { status }));
+    await render();
+    await flush();
+    offline(main);
+  });
+
+  it('rejects a saved graph response even when its model is valid', async () => {
+    const { main, render } = await screen(true);
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify(page([row(1)])), { headers: { 'X-Instar-Saved-At': '1' } }));
+    await render();
+    await flush();
+    offline(main);
+  });
+
+  it.each(['empty', 'unreadable'])('omits the link and closes an %s store offline', async mode => {
+    const { main, render, list, dispose } = await screen();
+    if (mode === 'empty') list.mockResolvedValue([]);
+    else list.mockRejectedValue(new Error('storage unavailable'));
+    vi.stubGlobal('fetch', async () => { throw new TypeError('offline'); });
+    await render();
+    await flush();
+    offline(main, false);
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns to unlock when Try again reaches the server', async () => {
+    const { main, render, dispose } = await screen();
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new TypeError('offline')).mockResolvedValue(new Response('{}')));
+    await render();
+    await flush();
+    offline(main);
+    expect(dispose).toHaveBeenCalledTimes(1);
+    main.querySelector('button')!.click();
+    await flush();
+    expect(main.querySelector('button')?.textContent).toBe('Unlock');
+    expect(main.querySelector('a')).toBeNull();
+  });
+
+  it.each([5000, 20000])('offers saved chats at the request deadline of %i ms', async limit => {
+    const { main, render, dispose } = await screen(limit === 20000);
+    let unlockButton: Element | null = null;
+    vi.stubGlobal('fetch', (_url: string, init: RequestInit) => new Promise((_, reject) => {
+      init.signal!.addEventListener('abort', () => reject(new DOMException('timeout', 'AbortError')));
+    }));
+    vi.useFakeTimers();
+    try {
+      const work = render();
+      unlockButton = main.querySelector('button');
+      await vi.advanceTimersByTimeAsync(limit - 1);
+      expect(main.textContent).not.toContain('The agent could not be reached.');
+      expect(main.querySelector('a')).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      await work;
+      if (limit === 20000) { offline(main); return; }
+      // The agent may only be slow: the step with the PIN stays, and the saved chats stand beside it.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(main.querySelector('button')).toBe(unlockButton);
+      expect(unlockButton?.textContent).toBe('Unlock');
+      expect(main.textContent).not.toContain('The agent could not be reached.');
+      expect([...main.querySelectorAll('a')].map(a => [a.textContent, a.getAttribute('href')]))
+        .toEqual([['Chats saved in this browser', '#/work/chats']]);
+      expect(dispose).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['navigation', 'redraw'])('ignores a late failed probe after %s', async change => {
+    const { main, render, list } = await screen();
+    let finish!: (response: Response) => void;
+    vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }))
+      .mockResolvedValue(new Response('{}')));
+    await render();
+    if (change === 'navigation') location.hash = '#/work/chats';
+    else await render();
+    const button = main.querySelector('button');
+    finish(new Response(null, { status: 530 }));
+    await flush();
+    expect(main.querySelector('button')).toBe(button);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('closes a late saved list without adding a link after navigation', async () => {
+    const { main, render, list, dispose } = await screen();
+    let finish!: (rows: typeof saved) => void;
+    list.mockReturnValue(new Promise<typeof saved>(resolve => { finish = resolve; }));
+    vi.stubGlobal('fetch', async () => { throw new TypeError('offline'); });
+    await render();
+    await flush();
+    offline(main, false);
+    location.hash = '#/work/chats';
+    finish(saved);
+    await flush();
+    expect(main.querySelector('a')).toBeNull();
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the loading error for a malformed graph answer', async () => {
+    const { main, render, list } = await screen(true);
+    vi.stubGlobal('fetch', async () => new Response('{}'));
+    await render();
+    expect(main.textContent).toContain('Conversations could not be loaded. Try again.');
+    expect(list).not.toHaveBeenCalled();
+  });
+});
 
 describe('native console Conversations', () => {
   it('a hierarchy switched off here offers Chats instead of a dead end', async () => {
