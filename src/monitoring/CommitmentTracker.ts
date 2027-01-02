@@ -26,7 +26,8 @@ import { runTimer } from '../core/runTimer.js';
 import crypto from 'node:crypto';
 import type { LiveConfig } from '../config/LiveConfig.js';
 import type { AutoExpiryHold, ComponentHealth } from '../core/types.js';
-import type { OrderBlock } from '../orders/orderModel.js';
+import { replayOrder, neverGivenAsOrder, type OrderBlock } from '../orders/orderModel.js';
+import { judge, promiseDays, type Entry, type Reader } from '../orders/dayWaits.js';
 import { DegradationReporter } from './DegradationReporter.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { AutoExpiryLedger } from '../core/AutoExpiryLedger.js';
@@ -74,6 +75,13 @@ const PROMISE_TIMES = ['checkInAt', 'nextUpdateDueAt', 'softDeadlineAt', 'hardDe
 type PromiseTimes = Partial<Record<(typeof PROMISE_TIMES)[number], string>>;
 
 export interface Commitment {
+  estimateMinutes?: number;
+  estimateAt?: string;
+  estimateInformed?: boolean;
+  lateEstimateCount?: number;
+  laterEstimates?: Array<{ minutes: number; at: string; informed: boolean }>;
+
+  days?: Entry[];
   /** Unique identifier (CMT-xxx) */
   id: string;
   /** What the user asked for, in their words */
@@ -863,6 +871,8 @@ export class CommitmentTracker extends EventEmitter {
    * Record a new commitment. Returns the created commitment.
    */
   record(input: {
+    estimateMinutes?: number;
+    estimateInformed?: boolean;
     userRequest: string;
     agentResponse: string;
     type: CommitmentType;
@@ -904,6 +914,7 @@ export class CommitmentTracker extends EventEmitter {
     followThroughOptOutReason?: string;
     /** Orders come back: the order block and its age-sweep hold, written in this one save. */
     order?: OrderBlock;
+    days?: Entry[];
     autoExpiryHold?: AutoExpiryHold;
     // C1+C2 "The Agent Carries the Loop" state model (spec §4.1). Optional +
     // additive; default owner='agent', blockedOn='none'.
@@ -946,7 +957,23 @@ export class CommitmentTracker extends EventEmitter {
     // was already well-formed when created).
     if (input.externalKey) {
       const existing = this.getActive().find((c) => c.externalKey === input.externalKey);
-      if (existing) return existing;
+      if (existing) {
+        const minutes = input.estimateMinutes;
+        if (existing.order ||
+            (this.config.originMachineId && existing.originMachineId && existing.originMachineId !== this.config.originMachineId)) return existing;
+        const at = new Date().toISOString();
+        const supplied = input.days?.find(day => day.waitsFor);
+        const answer: { days?: Entry[] } = supplied?.field && (supplied.field === 'softDeadlineAt' || supplied.field === 'hardDeadlineAt') &&
+          Date.parse(existing[supplied.field] ?? '') === Date.parse(supplied.to)
+          ? promiseDays(existing, existing, { [supplied.field]: supplied.to, waitsFor: supplied.waitsFor }, at) : {};
+        if (minutes === undefined) return answer.days ? this.mutateSync(existing.id, row => ({ ...row, ...answer })) : existing;
+        const later = { minutes, at, informed: input.estimateInformed === true };
+        return this.mutateSync(existing.id, row => ({ ...row,
+          ...answer,
+          lateEstimateCount: (row.lateEstimateCount ?? 0) + 1,
+          laterEstimates: [...(row.laterEstimates ?? []), later].slice(-20),
+        }));
+      }
     }
     // promise-review-and-priority §2.9 (the producer): the sentinel captured one
     // reply as two or three identical rows (live: CMT-113/114/115). Text equality
@@ -1054,13 +1081,15 @@ export class CommitmentTracker extends EventEmitter {
       }
     }
 
+    const createdAt = new Date().toISOString();
     const commitment: Commitment = {
       id,
       userRequest: input.userRequest,
       agentResponse: input.agentResponse,
       type,
       status: 'pending',
-      createdAt: new Date().toISOString(),
+      createdAt,
+      ...(input.estimateMinutes !== undefined ? { estimateMinutes: input.estimateMinutes, estimateAt: createdAt, estimateInformed: input.estimateInformed === true } : {}),
       verificationCount: 0,
       violationCount: 0,
       topicId: input.topicId,
@@ -1117,6 +1146,7 @@ export class CommitmentTracker extends EventEmitter {
       beaconCreatedBySource: input.beaconCreatedBySource,
       followThroughOptOutReason: input.followThroughOptOutReason,
       ...(input.order ? { order: input.order } : {}),
+      ...(input.days ? { days: input.days } : {}),
       ...(input.autoExpiryHold ? { autoExpiryHold: input.autoExpiryHold } : {}),
       heartbeatCount: 0,
       // P1.5 §3.1: the creator stamp — the composite (originMachineId, id) is
@@ -1296,17 +1326,81 @@ export class CommitmentTracker extends EventEmitter {
     return out;
   }
 
-  deliver(id: string, deliveryMessageId?: string, evidence?: string): Commitment | null {
+  waitCard?: Reader;
+  waitRows?: () => Promise<Commitment[]>;
+
+  private localWait(ref: string, self: string, rows = this.store.commitments) {
+    if (ref === self) return;
+    if (ref.startsWith('wc_')) return this.waitCard?.(ref);
+    if (ref.startsWith('ord_')) {
+      const matches = rows.filter(c => c.order?.orderId === ref && !c.order?.adoptedBy);
+      const order = matches.length === 1 ? matches[0].order : undefined;
+      if (!order || order.adoptedBy || neverGivenAsOrder(order) || !order.history.some(e => e.kind === 'create')) return;
+      const close = replayOrder(order).closingEvent;
+      if (!close) return matches[0].originMachineId && matches[0].originMachineId !== this.config.originMachineId
+        ? undefined : { source: ref, end: null };
+      if (close.kind === 'deliver') return { source: ref + ':' + close.eventId, end: close.at };
+      return;
+    }
+    if (!ref.startsWith('CMT-')) return;
+    const local = this.store.commitments.filter(c => c.id === ref &&
+      (!c.originMachineId || c.originMachineId === this.config.originMachineId));
+    const matches = local.length ? local : rows.filter(c => c.id === ref);
+    const row = matches.length === 1 ? matches[0] : undefined;
+    if (!row || row.order || row.priorClosures?.length) return;
+    if (row.status === 'pending' && (!row.originMachineId || row.originMachineId === this.config.originMachineId)) return { source: ref, end: null };
+    if (row.status === 'delivered' && row.resolvedAt) return { source: ref, end: row.resolvedAt };
+  }
+
+  async waitReader(days: Entry[], self: string): Promise<Reader> {
+    const pulls = new Map<string, ReturnType<Reader>>();
+    const read = this.config.readPrState;
+    const tasks: Promise<void>[] = [];
+    let rows: Commitment[] | undefined;
+    const refs = new Set(days.filter(d => !d.finding).map(d => d.waitsFor?.kind !== 'none' ? d.waitsFor?.ref : undefined));
+    const mesh = this.waitRows;
+    if (mesh && [...refs].some(ref => ref?.startsWith('ord_') || ref?.startsWith('CMT-') &&
+        !this.store.commitments.some(c => c.id === ref && (!c.originMachineId || c.originMachineId === this.config.originMachineId)))) {
+      rows = this.store.commitments.filter(c => !c.originMachineId || c.originMachineId === this.config.originMachineId);
+      tasks.push(Promise.resolve().then(mesh).then(result => { rows = result; }));
+    }
+    if (read) {
+      for (const ref of refs) {
+        if (!ref?.startsWith('PR ') || !CommitmentTracker.PR_REF_RE.test(ref.slice(3))) continue;
+        pulls.set(ref, undefined);
+        tasks.push(Promise.resolve().then(() => read(ref.slice(3))).then(pr => {
+          if (pr?.state === 'MERGED' && pr.mergedAt) pulls.set(ref, { source: ref, end: pr.mergedAt });
+          if (pr?.state === 'OPEN' && !pr.mergedAt) pulls.set(ref, { source: ref, end: null });
+        }));
+      }
+    }
+    if (tasks.length) {
+      // A failed or late lookup leaves only that reference unreadable.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([Promise.allSettled(tasks), new Promise<void>(resolve => {
+          timer = setTimeout(resolve, 4_000);
+        })]);
+      } finally { if (timer) clearTimeout(timer); }
+    }
+    const snapshot = new Map(pulls);
+    const records = rows;
+    return ref => ref.startsWith('PR ') ? snapshot.get(ref) : this.localWait(ref, self, records);
+  }
+
+  deliver(id: string, deliveryMessageId?: string, evidence?: string, reader?: Reader): Commitment | null {
     const existing = this.store.commitments.find(c => c.id === id);
     if (!existing) return null;
     // Terminal statuses reject.
     if (['verified', 'violated', 'expired', 'withdrawn', 'delivered'].includes(existing.status)) {
       return null;
     }
+    const deliveredAt = new Date().toISOString();
     const updated = this.mutateSync(id, c => ({
       ...c,
       status: 'delivered' as CommitmentStatus,
-      resolvedAt: new Date().toISOString(),
+      resolvedAt: deliveredAt,
+      ...this.closeDays(c, deliveredAt, reader),
       deliveryMessageId: deliveryMessageId ?? c.deliveryMessageId,
       // promise-review-and-priority §2.1: a close can say why.
       ...(typeof evidence === 'string' && evidence.trim() ? { resolution: evidence.trim().slice(0, 500) } : {}),
@@ -3327,7 +3421,18 @@ export class CommitmentTracker extends EventEmitter {
    * never re-ship snapshots. Single-file atomicity: the bump, the stamp, and
    * the record persist in the SAME saveStore() write.
    */
+  private closeDays(row: Commitment, at: string, reader?: Reader) {
+    if (!row.days?.length) return {};
+    const findings = judge(row.days, at, reader ?? (ref => this.localWait(ref, row.id)));
+    if (!findings.length) return {};
+    const byId = new Map(findings.map(f => [f.id, f]));
+    return { days: row.days.map(d => byId.has(d.id) ? { ...d, finding: byId.get(d.id) } : d) };
+  }
+
   private stampReplicationIfMeaningful(prev: Commitment | null, next: Commitment): Commitment {
+    if (prev && prev.status !== 'delivered' && next.status === 'delivered' && next.resolvedAt && next.days) {
+      next = { ...next, ...this.closeDays(next, next.resolvedAt) };
+    }
     // The card fields are origin-written bookkeeping (agent-work-cards-default §3): a cache of the card index, so
     // setting them never re-ships the row; they ride along with the next meaningful change.
     const BOOKKEEPING = new Set(['consecutiveUnchanged', 'lastHeartbeatAt', 'heartbeatCount', 'version', 'lastMutatedSeq', 'cardId', 'cardWritten', 'cardPending', 'cardReason', 'cardRefused']);

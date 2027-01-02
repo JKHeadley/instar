@@ -303,6 +303,18 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
     }
   });
 
+  it('serves a short calendar preview and a distinct promise group at server startup', async () => {
+    const server = await bootServer();
+    try {
+      const app = server.getApp();
+      const preview = await request(app).get('/projections/calibration?short=1').set(auth()).set('X-Instar-Session-Id', 'sid-cos').expect(200);
+      expect(preview.body.calendarHistory).toContain('Calendar history of orders (30 days, waits included, all sorts of work)');
+      expect(preview.body).not.toHaveProperty('groups');
+      const report = await request(app).get('/projections/calibration').set(auth()).expect(200);
+      expect(report.body.promises).toMatchObject({ delivered: expect.any(Number) });
+    } finally { await server.stop(); }
+  });
+
   it('serves order calibration on the real boot without requiring any estimate', async () => {
     sessions.push({ id: 'sid-garden', name: 'garden', tmuxSession: 'echo-garden', status: 'running', telegramTopicId: 44, startedAt: new Date().toISOString() });
     const server = await bootServer();
@@ -312,7 +324,7 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
       expect(answer.status).toBe(200);
       const created = await request(app).post('/orders').set(auth()).set('X-Instar-Session-Id', 'sid-cos')
         .send({ assignee: 'telegram:44', softDeadlineAt: new Date(Date.now() + 60_000).toISOString(),
-          expectedResult: 'inventory', kind: 'routine', retryId: 'orchard' }).expect(201);
+          expectedResult: 'inventory', kind: 'routine', retryId: 'orchard', waitsFor: { kind: 'landing', what: 'garden review' } }).expect(201);
       const url = '/orders/' + created.body.orderId;
       const start = await request(app).post(url + '/confirm').set(auth()).set('X-Instar-Session-Id', 'sid-garden')
         .send({ start: true }).expect(200);
@@ -321,6 +333,7 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
         .send({ evidence: 'invented result' }).expect(200);
       const after = await request(app).get('/projections/calibration').set(auth()).expect(200);
       expect(after.body.delivered).toBe(answer.body.delivered + 1);
+      expect(after.body.waits?.byKind.landing.unknown).toBe(1);
       const measured = (body: any) => body.groups.reduce((n: number, g: { measured: number }) => n + g.measured, 0);
       expect(measured(after.body)).toBe(measured(answer.body) + 1);
     } finally { await server.stop(); sessions.pop(); }

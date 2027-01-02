@@ -30,6 +30,7 @@
  *    re-validates every transition — mesh adds reach, not authority.
  */
 
+import { promiseDays, promiseQuestion } from '../orders/dayWaits.js';
 import { parseAutoExpiryHold } from './AutoExpiryLedger.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -66,6 +67,7 @@ export interface CommitmentMutatePayload {
 }
 
 export interface MutateOutcome {
+  farDay?: string;
   card?: ReturnType<WorkBoardRequestGate['onDeliver']> | { error: string };
   verdict: MutateVerdict;
   /** Set when the caller acted on a stale view (observedStatus mismatch). */
@@ -202,7 +204,8 @@ export async function applyOwnerMutation(
         evidence: typeof evidence === 'string' ? evidence : undefined,
         itemId: typeof itemId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(itemId) ? itemId : undefined,
       };
-      const row = followUp ? existing : tracker.deliver(payload.id, input.deliveryMessageId, input.evidence);
+      const row = followUp ? existing : tracker.deliver(payload.id, input.deliveryMessageId, input.evidence,
+        existing.days?.length ? await tracker.waitReader(existing.days, existing.id) : undefined);
       if (!row) return { verdict: 'invalid-transition', status: existing.status };
       const card = deliveryCard(gate, row, payload.origin, input, followUp);
       return { verdict: followUp ? 'idempotent-noop' : 'applied', status: row.status,
@@ -261,8 +264,11 @@ export async function applyOwnerMutation(
       if (!Object.keys(patch).length) return { verdict: 'idempotent-noop', status: existing.status };
       // overdue-promise-follow-through §3.5: a promised time IS follow-through, so the opt-out goes.
       if (typeof patch.softDeadlineAt === 'string' && patch.softDeadlineAt) patch.followThroughOptOutReason = undefined;
-      const r = await tracker.mutate(payload.id, (c) => ({ ...c, ...patch } as Commitment));
-      return { verdict: 'applied', status: r.status, ...(stale ? { staleObservation: true } : {}) };
+      const r = await tracker.mutate(payload.id, c => {
+        const updated = { ...c, ...patch } as Commitment;
+        return { ...updated, ...promiseDays(c, updated, payload.args ?? {}, new Date().toISOString()) };
+      });
+      return { verdict: 'applied', ...promiseQuestion(existing, r), status: r.status, ...(stale ? { staleObservation: true } : {}) };
     }
     case 'transition': {
       // C1+C2 §4.1 — guarded owner⟂blockedOn transition. transitionState()

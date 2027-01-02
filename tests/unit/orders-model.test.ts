@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  handedOverWork, ORDER_CONV_KEY_RE,
+  validatePeerBlock, validatePeerEvent, handedOverWork, ORDER_CONV_KEY_RE,
   deriveOrderId, normalizeConversationKey, replayOrder, mergeOrderCopies, isOverdue, isDueSoon,
   isUnconfirmedExpired, daysOverdue, buildIssuerDigest, renderIssuerDigest, renderAssigneeNotice,
   isEmptyDigest, fenceUntrusted, ORDER_UNCONFIRMED_TTL_MS,
@@ -32,6 +32,23 @@ function block(over: Partial<OrderBlock> = {}): OrderBlock {
     ...over,
   };
 }
+
+it('accepts only current wait outcomes from a peer', () => {
+  const observed = { source: 'wc_visit', end: iso(T0) };
+  const findings = ['endedDuring', 'endedAfterMove', 'notReal', 'real'].map(result => ({ id: result, result, observed }));
+  const event = validatePeerEvent({ ...ev('deliver', T0), findings }, T0);
+  expect(event?.findings).toEqual(findings.slice(0, 3));
+});
+
+it('keeps linked days across peer reads without inventing a day on an older order', () => {
+  const old = block();
+  const legacy = validatePeerBlock(old, T0);
+  expect(legacy.ok && replayOrder(legacy.value)).toEqual(replayOrder(old));
+  expect(legacy.ok && legacy.value.history[0]).not.toHaveProperty('day');
+  const day = { at: old.createdAt, to: old.dueAt, waitsFor: { kind: 'run', what: 'garden check', ref: 'job:garden' } };
+  const linked = validatePeerBlock({ ...old, history: [{ ...old.history[0], day }] }, T0);
+  expect(linked.ok && linked.value.history[0]).toMatchObject({ day });
+});
 
 describe('order ids and keys', () => {
   it('derives the same id for the same issuer and retry id, and a different one otherwise', () => {
