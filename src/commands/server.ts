@@ -23409,7 +23409,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // ── Robustness Phase 2 (D-A/D-B): the canonical per-thread log + append funnel ──
     // CORE + UNGATED: the log, funnel, read-source union, and symmetry DETECTION
     // are additive/observability and ship live (history can only gain). Only the
-    // D-E resolver JOIN is dev-gated + dry-run-first, resolved per-send at the route.
+    // D-E resolver JOIN is configurable, resolved per send at the route.
     const _canonHist = (config as { threadline?: { canonicalHistory?: Record<string, number> } }).threadline?.canonicalHistory ?? {};
     const threadLog = new ThreadLog(config.stateDir, {
       maxEntriesPerThread: _canonHist.maxEntriesPerThread,
