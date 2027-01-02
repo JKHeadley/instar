@@ -25,6 +25,10 @@ A ledger of projections. When an agent is about to give a time estimate, it firs
 - Each estimate has one finish line that a machine can check: a pull request merged, or a person confirming.
 - A person's estimate can sit beside the agent's on the same finish line. Justin's "24 to 48 hours" and the plan's "4-6 weeks" will be scored by the same event.
 
+## The smaller part that works today
+
+Until the ledger exists, the letter that brings an agent an order asks once how many minutes of work it expects. Beside the question stands how long earlier orders took from the order to the result, over the last 30 days, waits included. The agent answers in a letter it writes anyway. Giving no answer stops nothing, and with fewer than ten earlier orders the line says there are too few to tell. This history is not the ledger described below and does not feed it.
+
 ## The new pieces
 
 - **The projection ledger.** One shared record across all of an agent's machines.

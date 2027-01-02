@@ -13,13 +13,13 @@
  * worker timing must match the currently assigned conversation.
  */
 import {
-  orderRun, validEstimate, workerConfirmation, workerEventId, workerProgress, type OrderRun,
+  receipt, orderRun, validEstimate, workerConfirmation, workerEventId, workerProgress, type OrderRun,
   deriveOrderId, newEventId, normalizeConversationKey, cleanOrderText, normalizeRefs, replayOrder, isClosed,
   mergeOrderCopies, buildIssuerDigest, isEmptyDigest, renderIssuerDigest,
   validatePeerBlock, validatePeerEvent, validatePeerPatch, ORDER_CONV_KEY_RE, ORDER_DONE_CHECK_RE, ORDER_FORWARDED_EVENT_KINDS,
   ORDER_KINDS, type OrderBlock, type OrderEvent, type OrderEventKind, type OrderActor, type OrderKind, type OrderView,
 } from './orderModel.js';
-import { compareOrders } from './orderCalibration.js';
+import { calendarHistory, compareOrders, comparePromises } from './orderCalibration.js';
 import { OrderStore, OrderError, type LocalOrder } from './OrderStore.js';
 import type { PoolOrderCopy } from './FollowThroughPass.js';
 
@@ -103,9 +103,36 @@ export class OrderService {
     catch { return orderRun(undefined); } // @silent-fallback-ok — missing attribution must never stop delivery.
   }
 
+  private snapshot?: { until: number; lookup?: ReturnType<typeof calendarHistory>; shown: Set<string> };
+
+  cacheHistory(read: () => Array<{ block: OrderBlock; view: OrderView }> | undefined) {
+    const now = this.nowMs();
+    if (this.snapshot && now < this.snapshot.until) return;
+    const fresh = { until: now + 180_000, shown: new Set<string>() };
+    try {
+      const rows = read();
+      // A machine that could not be read leaves the last history in place.
+      if (rows) this.snapshot = { ...fresh, lookup: calendarHistory(rows, now) };
+    } catch { this.snapshot = fresh; /* @silent-fallback-ok — absence of calendar history never prevents a handoff. */ }
+  }
+
+  historyLine(key: string, kind?: string, session?: string, preview = false) {
+    this.cacheHistory(() => this.d.store.listLocal().filter(o => !o.block.adoptedBy));
+    try {
+      const line = this.snapshot?.lookup?.(key, kind, this.observe({ session, conversationKey: key, verified: false }));
+      if (preview && line && session) this.snapshot?.shown.add(JSON.stringify([key, session]));
+      return line;
+    } catch { return undefined; /* @silent-fallback-ok — the order still goes out without the history line. */ }
+  }
+
+  sawPreview(key: string, session?: string) {
+    return !!session && !!this.snapshot && this.nowMs() < this.snapshot.until && this.snapshot.shown.has(JSON.stringify([key, session]));
+  }
+
   async calibration() {
     const { orders, unreadable } = await this.list();
-    return { ...compareOrders(orders), coverage: { complete: !unreadable.length, unreadableMachines: unreadable.length } };
+    return { ...compareOrders(orders, this.d.store.deliveredPromises()), promises: comparePromises(this.d.store.promises()),
+      coverage: { complete: !unreadable.length, unreadableMachines: unreadable.length } };
   }
 
   actorOf(caller: OrderCaller): OrderActor {
@@ -185,9 +212,15 @@ export class OrderService {
    * order, and sent again it finds the same number. Once it has left, this makes the order count. `told` says that the
    * letter reached its receiver; only then is the separate notice left out.
    */
-  async confirmLetter(orderId: string, letter: { messageId: string; told: boolean }, caller: OrderCaller): Promise<void> {
+  async confirmLetter(orderId: string, letter: { messageId: string; told: boolean; received?: boolean; shown?: boolean; session?: string }, caller: OrderCaller): Promise<void> {
     const local = this.d.store.findLocal(orderId);
-    if (local && !local.view.unconfirmed) return;
+    if (local && !local.view.unconfirmed) {
+      if (letter.received && !local.block.adoptedBy && !isClosed(local.view) &&
+          local.view.assigneeKey === local.block.assignee.conversationKey && !workerProgress(local.block).handedIn) {
+        await this.d.store.appendEvents(orderId, [receipt(local.block, local.view, this.d.selfMachineId(), this.nowMs(), !!letter.shown)]);
+      }
+      return;
+    }
     if (!local || local.block.adoptedBy) {
       // Another machine took the row over meanwhile: confirmed there, with the ordinary notice.
       await this.act(orderId, 'confirm', { expectedResult: local?.block.expectedResult, kind: local?.block.kind }, caller);
@@ -195,7 +228,8 @@ export class OrderService {
     }
     await this.d.store.appendEvents(orderId, [{
       eventId: newEventId(), originMachineId: this.d.selfMachineId(), kind: 'confirm', at: new Date(this.nowMs()).toISOString(), actor: this.actorOf(caller), run: this.observe(caller),
-    }], { creationNotice: letter.told ? 'sent' : 'pending', sourceMessageId: letter.messageId });
+    }, ...(letter.received ? [receipt(local.block, local.view, this.d.selfMachineId(), this.nowMs(), !!letter.shown,
+      this.observe({ session: letter.session, verified: false }))] : [])], { creationNotice: letter.told ? 'sent' : 'pending', sourceMessageId: letter.messageId });
     this.d.triggerPass?.();
   }
 
@@ -203,14 +237,14 @@ export class OrderService {
    * A letter that names the order it answers closes it, with the letter as the evidence. It is the ordinary `deliver`;
    * only here the sender must owe the order and the receiver must have given it, because nobody looks at it again.
    */
-  async closeByLetter(orderId: string, letter: { messageId: string; phase: string; receiverKey: string | null }, caller: OrderCaller): Promise<void> {
+  async closeByLetter(orderId: string, letter: { messageId: string; estimateMinutes?: unknown; phase: string; receiverKey: string | null }, caller: OrderCaller): Promise<void> {
     const current = await this.read(orderId);
     if (!current) throw new OrderError('order-not-found', `no order ${orderId}`, 404);
     const { block, view } = current;
     if (!caller.conversationKey || caller.conversationKey !== view.assigneeKey) throw new OrderError('order-not-yours', `order ${orderId} is owed by another conversation than the one that sent the letter`, 409);
     if (letter.receiverKey !== block.issuer.conversationKey) throw new OrderError('order-other-issuer', `the letter did not go to the conversation that gave order ${orderId}`, 409);
     if (letter.phase !== 'delivered' && letter.phase !== 'read') throw new OrderError('order-letter-waiting', `the letter still waits for its reader. Close the order with POST /orders/${orderId}/deliver {"evidence":"letter ${letter.messageId}"}`, 409);
-    await this.act(orderId, 'deliver', { evidence: `the result came with letter ${letter.messageId}`, eventId: `letter:${letter.messageId}` }, caller);
+    await this.act(orderId, 'deliver', { evidence: `the result came with letter ${letter.messageId}`, eventId: `letter:${letter.messageId}`, estimateMinutes: letter.estimateMinutes }, caller);
   }
 
   /** Apply an order-write arriving from another machine. Never forwards again. */
@@ -246,7 +280,13 @@ export class OrderService {
         for (const raw of p.events ?? []) {
           const ev = validatePeerEvent(raw, this.nowMs());
           if (!ev || !ORDER_FORWARDED_EVENT_KINDS.includes(ev.kind)) return { kind: 'refused', code: 'order-write-bad-event', message: 'event refused', status: 400 };
-          if (!proven || ev.originMachineId !== p.origin) delete ev.run;
+          // A forwarded write is a delivery, never a measurement from a later pass.
+          delete ev.timing;
+          if (!proven || ev.originMachineId !== p.origin) {
+            delete ev.run;
+            delete ev.estimateMinutes;
+            delete ev.informed;
+          }
           if (workerConfirmation(ev) && (!proven || ev.originMachineId !== p.origin || !ev.worker || p.events?.length !== 1 || p.patch)) {
             return { kind: 'refused', code: 'order-write-bad-event', message: 'worker confirmation refused', status: 400 };
           }
@@ -283,12 +323,13 @@ export class OrderService {
    * dismiss). Applied where the order lives: here if held here, else the lease
    * holder, else every reachable copy.
    */
-  async act(orderId: string, kind: Exclude<OrderEventKind, 'create' | 'adopt' | 'expire-unconfirmed'>, body: Record<string, unknown>, caller: OrderCaller): Promise<{ block: OrderBlock; view: OrderView }> {
+  async act(orderId: string, kind: Exclude<OrderEventKind, 'create' | 'adopt' | 'expire-unconfirmed' | 'handed-in'>, body: Record<string, unknown>, caller: OrderCaller): Promise<{ block: OrderBlock; view: OrderView }> {
     const callerEventId = typeof body.eventId === 'string' && /^[\w:-]{4,120}$/.test(body.eventId) ? body.eventId : null;
     // `adopt:` ids are written by the server; a caller holding one could make a later adoption a no-op.
     if (callerEventId && callerEventId.startsWith('adopt:')) throw new OrderError('order-event-id-reserved', 'eventId may not start with "adopt:"', 400);
-    const worker = kind === 'confirm' && body.start === true;
-    if (callerEventId?.startsWith('worker-confirm:')) throw new OrderError('order-event-id-reserved', 'Reserved worker event id');
+    const estimateOnly = kind === 'confirm' && body.start !== true && body.expectedResult === undefined && body.estimateMinutes !== undefined;
+    const worker = kind === 'confirm' && (body.start === true || estimateOnly);
+    if (callerEventId?.startsWith('worker-confirm:') || callerEventId?.startsWith('handed-in:')) throw new OrderError('order-event-id-reserved', 'Reserved worker event id');
     if (worker && body.estimateMinutes !== undefined && !validEstimate(body.estimateMinutes)) {
       throw new OrderError('invalid-estimate', 'estimateMinutes must be a positive safe integer in minutes');
     }
@@ -336,12 +377,23 @@ export class OrderService {
         throw new OrderError('order-not-yours', 'Use the X-Instar-Session-Id header of the current assigned session', 409);
       }
       const { assignment, start, late } = workerProgress(current.block);
+      if (callerEventId && current.block.history.some(e =>
+        e.eventId === workerEventId('late', assignment, callerEventId) || e.eventId === workerEventId('estimate', assignment, callerEventId))) return current;
       if (callerEventId && start?.eventId === workerEventId('start', assignment, callerEventId)) return current;
-      if (start && (start.estimateMinutes !== undefined || late || body.estimateMinutes === undefined)) return current;
-      ev.worker = start ? 'late' : 'start';
+      if (start && body.estimateMinutes === undefined) return current;
+      ev.worker = estimateOnly || (start && (start.estimateMinutes !== undefined || late)) ? 'estimate' : start ? 'late' : 'start';
       ev.assignment = assignment;
       ev.eventId = workerEventId(ev.worker, assignment, callerEventId ?? newEventId());
-      if (validEstimate(body.estimateMinutes)) ev.estimateMinutes = body.estimateMinutes;
+    }
+    if ((kind === 'confirm' || kind === 'reschedule' || kind === 'deliver') && validEstimate(body.estimateMinutes) &&
+        caller.session && caller.conversationKey === current.view.assigneeKey) {
+      const { assignment, handedIn, estimates } = workerProgress(current.block);
+      ev.assignment = assignment;
+      ev.estimateMinutes = body.estimateMinutes;
+      ev.estimateKind = 'work';
+      ev.informed = !!handedIn?.recordShownAt && Date.parse(handedIn.recordShownAt) <= Date.parse(ev.at);
+      ev.revision = estimates.length > 0;
+      ev.run ??= this.observe(caller);
     }
     if (callerEventId && !worker) {
       // Events are kept by id, so a repeated id is dropped as a retry. A real retry (same

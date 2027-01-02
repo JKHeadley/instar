@@ -133,6 +133,7 @@ const TRANSIENT_SKIP: Record<string, string> = {
   'src/messaging/telegram-origin/OriginStore.ts': 'parent-thread addon hold: opens one :memory: database and closes it at once, only to keep better-sqlite3 loaded while store workers exit',
   'src/monitoring/SyncCallRecorder.ts': 'opens one :memory: database at the start to reach the shared prototypes and closes it in finally',
   'src/core/conversationsBackup.ts': 'one lock while a copy is made, closed in finally; one restore, whose handles close in finally or at once when the file cannot be read',
+  'src/orders/measureDelivery.ts': 'one readonly open of the usage ledger per measured delivery, closed in finally',
   'src/server/writtenChoiceReader.ts': 'one review request, closed in finally after the bounded reading',
   'src/server/routes.ts': 'readonly per-request open — closed per request, not process-lifetime',
   'src/localVerify/rentalEvidence.ts': 'Read-only admission closes in finally. The worker holds evidence and ownership handles through settlement. Recovery takes ownership briefly. Failed opens and finally blocks close all acquired handles.',
