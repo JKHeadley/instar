@@ -32,3 +32,11 @@ Nothing while ordinary changes are reserved for the M5. In travel fallback, a ch
 ## Added on 30 December 2026
 
 One detail has changed since this was written. If a helper answers "I don't know this test", for example after a restart, the coordinator used to give up on that test after two minutes and count it as a fault of the helper. Now it first asks twice, tells the helper to cancel, and checks that the helper's place is really empty. Only then does it free the place, and it no longer counts this as a fault. The 10-minute rule for a helper that has gone quiet stays the same. This change has been on main since 29 December 2026 (#5688).
+
+## Added on 1 January 2027
+
+A helper that goes quiet has often only lost its internet connection, and it goes on testing. Until now the coordinator threw its result away when it came back a few minutes late, and the same test ran a second time for nothing.
+
+Now the coordinator still takes the change back after ten minutes and tests it itself, but it no longer tells the helper to stop. Once a minute it asks for the result. If the helper comes back with a finished one, green or red, that result goes through the same checks as any other and counts, and the second test stops. If the second test was finished first, that one counts. Only one of the two is ever written down.
+
+A late result does not count if other work has landed in the meantime, because it was tested on an older state.

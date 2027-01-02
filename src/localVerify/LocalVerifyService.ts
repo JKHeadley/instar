@@ -1844,6 +1844,8 @@ export class LocalVerifyService {
   private readonly remoteUnknowns = new Map<string, number>();
   /** Coordinator: an unbroken run of failed result polls per attempt (in memory, so a restart starts it again). */
   private readonly remoteSilence = new Map<string, { since: number; lastAt: number; unsavedNoted?: boolean }>();
+  /** Runs taken back from a silent peer that may still finish there, by attempt id. In memory: a restart forgets them. */
+  private readonly takenBack = new Map<string, { m: RemoteMarker; attempts: number | undefined; askedAt: number; asking?: boolean }>();
   /** attemptId → the peer's last answer to a result poll, for `GET /local-verify` only (display; nothing reads it to decide). */
   private readonly remoteLastAnswer = new Map<string, { at: number; state: string; finishedFiles: number | null; lastFinishedAt: number | null; runningLanes: string[] }>();
   /** Starts true so a heartbeat left by an earlier process is removed once, then idle ticks do no file I/O. */
@@ -9441,7 +9443,10 @@ export class LocalVerifyService {
             const saved = this.persistQueue();
             entry.remote = m;
             if (saved) {
-              this.abandonRemote(entry, 'ordinary-peer-silent', { failure: false, cancel: true });
+              // Not cancelled there: a peer that only lost its network goes on, and its finished result still counts (askTakenBack).
+              // A pair that formed while this poll was out keeps the reservation: then nothing was taken back.
+              this.abandonRemote(entry, 'ordinary-peer-silent', { failure: false, cancel: false });
+              if (!entry.remote) this.takenBack.set(m.attemptId, { m, attempts: attemptsBefore, askedAt: now });
               return;
             }
             // Not saved: the attempt stays the peer's and the existing rules below still apply, so a
@@ -9599,6 +9604,7 @@ export class LocalVerifyService {
       for (const outcome of outcomes) {
         if (outcome.status === 'rejected') this.audit({ event: 'peer-poll-error', detail: String(outcome.reason).slice(0, 140) });
       }
+      if (!runningOnly) this.askTakenBack();
       if (runningOnly && reserved.every((e) => e.remote)) return; // nothing came back: the round does the rest
       if (!runningOnly) await this.recoverTrialReceipts();
       for (const trial of trials) await pollOne(trial);
@@ -9607,6 +9613,84 @@ export class LocalVerifyService {
       if (!runningOnly) this.pollRunning = false;
     }
     this.pump();
+  }
+
+  /**
+   * docs/specs/local-verify-ordinary-peer-silent-takeback.md "Amendment of 1 January 2027": once per poll interval the
+   * peer is asked for a run that was taken back from it. When it answers, the change gets its old reservation again,
+   * and the ordinary poll imports the result with every check it always makes. Never waited for: the repeat goes on.
+   */
+  private askTakenBack(): void {
+    for (const [id, t] of this.takenBack) {
+      const now = this.now();
+      if (t.asking || now - t.askedAt < PEER_LIMITS.pollMs) continue;
+      t.asking = true;
+      t.askedAt = now;
+      void this.askOneTakenBack(id, t)
+        .catch((e) => this.audit({ event: 'peer-poll-error', detail: String(e).slice(0, 140) }))
+        .finally(() => { t.asking = false; });
+    }
+  }
+
+  private async askOneTakenBack(id: string, t: { m: RemoteMarker; attempts: number | undefined }): Promise<void> {
+    const { m } = t;
+    const d = m.dispatched;
+    const peer = this.configuredPeers().find((p) => p.machineId === m.machineId);
+    const client = this.peerClient;
+    const waiting = () => this.queue.find((e) => e.pr === d.pr && e.headSha === d.headSha && e.kind !== 'main' && !e.remote && !e.stack
+      && e.baseRefName === d.baseRefName && e !== this.starting && e !== this.dispatching);
+    const repeat = () => {
+      const f = this.inFlight;
+      return f && f.entry.pr === d.pr && f.entry.headSha === d.headSha && !f.cancelled && !f.settled && !f.exitObserved && !f.replacement
+        && retireExclusion(f.entry, { trial: !!f.trialHandle, newMain: '' }) === null ? f : null;
+    };
+    const drop = (reason: string, o: { cancel?: boolean; again?: boolean } = {}) => {
+      this.takenBack.delete(id);
+      // The peer is reachable again and has nothing to give: the change may go to it once more, not only run here.
+      const entry = waiting() ?? repeat()?.entry;
+      if (o.again && entry) { entry.remoteAttempts = t.attempts; this.persistQueue(); }
+      if (o.cancel && peer && client) void (m.slotId === undefined ? client.cancel(peer, id) : client.cancel(peer, id, m.slotId)).catch(() => undefined);
+      this.audit({ event: 'peer-late-result-dropped', pr: d.pr, headSha: d.headSha, peer: m.machineId, attemptId: id, reason });
+    };
+    if (!peer || !client || !this.samePeer(m, peer)) return drop('peer-not-configured');
+    if (this.now() - m.sentAt > remoteRunBoundMs(m)) return drop('run-bound', { cancel: true });
+    const res = await (m.slotId === undefined ? client.result(peer, id) : client.result(peer, id, m.slotId)).catch(() => null); // @silent-fallback-ok: still silent, asked again at the next interval
+    if (!res || this.stopped || this.restoring || this.takenBack.get(id) !== t || !this.leaseState().holds) return;
+    if (res.state === 'unknown') return drop('unknown-there', { again: true });
+    if (res.slotId !== m.slotId) return;
+    const running = res.state === 'running';
+    // Held or just being started or handed out: asked again. Otherwise the repeat ended first, or the change moved on.
+    if (!waiting() && !repeat()) {
+      const busy = [this.starting, this.dispatching, this.inFlight?.entry].some((e) => e?.pr === d.pr && e.headSha === d.headSha);
+      return busy || this.operatorHeld(d.pr) ? undefined : drop('no-longer-waiting', { cancel: running });
+    }
+    if (!running) {
+      if (!this.peerCompletionVerified(res, m) || peerRecordScaleRefusal(res.record, m)) return drop('refused');
+      if (res.record.outcome === 'error') return drop('error-there', { again: true });
+    }
+    const main = this.mainObs.head;
+    if (main !== d.baseSha) {
+      const landings = main ? await this.landingsLeaveRunAlone(d, main) : null;
+      if (landings === null || this.stopped || this.restoring || this.takenBack.get(id) !== t || this.mainObs.head !== main) return;
+      if (landings !== 0) return drop('main-moved', { cancel: running, again: true });
+    }
+    const back = { remote: m, remoteAttempts: t.attempts, baseSha: d.baseSha };
+    const entry = waiting();
+    const f = entry ? null : repeat();
+    if (entry) {
+      const before = { remote: entry.remote, remoteAttempts: entry.remoteAttempts, baseSha: entry.baseSha };
+      Object.assign(entry, back);
+      if (!this.persistQueue()) { Object.assign(entry, before); return; }
+    } else {
+      // A repeat that has its own result on disk is left alone: one of the two is recorded, never both.
+      if (!f || running || this.readResult(f.resultPath)) return;
+      f.replacement = { ...f.entry, ...back, id: crypto.randomBytes(6).toString('hex'), attempts: Math.max(0, f.entry.attempts - 1) };
+      if (!this.persistQueue()) { delete f.replacement; this.persistQueue(); return; }
+    }
+    this.takenBack.delete(id);
+    this.remotePolledAt.delete(id);
+    this.audit({ event: 'peer-attempt-resumed', pr: d.pr, headSha: d.headSha, peer: m.machineId, attemptId: id, state: res.state, repeatStopped: !!f });
+    if (f) this.cancelInFlight('late-peer-result');
   }
 
   /**
