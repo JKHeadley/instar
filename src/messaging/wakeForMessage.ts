@@ -73,6 +73,14 @@ function writeJson(file: string, value: unknown): void {
   fs.renameSync(tmp, file);
 }
 
+export type StopSource = 'owner-chat' | 'owner-page' | 'unnamed' | `session:${string}`;
+type StopSources = Record<string, { at: number; by: StopSource }>;
+
+export interface StopRecorder {
+  (topicId: number | null, by?: StopSource): void;
+  lift?: (topicId: number, name: string, own: boolean) => boolean;
+}
+
 /**
  * When the operator last stopped a conversation, or everything (`all`). The stops kept in
  * memory are gone after a server restart; this record is a file.
@@ -84,7 +92,9 @@ function writeJson(file: string, value: unknown): void {
 export class OperatorStopTimes {
   private lost = false;
   private readonly aside: string;
+  private readonly sources: string;
   constructor(private readonly file: string, private readonly now: () => number = Date.now) {
+    this.sources = path.join(path.dirname(file), 'operator-stop-sources.json');
     this.aside = `${file}.incomplete`;
     try { if (!fs.existsSync(file) && !fs.existsSync(this.aside)) writeJson(file, {}); } catch (err) {
       // @silent-fallback-ok: without the file nothing can be set aside; lastStop() then refuses once a stop is missed
@@ -92,9 +102,9 @@ export class OperatorStopTimes {
     }
   }
 
-  record(topicId: number | null): void {
+  record(topicId: number | null, by: StopSource = 'unnamed'): void {
     try {
-      this.write(topicId === null ? 'all' : String(topicId));
+      this.write(topicId === null ? 'all' : String(topicId), by);
     } catch (err) {
       console.warn(`[message-wake] the operator's stop could not be stored: ${err instanceof Error ? err.message : String(err)}`);
       try { if (!fs.existsSync(this.aside)) fs.renameSync(this.file, this.aside); } catch { this.lost = true; } // @silent-fallback-ok: the flag makes lastStop() refuse
@@ -112,12 +122,59 @@ export class OperatorStopTimes {
     return Math.max(stops[String(topicId)] ?? 0, stops.all ?? 0);
   }
 
-  private write(key: string): void {
+  private readSources(): StopSources {
+    try {
+      return readJson<StopSources>(this.sources, {}) ?? {};
+    } catch {
+      // @silent-fallback-ok: without matching evidence no session may lift a stop.
+      return {};
+    }
+  }
+
+  lift(topicId: number, name: string, own: boolean): boolean {
+    if (!name || this.lost || fs.existsSync(this.aside)) return false;
+    const key = String(topicId);
+    const stops = readJson<Record<string, number>>(this.file, {});
+    const sources = this.readSources();
+    const entry = sources[key];
+    if (!Number.isSafeInteger(stops[key]) || !entry || entry.at !== stops[key] ||
+        typeof entry.by !== 'string' || !entry.by.startsWith('session:') || entry.by === 'session:' ||
+        (!own && entry.by !== `session:${name}`)) return false;
+    // Invalidate permission first. An interrupted lift leaves a stop that still holds.
+    delete sources[key];
+    writeJson(this.sources, sources);
+    delete stops[key];
+    writeJson(this.file, stops);
+    return true;
+  }
+
+  private write(key: string, by: StopSource = 'unnamed'): void {
     const at = this.now();
     const missed = fs.existsSync(this.aside);
     const stops = readJson<Record<string, number>>(missed ? this.aside : this.file, {});
     const kept = Object.entries(stops).filter(([, t]) => at - t < KEEP_STOP_MS);
+    const sources = this.readSources();
+    const next: StopSources = {};
+    for (const [id, time] of kept) {
+      if (sources[id]?.at === time) next[id] = sources[id];
+    }
+    // A second POST must never turn a protected stop into one a session can lift.
+    if (by.startsWith('session:') && stops[key] !== undefined && at - stops[key] < KEEP_STOP_MS) {
+      const prior = next[key]?.by;
+      if (prior === 'owner-page' || prior === 'owner-chat') by = prior;
+      else if (typeof prior !== 'string' || !prior.startsWith('session:') || prior === 'session:') by = 'unnamed';
+    }
+    if (missed) next.all = { at, by: 'unnamed' };
+    next[key] = { at, by };
+    // Remove a stale permission before reusing its timestamp, even within one millisecond.
+    if (sources[key]?.at === at && typeof sources[key].by === 'string' && sources[key].by.startsWith('session:')) {
+      writeJson(this.sources, { ...sources, [key]: { at, by: 'unnamed' } });
+    }
     writeJson(this.file, { ...Object.fromEntries(kept), ...(missed ? { all: at } : {}), [key]: at });
+    try { writeJson(this.sources, next); } catch (err) {
+      // @silent-fallback-ok: the timestamp still holds and no matching permission was published.
+      console.warn('[message-wake] the stop source could not be saved', err);
+    }
     if (missed) SafeFsExecutor.safeUnlinkSync(this.aside, { operation: 'OperatorStopTimes.write' });
   }
 }

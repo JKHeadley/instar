@@ -581,6 +581,123 @@ describe('a stop still counts after a server restart', () => {
     expect(stops).toEqual(recorded);
   });
 
+  const here = { 'X-Instar-Session-Id': 'oak', 'X-Session-Name': 'demo-oak' };
+  const other = { 'X-Instar-Session-Id': 'elm', 'X-Session-Name': 'demo-elm' };
+  const stopPath = `/continuation/${TOPIC}/stop`;
+  const sourceFile = () => path.join(dir, 'state', 'operator-stop-sources.json');
+  const sourceForTopic = () => JSON.parse(fs.readFileSync(sourceFile(), 'utf8'))[TOPIC];
+  const api = () => {
+    vi.useRealTimers();
+    server = serverStarts();
+    const app = express();
+    app.use(express.json());
+    app.use(createRoutes({
+      config: { projectName: 'test', projectDir: dir, stateDir: dir, port: 0,
+        autonomousSessions: { codexTaskContinuation: { enabled: true, maxDurationSeconds: 3600, maxContinuations: 3 } } },
+      startTime: new Date(),
+      sessionManager: { listRunningSessions: () => [
+        { id: 'oak', tmuxSession: 'demo-oak', telegramTopicId: TOPIC },
+        { id: 'elm', tmuxSession: 'demo-elm', telegramTopicId: OTHER },
+        { id: 'ash', tmuxSession: 'demo-ash', telegramTopicId: 73 },
+      ] },
+      state: { getCoherenceJournal: () => undefined, getJobState: () => null, getSession: () => null, queryEvents: () => [] },
+      operatorStopRecorder: server.recordOperatorStop,
+      verifyDashboardOperatorSession: (token: string) => token === 'demo-page',
+      telegram: {
+        getVerifiedOwner: () => 8,
+        findTopicMessage: (topic: number, id: number) => ({
+          entry: topic !== (id === 4 ? OTHER : TOPIC) ? null : {
+            fromUser: true, forwarded: id === 5, telegramUserId: id === 2 ? 9 : 8,
+            timestamp: iso(Date.now() - (id === 3 ? DAY + MINUTE : MINUTE)),
+          },
+        }),
+      },
+    } as never));
+    return request(app);
+  };
+
+  it('a letter uses the real start path after a self-stop but stays held after a verified owner stop', async () => {
+    const client = api();
+    await client.post('/continuation/start').send({ topicId: String(TOPIC), tasks: ['Check the draft'] }).expect(201);
+    const began = Date.now() - HOUR;
+    const times = new wake.OperatorStopTimes(stopFile());
+    const starts: number[] = [];
+    const start = buildTopicStartPath({
+      sessionForTopic: () => 'demo-oak', isAlive: () => false, claim: () => 'claimed', operatorStoppedSince: server.asked,
+      respawn: async (_, topic) => { starts.push(topic); }, spawn: async () => { throw new Error('expected a restart'); },
+    });
+    const letter = () => new wake.MessageWaker({
+      file: path.join(dir, 'state', 'wakes.json'), prefix: 'demo',
+      sessions: () => [{ id: 'oak', name: 'oak', tmuxSession: 'demo-oak', telegramTopicId: TOPIC,
+        status: 'completed', startedAt: iso(began), endedAt: iso(Date.now()), endedReason: 'reaped-idle' }],
+      machineStartMs: () => 0, serverUptimeMs: () => HOUR, project: () => ({ paused: false, closed: false }),
+      lastStop: t => times.lastStop(t), operatorWroteAt: () => 0, places: () => ({ max: 20, running: 1 }),
+      tellChief: () => undefined, start: () => start,
+    }).consider({ message: { id: 'letter', type: 'handoff', to: { session: 'demo-oak' } }, delivery: {} } as never);
+    await client.post(stopPath).set(here).expect(200);
+    expect(letter()).toContain('being started');
+    expect(starts).toEqual([TOPIC]);
+    await client.post(stopPath).set(here).send({ ownerMessageId: 1 }).expect(200);
+    expect(sourceForTopic()).toEqual({ at: times.lastStop(TOPIC), by: 'owner-chat' });
+    await client.delete(stopPath).set(here).expect(403);
+    expect(letter()).toContain('The owner stopped');
+    expect(starts).toEqual([TOPIC]);
+  });
+
+  it('rejects another writer, stale, other-topic and forwarded evidence after ending the run', async () => {
+    const client = api();
+    fs.mkdirSync(path.join(dir, 'autonomous'), { recursive: true });
+    const file = path.join(dir, 'autonomous', `${TOPIC}.local.md`);
+    for (const ownerMessageId of [2, 3, 4, 5]) {
+      fs.writeFileSync(file, `---\nactive: true\npaused: false\ngoal: "draft"\nreport_topic: "${TOPIC}"\n---\n\ntask\n`);
+      await client.post(`/autonomous/sessions/${TOPIC}/stop`).set(here).send({ ownerMessageId }).expect(400);
+      expect(fs.readFileSync(file, 'utf8')).toContain('active: false');
+      expect(new wake.OperatorStopTimes(stopFile()).lastStop(TOPIC)).toBe(0);
+    }
+  });
+
+  it('keeps unnamed, mismatched and page stops protected even after another session posts', async () => {
+    const client = api();
+    await client.post(stopPath).expect(200);
+    expect(sourceForTopic().by).toBe('unnamed');
+    await client.delete(stopPath).set(here).expect(403);
+    await client.post(stopPath).set({ ...here, 'X-Session-Name': 'demo-elm' }).expect(200);
+    expect(sourceForTopic().by).toBe('unnamed');
+    await client.post(stopPath).set(here).set('X-Instar-Operator-Session', 'demo-page').expect(200);
+    expect(sourceForTopic().by).toBe('owner-page');
+    await client.delete(stopPath).set(here).expect(403);
+    await client.post(stopPath).set(other).expect(200);
+    await client.delete(stopPath).set(other).expect(403);
+    expect(serverStarts().asked(TOPIC, iso(0))).toBe(true);
+  });
+
+  it('only the setter or target session can lift a session stop in memory and on disk', async () => {
+    const client = api();
+    for (const caller of [other, here]) {
+      await client.post(stopPath).set(other).expect(200);
+      const at = JSON.parse(fs.readFileSync(stopFile(), 'utf8'))[TOPIC];
+      expect(typeof at).toBe('number');
+      expect(sourceForTopic()).toEqual({ at, by: 'session:demo-elm' });
+      await client.delete(stopPath).expect(403);
+      await client.delete(stopPath).set({ 'X-Instar-Session-Id': 'ash', 'X-Session-Name': 'demo-ash' }).expect(403);
+      expect(server.asked(TOPIC, iso(0))).toBe(true);
+      await client.delete(stopPath).set(caller).expect(200);
+      expect(server.asked(TOPIC, iso(0))).toBe(false);
+      expect(serverStarts().asked(TOPIC, iso(0))).toBe(false);
+    }
+  });
+
+  it('refuses stale or broken attribution and keeps a stop written by an older server', async () => {
+    const client = api();
+    fs.writeFileSync(stopFile(), JSON.stringify({ [TOPIC]: Date.now() }));
+    await client.delete(stopPath).set(here).expect(403);
+    fs.writeFileSync(sourceFile(), JSON.stringify({ [TOPIC]: { at: 1, by: 'session:demo-elm' } }));
+    await client.delete(stopPath).set(other).expect(403);
+    fs.writeFileSync(sourceFile(), '{');
+    await client.delete(stopPath).set(here).expect(403);
+    expect(serverStarts().asked(TOPIC, iso(0))).toBe(true);
+  });
+
   it('a stop that cannot be saved is answered as an error; the wish to stop is recorded and queued starts are cancelled', async () => {
     vi.useRealTimers();
     const file = path.join(dir, 'autonomous', `${TOPIC}.local.md`);

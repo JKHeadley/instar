@@ -46,6 +46,26 @@ describe('PostUpdateMigrator preparation-carrier awareness', () => {
     expect(second.errors).toEqual([]);
   });
 
+  it('updates the existing topic stop command once and preserves nearby instructions', () => {
+    const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'topic-stop-'));
+    dirs.push(projectDir);
+    fs.mkdirSync(path.join(projectDir, '.instar'));
+    const file = path.join(projectDir, 'CLAUDE.md');
+    fs.writeFileSync(file, `### Multi-Session Autonomy
+- Stop one topic's job: \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:4040/autonomous/sessions/TOPIC/stop\`
+Keep the draft here.
+`);
+    run(projectDir);
+    const first = fs.readFileSync(file, 'utf8');
+    const command = first.split('\n').find(line => line.startsWith("- Stop one topic's job"));
+    expect(command).toContain('X-Instar-Session-Id');
+    expect(command).toContain('X-Session-Name');
+    expect(command).toContain('ownerMessageId');
+    expect(first).toContain('Keep the draft here.');
+    run(projectDir);
+    expect(fs.readFileSync(file, 'utf8')).toBe(first);
+  });
+
   it('teaches existing agents that a never-started run is reported, once', () => {
     const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'never-started-awareness-'));
     dirs.push(projectDir);

@@ -10900,10 +10900,15 @@ export async function startServer(options: StartOptions): Promise<void> {
         return true;
       }
     };
-    const recordOperatorStop = (topicId: number | null): void => {
-      operatorStopTimes.record(topicId);
+    const recordOperatorStop: import('../messaging/wakeForMessage.js').StopRecorder = (topicId, by = 'owner-chat') => {
+      operatorStopTimes.record(topicId, by);
       if (topicId == null) globalOperatorStopAt = Date.now();
       else operatorStopsByTopic.set(topicId, Date.now());
+    };
+    recordOperatorStop.lift = (topic, name, own) => {
+      if (!operatorStopTimes.lift(topic, name, own)) return false;
+      operatorStopsByTopic.delete(topic);
+      return true;
     };
     // The time of the last `/autonomous/stop-all` this process ran (D1.3): read
     // with the per-topic and global stops by the reconciler's future-run check
