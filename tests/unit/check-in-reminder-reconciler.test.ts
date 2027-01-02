@@ -294,9 +294,11 @@ describe('silent pickup before a promise falls due', () => {
   function setup(rows: Commitment[]) {
     const tracker = fakeTracker(rows);
     const pickup = {
-      inspect: vi.fn(async (_topic: number): Promise<'none' | 'live' | 'unknown' | 'paused'> => 'none'),
+      inspect: vi.fn(async (_topic: number | string): Promise<'none' | 'live' | 'unknown' | 'paused'> => 'none'),
+      visible: () => true,
+      stopped: () => false,
       manualClose: vi.fn(() => null),
-      start: vi.fn(async (_topic: number, _brief: string) => ({ started: true })),
+      start: vi.fn(async (_topic: number | string, _brief: string) => ({ started: true })),
       startBlocked: vi.fn((_key: string): string | null => null),
       tellChief: vi.fn(async (_lines: string[]) => {}),
     };
@@ -308,6 +310,78 @@ describe('silent pickup before a promise falls due', () => {
     }, { enabled: true, dryRun, selfMachineId }).runPass();
     return { tracker, pickup, send, hold, pass };
   }
+
+  it('WhatsApp and iMessage promises get only one anonymous line each without a start', async () => {
+    const due = at(24);
+    const { pickup, pass, send } = setup(['whatsapp:clay', 'imessage:sand'].map((sourceConversationKey, i) =>
+      row(i + 1, { topicId: undefined, sourceConversationKey, sourceVerified: true, hardDeadlineAt: due })));
+    await pass();
+    await pass();
+    expect(pickup.tellChief.mock.calls).toEqual([[[1, 2].map(n =>
+      `Promise promise-${n} is due at ${due}. Its conversation cannot be started or named here. Look at the record.`,
+    )]]);
+    expect(pickup.start).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('reports hidden, unverified and team promises once without naming their conversations', async () => {
+    const due = at(24);
+    const app = { sourceConversationKey: 'app:abcdabcd-abcd-4abc-8abc-abcdabcdabcd', sourceVerified: true, hardDeadlineAt: due };
+    const { pickup, pass, send } = setup([
+      row(-1, app),
+      row(-2, { ...app, sourceConversationKey: 'slack:TDEMO:CDEMO', sourceVerified: false }),
+      row(-3, { ...app, requesterIsOwner: false }),
+      row(-4, { topicId: undefined, hardDeadlineAt: due }),
+    ]);
+    pickup.visible = () => false;
+    await pass();
+    expect(pickup.start).not.toHaveBeenCalled();
+    pickup.visible = () => true;
+    await pass();
+    expect(pickup.tellChief.mock.calls).toEqual([[[1, 2, 3].map(n =>
+      `Promise promise--${n} is due at ${due}. Its conversation cannot be started or named here. Look at the record.`,
+    )]]);
+    expect(pickup.start.mock.calls.map(([key]) => key)).toEqual([app.sourceConversationKey]);
+    expect(pickup.start.mock.calls[0][1]).toContain('promise--1');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('replaces a collected line if its Slack conversation disappears before delivery', async () => {
+    const due = at(24);
+    const { pickup, pass } = setup([
+      row(-1, { sourceConversationKey: 'slack:TDEMO:CDEMO', sourceVerified: true, hardDeadlineAt: due }),
+    ]);
+    pickup.stopped = () => true;
+    pickup.inspect.mockImplementation(async () => {
+      pickup.visible = () => false;
+      return 'none' as const;
+    });
+    await pass();
+    await pass();
+    expect(pickup.tellChief.mock.calls).toEqual([[[
+      `Promise promise--1 is due at ${due}. Its conversation cannot be started or named here. Look at the record.`,
+    ]]]);
+    expect(pickup.start).not.toHaveBeenCalled();
+  });
+
+  it('only a verified source matching the pinned Slack thread may start it', async () => {
+    const threadTs = '1'.repeat(10) + '.' + '2'.repeat(6);
+    const key = 'slack:TDEMO:CDEMO:' + threadTs;
+    const pinned = {
+      sourceVerified: true, sourceConversationKey: key, hardDeadlineAt: at(24),
+      boundTuple: { platform: 'slack' as const, channelId: 'CDEMO', threadTs },
+    };
+    const { pickup, pass, send } = setup([
+      row(-1, { ...pinned, sourceVerified: false }),
+      row(-2, { ...pinned, sourceConversationKey: 'slack:TDEMO:CDEMO' }),
+      row(-3, pinned),
+    ]);
+    await pass();
+    await pass();
+    expect(pickup.start.mock.calls.map(([address]) => address)).toEqual([key]);
+    expect(pickup.start.mock.calls[0][1]).toContain('promise--3');
+    expect(send).not.toHaveBeenCalled();
+  });
 
   it('reserves the earliest three starts across passes and defers a later next update', async () => {
     const { pickup, pass, send } = setup([

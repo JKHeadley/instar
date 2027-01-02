@@ -29,7 +29,7 @@ import { CHECK_IN_TICK_DEFAULT_INTERVAL_MS } from './CheckInReminderTicker.js';
 import { isQuietReceipt } from '../messaging/NotificationSelectivityGate.js';
 import { isPromisedUpdateCommitment } from './PromisedUpdateCapture.js';
 import {
-  pickupTime, recentPickups, PICKUP_LIMIT, DAY_MS,
+  pickupKey, pickupTime, recentPickups, PICKUP_LIMIT, DAY_MS,
   isLateNoticeDue,
   isUnresolvedExhaustion,
   isDueSoonNudgeDue,
@@ -76,13 +76,17 @@ export interface CheckInReminderDeps {
    * nudge; the person-facing late notice is unaffected.
    */
   handOffPromise?: (topicId: number, text: string) => Promise<boolean>;
+  /** Without a Telegram adapter, only the internal pickup pass may run. */
+  pickupOnly?: boolean;
   pickup?: {
-    inspect: (topic: number, held: boolean) => Promise<'none' | 'paused' | 'live' | 'unknown'>;
+    visible?: (key: string) => boolean;
+    stopped?: (key: string, since: string) => boolean | 'unknown';
+    inspect: (topic: number | string, held: boolean) => Promise<'none' | 'paused' | 'live' | 'unknown'>;
     manualClose: (c: Commitment) => number | null;
-    start: (topic: number, brief: string, since: string) => Promise<{ started: boolean }>;
+    start: (topic: number | string, brief: string, since: string) => Promise<{ started: boolean }>;
     intervalMs?: number;
     startBlocked: (key: string) => string | null;
-    tellChief: (lines: string[]) => Promise<void>;
+    tellChief: (lines: string[], refresh?: () => string[]) => Promise<void>;
   };
   /**
    * This machine's late-notice epoch (first live pass). `read` returns null
@@ -177,6 +181,12 @@ function emptyReport(over: Partial<CheckInReminderPassReport> = {}): CheckInRemi
   };
 }
 
+// A negative alias is never a Telegram delivery address.
+function isConversationPickup(c: Commitment): boolean {
+  return typeof c.topicId === 'number' && c.topicId < 0 && !!c.sourceVerified
+    && !!c.sourceConversationKey && (c.sourceConversationKey.startsWith('app:') || c.sourceConversationKey.startsWith('slack:'));
+}
+
 export class CheckInReminderReconciler {
   constructor(
     private readonly deps: CheckInReminderDeps,
@@ -192,6 +202,11 @@ export class CheckInReminderReconciler {
 
     const now = (this.deps.now ?? Date.now)();
     const all = this.deps.tracker.getAll();
+    if (this.deps.pickupOnly) {
+      const report = emptyReport({ ran: true, dryRun: this.config.dryRun, scanned: all.length });
+      await this.pickUpPromises(all as Commitment[], now, report);
+      return report;
+    }
     const { due: candidates, skipped } = selectDueCommitments(
       all as Array<Commitment & { id: string }>,
       now,
@@ -199,7 +214,7 @@ export class CheckInReminderReconciler {
     );
 
     // A stopped promise must not occupy a place in every bounded batch.
-    const due = candidates.filter(c => !this.promiseHeld(c));
+    const due = candidates.filter(c => !this.promiseHeld(c) && !isConversationPickup(c));
     const skippedByReason: Partial<Record<NotDueReason, number>> = {};
     for (const s of skipped) skippedByReason[s.reason] = (skippedByReason[s.reason] ?? 0) + 1;
 
@@ -252,7 +267,7 @@ export class CheckInReminderReconciler {
     if (!this.deps.handOffPromise || this.config.dryRun) return;
     const selfMachineId = this.config.selfMachineId;
     for (const c of this.deps.tracker.getAll() as Commitment[]) {
-      if (!c.reopenedAt || c.reopenHandoffFor === c.reopenedAt || this.promiseHeld(c)) continue;
+      if (isConversationPickup(c) || !c.reopenedAt || c.reopenHandoffFor === c.reopenedAt || this.promiseHeld(c)) continue;
       const late = isLateNoticeDue({ commitment: c, nowMs, selfMachineId, epochMs: -Infinity });
       const checkIn = isCheckInReminderDue({ commitment: c, nowMs, selfMachineId });
       const carried = [
@@ -281,18 +296,22 @@ export class CheckInReminderReconciler {
     const pickup = this.deps.pickup;
     if (!pickup || this.config.dryRun) return;
     const self = this.config.selfMachineId;
-    const stopped = (c: Commitment) => pickup.manualClose(c) !== null
-      || this.deps.promiseStopHolds?.(c.topicId!, c.createdAt);
+    const stop = (c: Commitment, key: string) => key.startsWith('telegram:')
+      ? this.deps.promiseStopHolds?.(c.topicId!, c.createdAt) ?? false
+      : pickup.stopped?.(key, c.createdAt) ?? 'unknown';
+    const stopped = (c: Commitment, key: string) => pickup.manualClose(c) !== null || stop(c, key) !== false;
     const queue = all.flatMap(c => {
       const due = pickupTime(c, now, self);
       return due === null ? [] : [{ c, due }];
     }).sort((a, b) => a.due - b.due);
     let attempts = all.reduce((n, c) => n + recentPickups(c, now).length, 0);
     const today = new Date(now).toISOString().slice(0, 10);
-    const started = new Set<number>();
-    const letters: Array<{ id: string; day: string; line: string }> = [];
+    const started = new Set<number | string>();
+    const restricted = 'Its conversation cannot be started or named here. Look at the record.';
+    const letters: Array<{ id: string; key: string | null; day: string; iso: string; reason: string }> = [];
     for (const { c, due } of queue) {
-      const topic = c.topicId!;
+      const key = pickupKey(c);
+      if (key?.startsWith('telegram:') && this.deps.pickupOnly) continue;
       const iso = new Date(due).toISOString();
       const day = iso.slice(0, 10);
       const lastLook = due <= now + (pickup.intervalMs ?? CHECK_IN_TICK_DEFAULT_INTERVAL_MS);
@@ -300,11 +319,13 @@ export class CheckInReminderReconciler {
       const previous = c.pickupLetters?.find(p => p.day === day);
       if (previous?.sent && due <= now) continue;
       const pending = previous && !previous.sent ? previous.reason : '';
-      const assess = async (): Promise<string> => {
+      const assess = async (key: string): Promise<string> => {
+        const topic = key.startsWith('telegram:') ? c.topicId! : key;
         // A start is not yet a kept promise: once the time has passed, look again.
         if ((reserved(c) && due > now) || started.has(topic)) return pending;
         const ended = pickup.manualClose(c);
-        const held = this.deps.promiseStopHolds?.(topic, c.createdAt) === true;
+        const hold = stop(c, key);
+        const held = hold !== false;
         const state = await pickup.inspect(topic, ended !== null || held);
         const mark = state === 'live' ? null : ended;
         if ((c.pickupEndedByHand ?? null) !== mark) {
@@ -317,27 +338,27 @@ export class CheckInReminderReconciler {
           return 'The session of this conversation was ended by hand. Leave it ended; the promise is still open.';
         }
         const stopReason = 'A person ended this. Leave it ended; the promise is still open.';
+        if (hold === 'unknown') return 'The stop record could not be read. Leave the session closed.';
         if (held) return stopReason;
         if (state === 'paused') return 'The project is paused. Leave it paused.';
         if (state === 'unknown') return lastLook ? 'The conversation could not be located across machines.' : pending;
         if (due <= now) return pending || 'The due time has passed and no session is running.';
         if (attempts >= PICKUP_LIMIT) return 'The limit of three starts in 24 hours was reached.';
-        const key = `telegram:${topic}`;
         const block = pickup.startBlocked(key);
         if (block) return lastLook ? `A start was blocked because ${block}.` : pending;
 
         // Recheck admission and the due date on every CAS retry.
         let won = false;
         const row = await this.deps.tracker.mutate(c.id, current => {
-          won = current.topicId === topic && pickupTime(current, now, self) === due
-            && !reserved(current) && !stopped(current) && !pickup.startBlocked(key);
+          won = pickupKey(current) === key && pickupTime(current, now, self) === due
+            && !reserved(current) && !stopped(current, key) && !pickup.startBlocked(key);
           if (!won) return current;
           const history = (current.promisePickups ?? []).filter(p => p.day >= today || p.at > now - DAY_MS);
           return { ...current, promisePickups: [...history, { day, at: now }] };
         });
         if (!won) return pending;
         attempts++;
-        if (stopped(row)) return stopReason;
+        if (stopped(row, key)) return stopReason;
         const brief = buildPromiseHandoffText({
           kind: 'pickup', id: row.id, origin: row.originMachineId, promisedTime: iso,
           agentResponse: row.agentResponse || row.userRequest,
@@ -350,10 +371,11 @@ export class CheckInReminderReconciler {
         } catch (err) {
           report.errors.push({ id: row.id, error: `promise-start: ${err}` });
         }
-        return stopped(row) ? stopReason : 'The session could not be started.';
+        return stopped(row, key) ? stopReason : 'The session could not be started.';
       };
       try {
-        const reason = await assess();
+        const address = key && (key.startsWith('telegram:') || pickup.visible?.(key)) ? key : null;
+        const reason = address ? await assess(address) : restricted;
         if (!reason || previous?.sent) continue;
         if (reason !== previous?.reason) {
           await this.deps.tracker.mutate(c.id, row => {
@@ -362,16 +384,25 @@ export class CheckInReminderReconciler {
             return { ...row, pickupLetters: [...history, { day, reason, sent: false }] };
           });
         }
-        letters.push({ id: c.id, day, line: `Promise ${c.id} in telegram:${topic} is due at ${iso}. ${reason}` });
+        letters.push({ id: c.id, key: address, day, iso, reason });
       } catch (err) {
+        // @silent-fallback-ok: the error stands in this pass's report; the next pass looks again
         report.errors.push({ id: c.id, error: `promise-pickup: ${err}` });
       }
     }
     if (!letters.length) return;
+    // Recheck after collection and again if locating the recipient took time.
+    const render = () => letters.map(item => {
+      if (item.key && !item.key.startsWith('telegram:') && !pickup.visible?.(item.key)) item.key = null;
+      return item.key ? `Promise ${item.id} in ${item.key} is due at ${item.iso}. ${item.reason}`
+        : `Promise ${item.id} is due at ${item.iso}. ${restricted}`;
+    });
     try {
-      await pickup.tellChief(letters.map(item => item.line));
+      const lines = render();
+      if (letters.some(item => item.key && !item.key.startsWith('telegram:'))) await pickup.tellChief(lines, render);
+      else await pickup.tellChief(lines);
     } catch (err) {
-      report.errors.push({ id: 'promise-pickup', error: `${err} — ${letters.map(item => item.line).join(' ')}` });
+      report.errors.push({ id: 'promise-pickup', error: `${err} — ${render().join(' ')}` });
       return;
     }
     for (const { id, day } of letters) {
@@ -417,6 +448,7 @@ export class CheckInReminderReconciler {
     // 2. Due-soon nudges (session only, running sessions only).
     if (this.deps.handOffPromise && !this.config.dryRun) {
       for (const c of all) {
+        if (isConversationPickup(c)) continue;
         const v = isDueSoonNudgeDue({ commitment: c, nowMs: now, selfMachineId: self });
         if (!v.due) continue;
         try {
@@ -439,6 +471,7 @@ export class CheckInReminderReconciler {
     // 3. Late notices: select, group by topic, order by oldest promised time.
     const groups = new Map<number, Array<{ c: Commitment; time: string; ms: number }>>();
     for (const c of all) {
+      if (isConversationPickup(c)) continue;
       const v = isLateNoticeDue({ commitment: c, nowMs: now, selfMachineId: self, epochMs });
       if (!v.due) {
         if (v.reason !== 'no-promised-time') late.skippedByReason[v.reason] = (late.skippedByReason[v.reason] ?? 0) + 1;

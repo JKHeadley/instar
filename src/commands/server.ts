@@ -999,6 +999,27 @@ let _spawningTopicsRegistryRef: SpawningTopicsRegistry | null = null;
 // never reported as "stopped".
 const _slackSpawningChannels = new Map<string, number>();
 
+// Only silent starts reserve a key. Even if a start stalls, release inbound
+// messages after 30 seconds. Keep refusing duplicate pickups until it settles.
+const _slackPickups = new Map<string, Promise<void>>();
+const slackStarting = (key: string) =>
+  _slackSpawningChannels.has(key.split(':')[0]) || _slackPickups.has(key);
+
+async function startSlackPickup(key: string, spawn: (released: () => boolean) => Promise<string>): Promise<boolean> {
+  if (slackStarting(key)) return false;
+  let release!: () => void;
+  _slackPickups.set(key, new Promise<void>(resolve => { release = resolve; }));
+  let released = false;
+  const timer = setTimeout(() => { released = true; release(); }, 30_000);
+  try {
+    return !!await spawn(() => released);
+  } finally {
+    clearTimeout(timer);
+    _slackPickups.delete(key);
+    release();
+  }
+}
+
 // Module-level reference for session resume mapping.
 // Set once in startServer() and used by spawnSessionForTopic/respawnSessionForTopic.
 let _topicResumeMap: import('../core/TopicResumeMap.js').TopicResumeMap | null = null;
@@ -1690,7 +1711,7 @@ let _pinShare: import('../core/PinShare.js').PinShareProvider | null = null;
 let _appPoolStatusRows: () => { appOwned: Array<{ key: string; epoch: number; status: string }>; appRecent: Array<{ key: string; owner: string; epoch: number; status: string }> } = () => ({ appOwned: [], appRecent: [] });
 /** session-swap-any-conversation §3.3: starts an app conversation's session with no new message (null until wired). */
 /** The Slack respawner SessionRefresh uses, shared with the profile orchestrator (spec §3.2; null until wired). */
-let _slackConversationRespawner: ((sessionName: string, routingKey: string, followUpPrompt: string | undefined, accountSwap?: { configHome?: string; accountId?: string }) => Promise<string>) | null = null;
+let _slackConversationRespawner: ((sessionName: string, routingKey: string, followUpPrompt: string | undefined, accountSwap?: { configHome?: string; accountId?: string }, pickupReleased?: () => boolean, pickupStopped?: () => boolean) => Promise<string>) | null = null;
 /** Whether the app reply relay is installed and current (null until app conversations are wired). */
 let _appRelayReady: (() => { ready: true } | { ready: false; reason: string }) | null = null;
 /** Work Board (docs/specs/work-board-asks.md): the runtime, null while off or before app conversations are wired. */
@@ -1936,6 +1957,7 @@ export async function spawnSessionForTopic(
      *  block (never as the person's latest message, never with a `[telegram:N]` tag). Ignored
      *  when a real latest message drives the spawn. */
     internalNotice?: string;
+    pickupStopped?: () => boolean;
     /** Chief of Staff §2.4 step 3: the caller already holds the conversation lock (it is NOT
      *  reentrant), so spawn through the unlocked entry point. Never set outside that lock. */
     unlocked?: boolean;
@@ -2376,6 +2398,7 @@ export async function spawnSessionForTopic(
     ...(spawnOpts?.avoidAccountId ? { avoidAccountId: spawnOpts.avoidAccountId } : {}),
     ...(spawnOpts?.cwd ? { cwd: spawnOpts.cwd } : {}),
     ...(review?.text || spawnOpts?.awaitInitialInjection ? { awaitInitialInjection: true } : {}),
+    ...(spawnOpts?.pickupStopped ? { pickupStopped: spawnOpts.pickupStopped } : {}),
     ...(spawnOpts?.answerTap ? { answerTap: true } : {}),
     ...(review?.text ? { onBootstrapHandoff: review.accepted } : {}),
     ...(spawnOpts?.onFirstMessage ? { onFirstMessage: spawnOpts.onFirstMessage } : {}),
@@ -2489,6 +2512,7 @@ async function respawnSessionForTopic(
     avoidAccountId?: string;
     /** Orders follow-through: hand the new session this internal notice instead of a latest message. */
     internalNotice?: string;
+    pickupStopped?: () => boolean;
     /** SEC-106 decision 7: threaded explicitly to spawnSessionForTopic. */
     firstMessageLabel?: { signedByAgent: string; senderName?: string } },
 ): Promise<void> {
@@ -2562,6 +2586,7 @@ async function respawnSessionForTopic(
         ...(options?.awaitInitialInjection ? { awaitInitialInjection: true } : {}),
         ...(options?.answerTap ? { answerTap: true } : {}),
         ...(options?.onFirstMessage ? { onFirstMessage: options.onFirstMessage } : {}),
+        ...(options?.pickupStopped ? { pickupStopped: options.pickupStopped } : {}),
         ...(options?.internalNotice ? { internalNotice: recoveryPrompt && !(typeof latestMessage === 'string' && latestMessage.length > 0) ? `${recoveryPrompt}\n\n${options.internalNotice}` : options.internalNotice } : {}),
         ...(labelled ? { firstMessageLabel: options!.firstMessageLabel, ...(recoveryPrompt ? { recoveryPreamble: recoveryPrompt } : {}) } : {}),
       }
@@ -12874,6 +12899,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           const parentTs = threadTs ?? message.metadata?.slackParentTs;
           const bootstrapMessage = await buildSlackSessionText(slackAdapter!, channelId, parentTs, messageTs, prefix, sessionBody);
 
+          const pickup = _slackPickups.get(routingKey);
+          if (pickup) await pickup;
           // Check for existing session bound to this channel/thread (routing key)
           const existingSession = slackAdapter!.getSessionForChannel(routingKey);
           if (existingSession) {
@@ -13881,15 +13908,16 @@ export async function startServer(options: StartOptions): Promise<void> {
     // flag file, none of which depends on the queue, so it is assigned
     // on EVERY agent — a disabled queue, or one switched off in config, included.
     // An unparseable `sinceIso` is read as 0, so any recorded stop holds.
-    const operatorStopInThisProcess = (topicId: number, sinceIso: string): boolean => {
-      const parsedSince = Date.parse(sinceIso);
-      const since = Number.isFinite(parsedSince) ? parsedSince : 0;
+    const processStopAt = (topicId: number): number => {
       const perTopic = operatorStopsByTopic.get(topicId) ?? 0;
       let flagAt = 0;
       try {
         flagAt = fs.statSync(path.join(_projectDir, '.instar', 'autonomous-emergency-stop')).mtimeMs;
       } catch { /* @silent-fallback-ok — no flag file means no flag-based stop */ }
-      return Math.max(perTopic, globalOperatorStopAt, stopAllOperatorStopAt, flagAt) > since;
+      return Math.max(perTopic, globalOperatorStopAt, stopAllOperatorStopAt, flagAt);
+    };
+    const operatorStopInThisProcess = (topicId: number, sinceIso: string): boolean => {
+      return processStopAt(topicId) > (Date.parse(sinceIso) || 0);
     };
     // The saved stops as well: after a restart they are the only ones left. When they cannot be
     // read, the stops of this process answer alone, as before; reported once, not at every tick.
@@ -27408,7 +27436,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // the parsed channel/thread → registerChannelSession). SessionRefresh
         // kills first; for a fresh respawn it already removed the resume entry.
         slackRespawner: (_slackConversationRespawner = slackRef
-          ? async (sessionName: string, routingKey: string, followUpPrompt: string | undefined, accountSwap?: { configHome?: string; accountId?: string }): Promise<string> => {
+          ? async (sessionName: string, routingKey: string, followUpPrompt: string | undefined, accountSwap?: { configHome?: string; accountId?: string }, pickupReleased?: () => boolean, pickupStopped?: () => boolean): Promise<string> => {
               // session-swap-any-conversation §3.1: the conversation's profile, and a resume record
               // only from the same engine (an old record only on the agent default).
               const respawnProfile = conversationSpawnProfile(`slack:${routingKey}`);
@@ -27417,7 +27445,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 ? { framework: respawnFw, legacyOk: respawnProfile.resolved?.sources.framework === 'global-default' }
                 : undefined);
               const resumeSessionId = resumeInfo?.uuid ?? undefined;
-              if (resumeInfo) slackRef.removeChannelResume(routingKey);
+              if (resumeInfo && !pickupReleased) slackRef.removeChannelResume(routingKey);
               // routingKey = `<channelId>[:<thread_ts>]`.
               const sep = routingKey.indexOf(':');
               // bounded-input-reviewed: a routing-key PARSE (`<channelId>[:<thread_ts>]`), not a bound; the thread part is kept on the next line.
@@ -27441,6 +27469,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               const bootstrapIds = slackRespawnBootstrapIds(routingKey, (k) =>
                 conversationRegistry.mintForInbound(k),
               );
+              if (pickupReleased && !bootstrapIds) return '';
               const newSessionName = await sessionManager.spawnInteractiveSession(
                 followUpPrompt ?? 'Session refreshed — continue where you left off.',
                 undefined,
@@ -27451,10 +27480,23 @@ export async function startServer(options: StartOptions): Promise<void> {
                   ...(bootstrapIds ? { bootstrapConversationIds: bootstrapIds } : {}),
                   ...(accountSwap?.configHome ? { configHome: accountSwap.configHome } : {}),
                   ...(accountSwap?.accountId ? { subscriptionAccountId: accountSwap.accountId } : {}),
+                  ...(pickupReleased ? { admissionKind: 'automatic' as const, pickupStopped } : {}),
                   ...respawnProfile.options,
                 },
               );
               if (newSessionName) {
+                // After the wait expires an inbound message can win the routing key.
+                if (pickupReleased?.()) {
+                  const current = slackRef.getSessionForChannel(routingKey);
+                  if (_slackSpawningChannels.has(slackChannelId)
+                    || (current && current !== newSessionName && sessionManager.isSessionAlive(current))) {
+                    if (!sessionManager.killSessionByTmuxName(newSessionName, { endCommands: true })) {
+                      console.error('[pickup] Could not end the redundant Slack session.');
+                    }
+                    return '';
+                  }
+                }
+                if (pickupReleased && resumeInfo) slackRef.removeChannelResume(routingKey);
                 recordConversationSpawn(`slack:${routingKey}`, respawnProfile.resolved, sessionLaunchedOn(sessionManager, newSessionName));
                 slackRef.registerChannelSession(
                   routingKey,
@@ -30859,14 +30901,106 @@ export async function startServer(options: StartOptions): Promise<void> {
      * machine; it NEVER force-claims a peer-owned topic (FD3) and a lost CAS is a
      * no-op (the spawn still runs; the reconciler/applier converge — FD11).
      */
-    let _claimOwnershipForAutonomousSpawn: ((topicId: number) => import('../core/ownershipFollowsLiveWork.js').ClaimOnSpawnOutcome) | null = null;
+    let _claimOwnershipForAutonomousSpawn: ((topicId: number, sessionKey?: string) => import('../core/ownershipFollowsLiveWork.js').ClaimOnSpawnOutcome) | null = null;
     // Orders come back (docs/specs/orders-come-back.md): the seam between this boot
     // (mesh sender, topic start path) and the order routes (the order service).
     const _orderBridgeMod = await import('../orders/orderBridge.js');
     const _ordersBridge = _orderBridgeMod.createOrdersBridge();
-    if (telegram) {
-      const tg = telegram;
+    if (telegram || _appSessionStarter || slackAdapter) {
+      const tg = telegram!; // Only the Telegram arm uses tg, gated below.
+      _ordersBridge.pickupTarget = ({ kind, ref, id, profileKey }) => {
+        const entry = conversationRegistry.resolveByKey(ref);
+        if (!entry || entry.platform === 'telegram' || entry.platform !== kind || entry.key !== ref) return null;
+        const app = kind === 'app';
+        const chat = app ? _appConversationService?.liveConversation(id) as { ownerPerson?: unknown } | null : null;
+        if (app && (!chat || chat.ownerPerson || _appConversationService?.store.isHiddenConversation(id))) return null;
+        if (entry.platform === 'slack' && (entry.origin === 'replicated' || entry.reachability !== 'ok')) return null;
+        const audience = sessionManager.memoryAudienceKind(app ? { memoryPlaceKey: ref } : { slackChannelId: id.split(':')[0] });
+        if (audience !== 'open' && audience !== 'owner') return null;
+        const stopId = app ? entry.id : slackSyntheticTopicId(id);
+        const sessionKey = app ? ref : id;
+        if (!app && !slackAdapter) return null;
+        return {
+          starting: () => !app && slackStarting(id),
+          session: () => (app ? _appConversationService?.sessionFor(id) : slackAdapter?.getSessionForChannel(id)) ?? null,
+          stopped: since => {
+            const at = Date.parse(since);
+            try {
+              const stop = Math.max(operatorStopTimes.lastStop(stopId, true), processStopAt(stopId));
+              if (!Number.isFinite(at) || !Number.isFinite(stop)) return 'unknown';
+              return savedStopHolds({ lastStop: () => stop, operatorWroteAt: () => {
+                if (app) {
+                  const store = _appConversationService!.store;
+                  let before: string | null = null;
+                  do {
+                    const page = store.browseMessages(id, before);
+                    if (page.incomplete) return 0;
+                    for (let i = page.messages.length - 1; i >= 0; i--) {
+                      const row = page.messages[i];
+                      const time = Date.parse(row.at);
+                      if (!Number.isFinite(time) || time <= stop) return 0;
+                      if (row.role === 'operator' && !row.systemSource && !row.agentOrigin) return time;
+                    }
+                    before = page.nextBefore;
+                  } while (before);
+                  return 0;
+                }
+                const channel = id.split(':')[0];
+                const slack = slackAdapter!;
+                return slack.getChannelMessages(channel, Infinity)
+                  .filter(m => slack.resolveRoutingKey(channel, m.thread_ts, m.ts) === id && slack.isMessageFromUser(m))
+                  .reduce((latest, m) => Math.max(latest, Number(m.ts) * 1000), 0);
+              } }, stopId, at);
+            } catch { return 'unknown'; } // @silent-fallback-ok — unknown prevents a start
+          },
+          standDown: () => {
+            const reg = _standDownRegistryRef();
+            if ((_standDownEnabled && !reg) || reg?.degradedBoot.degraded) return 'unreadable stand-down record';
+            if (reg?.getByTopic(entry.id) || reg?.getByTopic(stopId)) return 'duplicate session';
+            if (_cosProtocol?.hasOpenIntent(ref) || _cosLoop?.isOwnerPaused(ref)) return 'project paused';
+            return _orchestratorSpawnInFlight.has(profileKey) ? 'engine switch' : null;
+          },
+          bindingMatches: () => {
+            const bindings = scopeVerifier.loadTopicBindings(true);
+            return [ref, profileKey, sessionKey, String(entry.id), String(stopId)].every(k => {
+              const binding = bindings[k];
+              if (binding === undefined) return true;
+              if (!binding || typeof binding !== 'object' || Array.isArray(binding)) return false;
+              return binding.projectDir === undefined || (typeof binding.projectDir === 'string'
+                && !!binding.projectDir && _orderBridgeMod.isSameOrInsideDir(config.projectDir, binding.projectDir));
+            });
+          },
+          claim: () => {
+            if (app ? !_appConversationService?.serves(id) : !slackAdapter?.isConnected()) return 'owned-elsewhere';
+            if (!_ownershipReadForDrain) return config.multiMachine?.sessionPool?.enabled || _sessionPoolStage() !== 'dark' ? 'error' : 'dark';
+            const owner = _ownershipReadForDrain(sessionKey);
+            if (owner && owner.status !== 'released') {
+              if (owner.status !== 'active') return 'in-flight';
+              return _meshSelfId && owner.ownerMachineId === _meshSelfId ? 'already-owned' : 'owned-elsewhere';
+            }
+            if (!_meshSelfId || !_claimOwnershipForAutonomousSpawn) return 'error';
+            const outcome = _claimOwnershipForAutonomousSpawn(stopId, sessionKey);
+            return outcome === 'dark' && _sessionPoolStage() !== 'dark' ? 'error' : outcome;
+          },
+          spawn: async (internalNotice, recheck, pickupStopped) => {
+            if (app) {
+              const o = conversationSpawnProfile(profileKey).options;
+              return !!await _appSessionStarter?.(id, {
+                framework: o.framework ?? null, model: o.defaultModel ?? null,
+                thinkingMode: o.thinkingMode ?? null, effort: o.effort ?? null,
+              }, { reason: 'pickup', internalNotice, recheck, pickupStopped });
+            }
+            if (!recheck()) return false;
+            if (!_slackConversationRespawner || !repairedSlackRelayReadiness(config).ready) return false;
+            if (_spawnAdmission && !_spawnAdmission.admit({ sessionKey, callsite: 'slack-recovery-spawn' }).allow) return false;
+            return startSlackPickup(id, released => _slackConversationRespawner!('', id, internalNotice, undefined, released, pickupStopped));
+          },
+        };
+      };
       _ordersBridge.startConversation = _orderBridgeMod.buildTopicStartPath({
+        probeSession: name => sessionManager.isSessionAliveTriState(name),
+        telegramAvailable: !!telegram,
+        pickupTarget: _ordersBridge.pickupTarget,
         sessionForTopic: (topicId) => tg.getSessionForTopic(topicId) ?? null,
         isAlive: (s) => sessionManager.isSessionAlive(s),
         claim: (topicId) => (_claimOwnershipForAutonomousSpawn ? _claimOwnershipForAutonomousSpawn(topicId) : 'unwired'),
@@ -30884,10 +31018,10 @@ export async function startServer(options: StartOptions): Promise<void> {
         // Silent: the pass never tells the person a session came back (nothing it sends reaches the person).
         // The brief goes in as an internal notice, never as the person's latest message (a latest
         // message is framed as the user's Telegram message and the session would answer it there).
-        respawn: (session, topicId, brief) => respawnSessionForTopic(sessionManager, tg, session, topicId, undefined, topicMemory, undefined, undefined, { internalNotice: brief }),
-        spawn: async (topicId, brief) => {
+        respawn: (session, topicId, brief, pickupStopped) => respawnSessionForTopic(sessionManager, tg, session, topicId, undefined, topicMemory, undefined, undefined, { internalNotice: brief, pickupStopped }),
+        spawn: async (topicId, brief, pickupStopped) => {
           const name = (await tg.resolveTopicName(topicId)) ?? `topic-${topicId}`;
-          tg.registerTopicSession(topicId, await spawnSessionForTopic(sessionManager, tg, name, topicId, undefined, topicMemory, undefined, undefined, undefined, { internalNotice: brief }), name);
+          tg.registerTopicSession(topicId, await spawnSessionForTopic(sessionManager, tg, name, topicId, undefined, topicMemory, undefined, undefined, undefined, { internalNotice: brief, pickupStopped }), name);
         },
       });
     }

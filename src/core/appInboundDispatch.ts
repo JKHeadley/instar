@@ -80,7 +80,7 @@ export interface AppDispatchSessions {
   waitForClaudeReady?(tmuxSession: string, timeoutMs?: number): Promise<boolean>;
   injectMessage(tmuxSession: string, text: string, opts?: { conversationId?: string; onSubmitted?: () => void }): boolean;
   killSession?(sessionId: string): boolean;
-  spawnInteractiveSession(initialMessage?: string, name?: string, options?: { memoryPlaceKey?: string; bootstrapConversationIds?: number[]; framework?: string; defaultModel?: string; thinkingMode?: string; effort?: string; triggeredBy?: string; admissionKind?: 'automatic' | 'operator'; agyOwnerInbound?: boolean }): Promise<string>;
+  spawnInteractiveSession(initialMessage?: string, name?: string, options?: { pickupStopped?: () => boolean; memoryPlaceKey?: string; bootstrapConversationIds?: number[]; framework?: string; defaultModel?: string; thinkingMode?: string; effort?: string; triggeredBy?: string; admissionKind?: 'automatic' | 'operator'; agyOwnerInbound?: boolean }): Promise<string>;
 }
 
 export interface AppDispatchAdmission {
@@ -205,7 +205,7 @@ export function createAppFollowUpInjector(deps: { sessions: Pick<AppDispatchSess
 }
 
 /** The session context: recent history and the relay instructions, written to a private file. */
-function writeContext(deps: AppInboundDispatchDeps, input: Pick<AppDispatchInput, 'conversationKey' | 'alias' | 'ownerName' | 'notes' | 'origin'> & { messageId: string | null }): { ctxPath: string; contextData: string; fileFor: (name: string) => string } {
+function writeContext(deps: AppInboundDispatchDeps, input: Pick<AppDispatchInput, 'conversationKey' | 'alias' | 'ownerName' | 'notes' | 'origin'> & { messageId: string | null; silent?: boolean }): { ctxPath: string; contextData: string; fileFor: (name: string) => string } {
     // Context: recent history from the conversation store (never a platform API).
     const history = deps.store.browseMessages(input.conversationKey, null, HISTORY).messages
       // A session serves every reader of its conversation, so it leaves out what any of them may not see.
@@ -233,19 +233,23 @@ function writeContext(deps: AppInboundDispatchDeps, input: Pick<AppDispatchInput
       if (history.some((m) => m.attachments)) lines.push('To open an earlier file, run: .instar/scripts/app-media-path <attachment id>');
       lines.push('');
     }
-    lines.push(`CRITICAL: ${input.origin === 'system' ? `${FROM_WORK_CARD} ` : ''}${ANSWER_PEOPLE} You MUST send it to the app yourself.`);
-    lines.push('Use the relay script (write ONLY your reply text):');
-    lines.push('');
-    lines.push("cat <<'EOF' | .instar/scripts/app-reply.sh");
-    lines.push('Your response text here');
-    lines.push('EOF');
-    lines.push('');
-    lines.push('Strip the [app:] prefix before interpreting the message.');
     const confinedInbox = deps.confinedInbox?.(input.conversationKey) ?? null;
-    // Sending a file is refused from a confined session, so its context does not offer it.
-    if (!confinedInbox) lines.push('To send files, add --file <path> before the text (repeat it for several); the text can be an argument or piped in as usual.');
-    lines.push('Only relay conversational text and the files you mean to send — not tool output or internal reasoning.');
-    lines.push(`Conversation id: ${input.alias} — the durable identity of THIS app conversation on this machine. Use it as the topicId when opening durable state (e.g. POST /commitments).`);
+    if (input.silent) {
+      lines.push('This history is context for internal work. There is no message to answer.');
+    } else {
+      lines.push(`CRITICAL: ${input.origin === 'system' ? `${FROM_WORK_CARD} ` : ''}${ANSWER_PEOPLE} You MUST send it to the app yourself.`);
+      lines.push('Use the relay script (write ONLY your reply text):');
+      lines.push('');
+      lines.push("cat <<'EOF' | .instar/scripts/app-reply.sh");
+      lines.push('Your response text here');
+      lines.push('EOF');
+      lines.push('');
+      lines.push('Strip the [app:] prefix before interpreting the message.');
+      // Sending a file is refused from a confined session, so its context does not offer it.
+      if (!confinedInbox) lines.push('To send files, add --file <path> before the text (repeat it for several); the text can be an argument or piped in as usual.');
+      lines.push('Only relay conversational text and the files you mean to send — not tool output or internal reasoning.');
+      lines.push(`Conversation id: ${input.alias} — the durable identity of THIS app conversation on this machine. Use it as the topicId when opening durable state (e.g. POST /commitments).`);
+    }
     const contextData = lines.join('\n');
     const tmpDir = confinedInbox ?? path.join(deps.stateDir, 'state', 'app-dispatch');
     fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
@@ -386,11 +390,11 @@ export interface AppStartDeps {
 }
 
 /**
- * Why a session is started with no message: an engine switch restarting the conversation's session
+ * Why a session is started with no message: a silent pickup, an engine switch restarting the conversation's session
  * (part 1), or a new session someone created with this conversation (part 2,
  * docs/specs/session-conversation-for-every-session.md §2.1).
  */
-export type AppStartReason = 'engine-switch' | 'new';
+export type AppStartReason = 'engine-switch' | 'new' | 'pickup';
 
 /** Why a start started nothing. */
 export type AppStartRefusal = 'not-served' | 'gone' | 'other-session' | 'relay' | 'admission' | 'memory' | 'spawn-failed';
@@ -399,7 +403,8 @@ export type AppStartRefusal = 'not-served' | 'gone' | 'other-session' | 'relay' 
  * A start's options beyond the profile: why. Never a session name: `SessionManager` reuses a running
  * session whose name matches, and one session would then serve two conversations (part 2 §2.1).
  */
-export interface AppStartOptions { reason?: AppStartReason }
+export type AppStartOptions = { reason?: 'engine-switch' | 'new' }
+  | { reason: 'pickup'; internalNotice: string; recheck: () => boolean; pickupStopped?: () => boolean };
 
 /**
  * Start an app conversation's session with no new message. After an engine switch the orchestrator
@@ -419,12 +424,14 @@ export function createAppSessionStarter(deps: AppInboundDispatchDeps, start: App
     const alias = start.aliasFor(conversationKey);
     const title = start.titleFor(conversationKey);
     if (alias === null || title === null) return refuse(conversationKey, 'gone', 'the conversation is gone');
-    return withStartLock(deps, conversationKey, () => startLocked(conversationKey, alias, title, resolved, opts?.reason ?? 'engine-switch'));
+    return withStartLock(deps, conversationKey, () => startLocked(conversationKey, alias, title, resolved, opts ?? {}));
   };
-  async function startLocked(conversationKey: string, alias: number, title: string, resolved: AppProfile, reason: AppStartReason): Promise<AppProfile | null> {
+  async function startLocked(conversationKey: string, alias: number, title: string, resolved: AppProfile, opts: AppStartOptions): Promise<AppProfile | null> {
+    const reason = opts.reason ?? 'engine-switch';
     const channelKey = String(alias);
     const live = liveSession(deps, alias);
     if (live) {
+      if (reason === 'pickup') return refuse(conversationKey, 'other-session', 'a session is already running');
       // A message that arrived in the kill window may already have started it on the new profile.
       const on = deps.launchedOn?.(live) ?? null;
       const same = !!on && (on.framework ?? null) === (resolved.framework ?? null) && (resolved.model == null || on.model === resolved.model);
@@ -443,27 +450,34 @@ export function createAppSessionStarter(deps: AppInboundDispatchDeps, start: App
         const d = admission.admit({ sessionKey: `app:${conversationKey}`, callsite: reason === 'new' ? 'app-new-session' : 'app-respawn' });
         if (!d.allow) return refuse(conversationKey, 'admission', `admission: ${d.reason}`);
       } catch (err) { // @silent-fallback-ok — admission errors fail open toward reachability, as the inbound spawn does
+        if (reason === 'pickup') return refuse(conversationKey, 'admission', 'admission unavailable');
         log(`[app→session] admission error (fail-open): ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+    if (opts.reason === 'pickup' && (!start.serves(conversationKey) || !opts.recheck())) {
+      return refuse(conversationKey, 'admission', 'pickup no longer allowed');
+    }
     const ownerName = start.ownerName();
-    const { ctxPath } = writeContext(deps, { conversationKey, alias, ownerName, messageId: null });
+    const { ctxPath } = writeContext(deps, { conversationKey, alias, ownerName, messageId: null, silent: reason === 'pickup' });
     const tag = appInjectionTag(alias, title, ownerName, 'none');
     const opening = reason === 'new'
       ? `This session was just started for a new app conversation, "${cleanConversationTitle(title) ?? 'Untitled'}". There is no message yet.`
       : 'Your session restarted on a new engine. There is no new message to answer.';
-    const bootstrap = `${tag} [${opening} Read ${ctxPath} for the conversation so far and the app relay instructions, then wait for the next message.]`;
+    const bootstrap = opts.reason === 'pickup'
+      ? `Read ${ctxPath} for context. There is no new message.\n${opts.internalNotice}`
+      : `${tag} [${opening} Read ${ctxPath} for the conversation so far and the app relay instructions, then wait for the next message.]`;
     const engine = toSpawnOptions(resolved);
     const name = await deps.sessions.spawnInteractiveSession(bootstrap, undefined, {
       bootstrapConversationIds: [alias], memoryPlaceKey: `app:${conversationKey}`, ...engine,
       // A session someone started from New session is theirs, as the dashboard's other creates are.
+      ...(opts.reason === 'pickup' ? { admissionKind: 'automatic' as const, pickupStopped: opts.pickupStopped } : {}),
       ...(reason === 'new' ? { triggeredBy: 'dashboard-operator' } : {}),
     });
     if (!name) return refuse(conversationKey, 'spawn-failed', 'the session did not start');
     deps.channels.register(channelKey, name, title);
     log(`[app→session] started ${name} for app conversation ${alias} on ${resolved.framework ?? 'the agent default'}`);
     // A new session is no orchestrator start: record what it launched on, as an inbound spawn does.
-    if (reason === 'new') return reportSpawned(deps, conversationKey, name, engine);
+    if (reason !== 'engine-switch') return reportSpawned(deps, conversationKey, name, engine);
     return deps.launchedOn?.(name) ?? { framework: resolved.framework ?? null, model: resolved.model ?? null };
   }
 }

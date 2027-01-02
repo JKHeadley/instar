@@ -11,6 +11,8 @@
  * record() and the action-claim lane from durations ("soon" → +2h), so a notice
  * on it would tell a person about a time nobody promised them.
  */
+import { conversationKeys } from '../core/conversationKeys.js';
+import { commitmentConversation } from '../core/DerivedWaits.js';
 import { projectCommitmentDeadlines } from '../orders/orderModel.js';
 import type { Commitment } from './CommitmentTracker.js';
 import { resolveTimeZone } from './promisedUpdateDetector.js';
@@ -90,9 +92,9 @@ export function promisedTimeOf(c: Pick<Commitment, 'softDeadlineAt' | 'order'>):
  * with no owner stamp is spoken for only by the machine that created it, so two
  * machines never both speak for a legacy row.
  */
-function commonGate(c: LateRow, nowMs: number, selfMachineId: string | null | undefined): LateNotDueReason | null {
+function commonGate(c: LateRow, nowMs: number, selfMachineId: string | null | undefined, pickup = false): LateNotDueReason | null {
   if (c.status !== 'pending') return 'not-open';
-  if (typeof c.topicId !== 'number' || !Number.isFinite(c.topicId)) return 'no-topic';
+  if (!pickup && (typeof c.topicId !== 'number' || !Number.isFinite(c.topicId))) return 'no-topic';
   if (c.owner === 'user' || c.blockedOn === 'user-input' || c.blockedOn === 'user-authorization') return 'waiting-on-user';
   if (c.expiresAt) {
     const exp = Date.parse(c.expiresAt);
@@ -108,9 +110,30 @@ function commonGate(c: LateRow, nowMs: number, selfMachineId: string | null | un
 export const DAY_MS = 24 * 60 * 60_000;
 export const PICKUP_LIMIT = 3;
 
+export function pickupKey(c: Commitment): string | null {
+  if (c.order) return null;
+  if (Number.isSafeInteger(c.topicId) && Number(c.topicId) > 0) return `telegram:${c.topicId}`;
+  if (c.sourceVerified !== true || c.requesterIsOwner === false) return null;
+  // A Slack bind also carries a pinned tuple. A source may never redirect it.
+  const key = c.boundTuple ? c.sourceConversationKey : commitmentConversation(c);
+  const ref = conversationKeys(key);
+  if (!ref || ref.kind === 'telegram') return null;
+  if (c.boundTuple) {
+    const { channelId, threadTs } = c.boundTuple;
+    if (ref.kind !== 'slack' || ref.id !== (threadTs ? `${channelId}:${threadTs}` : channelId)) return null;
+  }
+  return ref.ref;
+}
+
 /** Internal only. A beacon date can move and is never evidence for a late notice. */
 export function pickupTime(c: Commitment, now: number, self?: string | null): number | null {
-  if (c.order || commonGate(c, now, self) || !Number.isSafeInteger(c.topicId) || Number(c.topicId) <= 0) return null;
+  if (c.order || commonGate(c, now, self, true)) return null;
+  // A conversation can warrant an internal reminder without authorizing a start.
+  if (!pickupKey(c) && !c.boundTuple) {
+    const source = conversationKeys(c.sourceConversationKey);
+    const reportOnly = /^(?:whatsapp|imessage):\S/.test(c.sourceConversationKey ?? '');
+    if (!reportOnly && (!source || source.kind === 'telegram')) return null;
+  }
   const dates = projectCommitmentDeadlines(c);
   const due = dates.nextUpdateDueAt ? Date.parse(dates.nextUpdateDueAt)
     : Math.min(...[dates.hardDeadlineAt, dates.softDeadlineAt, dates.checkInAt]
