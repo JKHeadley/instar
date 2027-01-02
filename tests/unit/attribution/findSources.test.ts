@@ -41,12 +41,12 @@ describe('find', () => {
     expect((await runtime.find(input)).suggestions).toHaveLength(2);
   });
 
-  it('ranks the entire log before asking for three suggestions and sends only forty candidates', async () => {
+  it('ranks the entire log, sends only forty candidates, and shows three picks before the word matches, ten in all', async () => {
     write([...Array.from({ length: 215 }, (_, i) => ({ ...row, messageId: i + 1, text: 'garden path ' + i })),
       { ...row, messageId: 300, text: 'garden greenhouse seedlings' }]);
     const evaluate = vi.fn().mockResolvedValueOnce('{"phrases":["greenhouse seedlings"]}').mockResolvedValueOnce('{"ranked":[0,1,2,3]}');
     const result = await lookup(evaluate).find({ person: 'Mira', claim: 'garden' });
-    expect(result.suggestions).toHaveLength(3);
+    expect(result.suggestions.map(s => s.notice.startsWith('Word match only'))).toEqual([...Array(3).fill(false), ...Array(7).fill(true)]);
     expect(result.suggestions[0].ref.message).toBe('300');
     expect(evaluate).toHaveBeenCalledTimes(2);
     expect(evaluate.mock.calls[0][0]).toContain('Today is ' + new Date().toISOString().slice(0, 10));
@@ -93,6 +93,20 @@ describe('find', () => {
     expect(evaluate).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps the word matches behind the message the model picked, marked as such and each only once', async () => {
+    write([{ ...row, text: 'the greenhouse needs a second heater' }, { ...row, messageId: 6, text: 'the heater for the greenhouse is ordered' }, { ...row, messageId: 7, text: 'garden path' }]);
+    let picked = '';
+    const evaluate = vi.fn().mockResolvedValueOnce('{"phrases":["the greenhouse heater was ordered"]}').mockImplementationOnce(async (prompt: string) => {
+      picked = prompt.match(/^(\d+): the greenhouse needs/m)?.[1] ?? '';
+      return '{"ranked":[' + picked + ']}';
+    });
+    const result = await lookup(evaluate).find({ person: 'Mira', claim: 'who ordered the greenhouse heater?' });
+    expect(picked).not.toBe('');
+    expect(result.suggestions.map(s => [s.ref.message, s.notice])).toEqual([
+      ['5', 'Suggestion only.'], ['6', 'Word match only, no proof who said it. Suggestion only.']]);
+    expect(result.warnings).toEqual([]);
+  });
+
   it('finds a message by the short form that a rewording names, as a word of its own', async () => {
     write([{ ...row, text: 'is there no VM left for the greenhouse plan?' }, { ...row, messageId: 6, text: 'the svmx heater is warm' }]);
     const evaluate = vi.fn().mockResolvedValueOnce('{"phrases":["who ordered the VMs"]}').mockResolvedValueOnce('{"ranked":[]}');
@@ -104,7 +118,7 @@ describe('find', () => {
     write([...[1, 2, 3, 4, 5].map(messageId => ({ ...row, messageId, text: 'the heater is warm, note ' + messageId })), ...[6, 7, 8].map(messageId => ({ ...row, messageId, text: 'somebody provisioned the seedlings, note ' + messageId }))]);
     const evaluate = vi.fn().mockResolvedValueOnce('{"phrases":["who bought the heater","the heater was delivered","who provisioned the heater","who wanted a heater"]}').mockResolvedValueOnce('{"ranked":[]}');
     const result = await lookup(evaluate).find({ person: 'Mira', claim: 'who ordered the heater?' });
-    expect(result.suggestions.map(s => s.ref.message)).toEqual(['6', '7', '8', '1', '2', '3']);
+    expect(result.suggestions.map(s => s.ref.message)).toEqual(['6', '7', '8', '1', '2', '3', '4', '5']);
   });
 
   it.each([
@@ -145,7 +159,7 @@ describe('find', () => {
     const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
     try {
       const result = await lookupSources({ ...deps(''), identity: () => 'Mira', judge: slow }, { person: 'Mira', claim: 'garden' }, 30);
-      expect(result.suggestions).toHaveLength(1);
+      expect(result.suggestions.map(s => s.notice)).toEqual(['Suggestion only.', 'Word match only, no proof who said it. Suggestion only.']);
       expect(result.warnings).toEqual([]);
     } finally {
       clock.mockRestore();

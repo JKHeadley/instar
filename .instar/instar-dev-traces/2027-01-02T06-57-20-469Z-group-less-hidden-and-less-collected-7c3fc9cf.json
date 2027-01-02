@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "group-less-hidden-and-less-collected",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T06:57:20.469Z",
+  "artifactPath": "upgrades/side-effects/group-less-hidden-and-less-collected.md",
+  "artifactSha256": "3acda8d63a440a039e45ef574831c61b11e53a6c649698ab2f7c63c4bb95750d",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionBuildContextStore.ts",
+    "src/core/SessionManager.ts",
+    "src/core/attribution/sourceLookup.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/data/feature-ladders.json",
+    "tests/e2e/session-management-e2e.test.ts",
+    "tests/integration/attribution-routes.test.ts",
+    "tests/integration/session-build-context-respawn.test.ts",
+    "tests/unit/attribution/findSources.test.ts",
+    "tests/unit/config-loadconfig.test.ts",
+    "tests/unit/session-build-context-store.test.ts",
+    "tests/unit/session-manager-hotpath-helpers-async.test.ts",
+    "tests/unit/session-manager-terminate.test.ts",
+    "tests/unit/session-telegram-inject.test.ts",
+    "tests/unit/stuck-paste-retry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections. One changes the answer of a search that only reads. One removes an optional reminder with its private store. Nobody gets a message and no setting is added.",
+  "eli16Path": "upgrades/side-effects/less-hidden-and-less-collected.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-less-hidden-and-less-collected.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1f222066386ee2a4a4df94b9d3078abbf75a949502c5a380db5c96f6b33c3d71",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T06:57:21.223Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The search runs when somebody asks, and a folder lookup in the session monitor ends."
+  }
+}

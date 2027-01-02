@@ -111,6 +111,14 @@ describe('imported source suggestions', () => {
     expect(result.body.warnings).toEqual(['No message was found that clearly supports this. These only share words with it or with a rewording of it. A name, place or date from the message helps.']);
   });
 
+  it('shows the other message that shares words behind the one the model picked, called a word match', async () => {
+    const { url } = await fixture(false, true, ['greenhouse seedlings'], [0]);
+    const result = await getJson(url + '/attribution/find?person=Mira&claim=' + encodeURIComponent('Who ordered the greenhouse seedlings?'));
+    expect(result.body.suggestions).toHaveLength(2);
+    expect(result.body.suggestions.map((s: { notice: string }) => s.notice.startsWith('Word match only, no proof who said it.'))).toEqual([false, true]);
+    expect(result.body.warnings).toEqual([]);
+  });
+
   it('says that an empty answer proves nothing, and that a machine could not be asked', async () => {
     const agent = makeAgent();
     const extra: Partial<AttributionRuntimeDeps> = { peers: () => [{ machineId: 'mini', url: 'http://10.0.0.1', kind: 'lan' }],
