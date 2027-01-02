@@ -161,8 +161,15 @@ const DAY = 86400000;
 /** Items that never age out of "needs you": security. Everything else, URGENT included, is marked stale after 14 untouched days. */
 function neverStale(i) { return /security/i.test(String(i.category || '')); }
 
+function signInTarget(i) {
+  return i.category === 'subscription-relogin' && typeof i.conditionKey === 'string'
+    ? /^subscription-relogin:([^:]+):(.+)$/.exec(i.conditionKey) : null;
+}
+
 /** The same notice raised again (or on several machines) is one thing to do. */
 export function groupKey(i) {
+  const target = signInTarget(i);
+  if (target) return 'subscription-relogin|' + target[0];
   return `${String(i.category || '')}|${String(i.title || i.summary || '').trim().toLowerCase().replace(/\s+/g, ' ')}`;
 }
 
@@ -185,6 +192,10 @@ export function buildNeeds(res, now = Date.now(), names = {}, present = null) {
   }
   const all = [...groups.values()].map((g) => {
     const top = g.items.slice().sort((a, b) => (PRIORITY[a.priority] ?? 9) - (PRIORITY[b.priority] ?? 9))[0];
+    const target = signInTarget(top);
+    const machine = target?.[2];
+    const computer = target && (verifiedDisplayName(names[machine], machine)
+      || verifiedDisplayName(top.machineNickname, machine) || verifiedDisplayName(machine));
     const stale = !g.items.some(neverStale) && now - g.last > STALE_DAYS * DAY;
     return {
       // Keep every origin of a folded repair. A missing id is evidence that coverage is unknown.
@@ -197,7 +208,8 @@ export function buildNeeds(res, now = Date.now(), names = {}, present = null) {
       main: top.title || top.summary || 'Untitled item',
       // The machine only when the title does not already start with it; the
       // priority word is the queue's bookkeeping, not something to act on.
-      sub: [g.items.length > 1 ? `${g.items.length} copies` : null,
+      sub: target ? target[1] + (computer ? ' on ' + computer : ' (computer name unavailable)')
+        : [g.items.length > 1 ? `${g.items.length} copies` : null,
         [...g.machines].filter((m) => !String(top.title || top.summary || '').startsWith(`${m}:`)).join(', ') || null].filter(Boolean).join(' · '),
       end: (ago(g.last, now) || '').replace(' ago', '') ? `${ago(g.last, now)}` : '',
       // warning-path: row
@@ -508,6 +520,8 @@ export function pullRequestRefs(row) {
 
 /** The words a row is known by, for spotting the same thing listed twice. */
 export function repeatKey(row) {
+  // The headline can be identical for two different sign-in destinations.
+  if (typeof row?.key === 'string' && row.key.startsWith('subscription-relogin|subscription-relogin:')) return row.key;
   return String((row && row.main) || '').toLowerCase().replace(/\s+/g, ' ').replace(/[.\s…]+$/, '').trim();
 }
 
@@ -571,7 +585,7 @@ export function needsCardList(model, leadIsLink) {
  * are unread, so a slow read cannot hide a known need. A row naming the same thing as a queue
  * item (its refs appear in that item) is dropped by identity: the queue item carries the action.
  */
-export function combineNeeds(needs, promised, surfaced, { repairsChecked = false } = {}) {
+export function combineNeeds(needs, promised, surfaced, { repairsChecked = false, onCovered = null } = {}) {
   // Nothing surfaced was asked for: the queue alone, exactly as before.
   if (!surfaced && (!needs || !Number.isFinite(needs.count) || !promised || promised.state === 'loading')) return needs;
   const known = surfaced && Array.isArray(surfaced.rows) ? surfaced : { rows: [], pending: [], failed: [] };
@@ -584,7 +598,11 @@ export function combineNeeds(needs, promised, surfaced, { repairsChecked = false
   const queue = needs.all || needs.rows || [];
   const words = (r) => `${r.main || ''} ${r.sub || ''}`.toLowerCase();
   const hasToken = (text, ref) => { const at = text.indexOf(ref); return at >= 0 && !/[\w.@-]/.test(text[at + ref.length] || ' ') && !/[\w.@-]/.test(text[at - 1] || ' '); };
-  const rows = known.rows.filter((r) => !(r.refs || []).some((ref) => queue.some((q) => hasToken(words(q), String(ref).toLowerCase()))));
+  const rows = known.rows.filter((r) => {
+    const lead = (r.refs || []).length && queue.find(q => r.refs.some(ref => hasToken(words(q), String(ref).toLowerCase())));
+    if (lead && onCovered) onCovered(r, lead);
+    return !lead;
+  });
   // A promise that waits on the same pull request as a queue item is the same
   // ask twice (the approval itself, and my promise to merge after it): show the
   // queue item, which carries the action, and drop the promise row.
@@ -592,7 +610,11 @@ export function combineNeeds(needs, promised, surfaced, { repairsChecked = false
   const promisesRead = promised && promised.state !== 'loading';
   const pCount = promisesRead && Number.isFinite(promised.count) ? promised.count : 0;
   const waitingAll = promisesRead ? (promised.all || []).filter((r) => r.tone === 'attn').slice(0, pCount) : [];
-  const waiting = waitingAll.filter((r) => !pullRequestRefs(r).some((ref) => queueRefs.has(ref)))
+  const waiting = waitingAll.filter((r) => {
+    const ref = pullRequestRefs(r).find(k => queueRefs.has(k));
+    if (ref && onCovered) onCovered(r, queue.find(q => pullRequestRefs(q).includes(ref)));
+    return !ref;
+  })
     .map((r) => ({ ...r, sub: ['a promise', r.sub].filter(Boolean).join(' · ') }));
   const promisesKnown = !promisesRead || Number.isFinite(promised.count);
   // A queue notice that a sign-in repair is waiting says the same thing as the Accounts rows that

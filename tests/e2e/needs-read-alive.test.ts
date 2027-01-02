@@ -94,6 +94,8 @@ describe('Needs-you read — production wiring', () => {
     await request(app).post('/needs/reminder').set('Authorization', 'Bearer e2e-token').send(change).expect(403);
     const result = await request(app).post('/needs/reminder').set(session).send(change).expect(200);
     expect((await list('later')).items).toContainEqual(expect.objectContaining({ title: row.title }));
+    const lookup = await request(app).get('/needs').query({ ref: row.linkRef }).set(session).expect(200);
+    expect(lookup.body.request).toMatchObject({ state: 'open', item: { title: row.title, linkRef: row.linkRef } });
     await request(app).post('/needs/reminder').set(session).send({ ...result.body.reminder, until: null }).expect(200);
     expect((await list('active')).items).toContainEqual(expect.objectContaining({ title: row.title }));
   });
