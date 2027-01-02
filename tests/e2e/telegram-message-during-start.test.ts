@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
-import { wireTelegramRouting } from '../../src/commands/server.js';
+import { SpawningTopicsRegistry } from '../../src/core/SpawningTopicsRegistry.js';
+import { PendingInjectStore, sweepPendingInjects } from '../../src/core/PendingInjectStore.js';
+import { wireTelegramRouting, isStartupReply } from '../../src/commands/server.js';
 import type { SessionManager } from '../../src/core/SessionManager.js';
 import type { Message } from '../../src/core/types.js';
 import { deliverMaybeStop, maybeStopText } from '../../src/core/maybeStop.js';
@@ -49,11 +51,14 @@ afterEach(async () => {
   SafeFsExecutor.safeRmSync(fixture.dir, { recursive: true, force: true, operation: 'during-start:cleanup' });
 });
 
-function wire(paneText = ''): void {
+type HoldTopic = (mode?: 'retry') => () => void;
+
+function wire(paneText = '', capture?: (hold: HoldTopic) => void, startupPending = () => false) {
   const manager = {
     listRunningSessions: () => [],
     isSessionAlive: (name: string) => sessions.get(name)?.alive === true,
     isFirstMessagePending: (name: string) => sessions.get(name)?.pending === true,
+    isStartupDeliveryPending: startupPending,
     requiresCodexGenerationRespawn: () => false,
     checkSessionWorkState: async () => 'idle',
     captureOutput: () => paneText,
@@ -62,7 +67,8 @@ function wire(paneText = ''): void {
     memoryAudienceKind: () => 'owner',
     sendKey: () => true,
     injectTelegramMessage: (name: string, _topic: number, text: string) => { got.push([name, text]); return true; },
-    spawnInteractiveSession: (prompt: string) => new Promise<string>((resolve, reject) => {
+    spawnInteractiveSession: (prompt: string, _name: string, options: { startupDelivery?: { holdTopic: HoldTopic } }) => new Promise<string>((resolve, reject) => {
+      if (options.startupDelivery) capture?.(options.startupDelivery.holdTopic);
       const name = `lantern-${starts.length + 1}`;
       const file = /Read (\S+) —/.exec(prompt)?.[1];
       starts.push({
@@ -73,6 +79,7 @@ function wire(paneText = ''): void {
     }),
   };
   wireTelegramRouting(telegram, manager as unknown as SessionManager);
+  return manager;
 }
 
 const write = (messageId: number, text: string): Promise<void> => (telegram as unknown as { processUpdate(u: unknown): Promise<void> }).processUpdate({
@@ -106,6 +113,134 @@ describe('a message during the start of a session', () => {
     expect(starts).toHaveLength(1);
     expect(said.filter((t) => t === STARTING)).toHaveLength(1); // once for a start, not once for each message
     expect(said).not.toContain(RESPAWN_COLLISION_NOTICE);
+  });
+
+  it('keeps the original message number during the retry and hands over later arrivals in order', async () => {
+    let hold: HoldTopic | undefined;
+    wire('', start => { hold = start; });
+    const route = telegram.onTopicMessage!;
+    let first!: Message;
+    telegram.onTopicMessage = async (message, tap) => { first ??= message; return route(message, tap); };
+    await write(1, 'First lantern');
+    await started(1);
+    starts[0].ready();
+    await vi.waitFor(() => expect(registered).toBe('lantern-1'));
+    expect(hold).toBeDefined();
+    sessions.get('lantern-1')!.alive = false;
+    const marks = vi.spyOn(SpawningTopicsRegistry.prototype, 'add');
+    const release = hold!('retry');
+    expect(marks).toHaveBeenCalledWith(topicId, 1, 'retry');
+    // A second copy reaches the router while the replacement owns the original.
+    await route(first);
+    await write(2, 'Second lantern');
+    await write(3, 'Third lantern');
+    expect(got).toEqual([]);
+    expect(starts).toHaveLength(1);
+    sessions.set('lantern-1', { alive: true, pending: true });
+    release();
+    await settle();
+    expect(got).toEqual([]);
+    sessions.get('lantern-1')!.pending = false;
+    await vi.waitFor(() => expect(got).toEqual([
+      ['lantern-1', 'Second lantern'], ['lantern-1', 'Third lantern'],
+    ]), { timeout: 10_000 });
+    await settle();
+    expect(got).toHaveLength(2);
+    expect(starts).toHaveLength(1);
+  });
+
+  it.each([
+    ['reports an interrupted start after a sender follow-up and an automatic notice', false],
+    ['skips the interrupted start notice after an agent reply', true],
+  ] as const)('%s', async (_title, answered) => {
+    const store = new PendingInjectStore(fixture.dir);
+    const now = Date.now();
+    store.record({ tmuxSession: 'lantern', initialMessage: 'Which lantern?', telegramTopicId: topicId,
+      createdAt: new Date(now - 4000).toISOString(), retryPending: true, doNotReplay: true });
+    telegram.logInboundMessage({ topicId, messageId: 2, text: 'The one by the gate.', timestamp: new Date(now - 3000).toISOString() });
+    const destination = { chatId: '-1001', threadId: topicId };
+    telegram.logRecoveredOriginMessage({ ...destination, messageId: 3, acceptedAt: now - 2000,
+      producerKind: 'automation', text: 'The lantern inventory is updating.' });
+    if (answered) telegram.logRecoveredOriginMessage({ ...destination, messageId: 4, acceptedAt: now - 1000,
+      producerKind: 'session', text: 'The blue lantern is by the gate.' });
+    const history = telegram.getTopicHistory(topicId);
+    expect(history.map(row => row.provenance)).toEqual(answered ? ['user', 'automation', 'agent'] : ['user', 'automation']);
+    const notice = vi.fn(async (_topic: number, _since: string) => {});
+    const result = await sweepPendingInjects(store, {
+      sessionAlive: () => false, reportLoss: vi.fn(), redeliver: vi.fn(), interruptedRetry: notice,
+      topicHistory: topic => telegram.getTopicHistory(topic).filter(isStartupReply),
+    });
+    expect(result.deadSession).toEqual(['lantern']);
+    expect(notice).toHaveBeenCalledTimes(answered ? 0 : 1);
+    expect(store.list().records).toEqual([]);
+  });
+
+  it('waits for a delayed retry after a dead start and hands the kept message over once', async () => {
+    let hold: HoldTopic | undefined;
+    let pending = true;
+    const manager = wire('', start => { hold = start; }, () => pending);
+    await write(1, 'First lantern');
+    await started(1);
+    await write(2, 'Second lantern');
+    starts[0].ready();
+    await vi.waitFor(() => expect(registered).toBe('lantern-1'));
+    sessions.get('lantern-1')!.alive = false;
+    await new Promise(resolve => setTimeout(resolve, 1000)); // fixed-wait-ok: allow four handover polls before the retry
+    // Finish any competing start before failing so its handover cannot reach the next fixture.
+    if (starts.length > 1 || !hold) {
+      pending = false;
+      if (starts[1]) {
+        starts[1].ready();
+        sessions.get('lantern-2')!.pending = false;
+        await vi.waitFor(() => expect(registered).toBe('lantern-2'));
+      } else {
+        sessions.set('lantern-1', { alive: true, pending: false });
+      }
+      await settle();
+      expect(starts).toHaveLength(1);
+      expect(hold).toBeDefined();
+      return;
+    }
+    const release = hold('retry');
+    pending = false;
+    const retry = manager.spawnInteractiveSession(starts[0].prompt, 'lantern', {});
+    starts[1].ready();
+    registered = await retry;
+    await settle();
+    expect(got).toEqual([]);
+    sessions.get(registered)!.pending = false;
+    release();
+    await vi.waitFor(() => expect(got).toEqual([['lantern-2', 'Second lantern']]), { timeout: 10_000 });
+    await settle();
+    expect(starts).toHaveLength(2);
+    expect(got).toHaveLength(1);
+  });
+
+  it('only types the message missing from the original history after a retry', async () => {
+    let named!: (name: string) => void;
+    vi.mocked(telegram.resolveTopicName).mockReturnValueOnce(new Promise(r => { named = r; }));
+    vi.spyOn(telegram, 'getTopicName').mockReturnValue(null as never);
+    let hold: HoldTopic | undefined;
+    wire('', start => { hold = start; });
+    const first = write(1, 'First lantern');
+    await vi.waitFor(() => expect(telegram.resolveTopicName).toHaveBeenCalled());
+    await write(2, 'Second lantern');
+    named('Lantern walk');
+    await first;
+    await started(1);
+    expect(starts[0].prompt).toContain('Second lantern');
+    await write(3, 'Third lantern');
+    starts[0].ready();
+    await vi.waitFor(() => expect(registered).toBe('lantern-1'));
+    sessions.get('lantern-1')!.alive = false;
+    // Even without a retry hook, let the original handover drain before asserting.
+    const release = hold?.('retry');
+    sessions.set('lantern-1', { alive: true, pending: false });
+    release?.();
+    await vi.waitFor(() => expect(got).toContainEqual(['lantern-1', 'Third lantern']), { timeout: 10_000 });
+    await settle();
+    expect(hold).toBeDefined();
+    expect(got).toEqual([['lantern-1', 'Third lantern']]);
   });
 
   it('a message that arrives while the kept ones are being handed over goes behind them', async () => {

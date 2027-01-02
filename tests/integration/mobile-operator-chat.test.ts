@@ -392,7 +392,7 @@ describe('mobile operator chat', () => {
     expect(a.body).toMatchObject({ error: 'not-delivered', deliveryState: 'refused' });
     expect(a.body.detail).toContain('did not reach the agent');
     expect((await chat(c, { text: 'water the roses', requestId: id })).body).toEqual(a.body);
-    expect(paste).toHaveBeenCalledOnce();
+    expect(paste).toHaveBeenCalledTimes(2); // one more try because nothing was typed; the repeated request adds none
     expect(c.spies.mirrors).toHaveLength(0);
     expect(notices).toHaveLength(1); // the notice in the conversation stays as it was
   });
