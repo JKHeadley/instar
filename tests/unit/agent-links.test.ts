@@ -184,7 +184,7 @@ describe('instar.sh /a page and Apple link file', () => {
   it('a card link also offers "Open the app" (home); other links do not', async () => {
     const html = fs.readFileSync(path.join(root, 'site/public/a/index.html'), 'utf-8');
     expect(html).toMatch(/<a class="btn secondary" id="open-home" rel="noopener" hidden>Open the app<\/a>/);
-    expect(html).toMatch(/<p class="small" id="open-home-note" hidden>If your app says the link is not valid, tap <b>Open&nbsp;the&nbsp;app<\/b>/);
+    expect(html).toMatch(/<p class="small" id="open-home-note" hidden>If your app cannot open this link, tap <b>Open&nbsp;the&nbsp;app<\/b>/);
     const run = async (fragment: string): Promise<Record<string, { href?: string; hidden: boolean }>> => {
       const els: Record<string, { href?: string; hidden: boolean; textContent?: string; setAttribute: (k: string, v: string) => void; addEventListener: () => void }> = {};
       for (const id of ['ok', 'bad', 'open', 'open-home', 'open-home-note', 'what', 'copy']) {

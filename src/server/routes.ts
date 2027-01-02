@@ -1633,6 +1633,7 @@ export interface RouteContext {
   viewer: PrivateViewer | null;
   /** Old-link guarantee (instar-document-viewer §3.9b): true while documents replace new read-only pages. */
   documentsReplaceViews?: () => boolean;
+  settledDocument?: (ref: string) => boolean;
   /** A document for something the system writes; null when documents do not replace pages (§3.9b). */
   publishSystemDocument?: (title: string, markdown: string, preferred?: string | null) => { id: string; url: string; primary: string } | null;
   /** The current link to a system document that still exists, or null (§3.9b). */
@@ -3879,6 +3880,8 @@ export function createRoutes(ctx: RouteContext): Router {
     return proof === 'pin' || proof === 'presence';
   };
   mountNeedsRoutes(router, {
+    workHistory: () => ctx.workBoard?.()?.svc ?? null,
+    settledDocument: ctx.settledDocument,
     inboxOwner,
     inboxMarkers: ctx.inboxMarkers,
     placementRead: ctx.ownerPlacementRead,

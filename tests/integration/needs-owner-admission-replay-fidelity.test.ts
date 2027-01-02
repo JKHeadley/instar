@@ -203,9 +203,12 @@ describe('automatic sign-in repairs', () => {
       notices[1].conditionKey = key;
       await visible(true);
     }
-    marks.add('second');
     notices[1].conditionKey = name('second');
-    await visible(true);
+    const repairs = (await liveIds(app, 'in-place-v2')).body.items.filter((i: { title: string }) => i.title === 'Repair');
+    expect(repairs).toHaveLength(1);
+    expect(repairs[0].action.href).toContain('account=second&machine=m1');
+    marks.add('second');
+    await visible(false);
     notices[1].conditionKey = name('am1');
     for (const status of ['needs-reauth', 'active']) {
       account.status = status;
@@ -410,9 +413,15 @@ describe('automatic sign-in repairs', () => {
       for (const contract of [undefined, 'in-place-v1', 'in-place-v2']) {
         const { body } = await liveIds(app, contract);
         const rows = body.items.filter((i: { id: string }) => i.id.startsWith('subscription-relogin|'));
-        expect(rows).toHaveLength(readable ? 0 : 1);
-        if (!readable) expect(rows[0]).toMatchObject({ title: 'Sign in to Claude?', why: '2 accounts · Same label',
-          detail: 'If Accounts shows Sign in, you can finish from your phone. You can also leave it signed out.' });
+        expect(rows).toHaveLength(readable ? 0 : 2);
+        if (!readable) {
+          expect(new Set(rows.map((r: { linkRef: string }) => r.linkRef)).size).toBe(2);
+          for (const account of ['first', 'second']) expect(rows).toContainEqual(expect.objectContaining({
+            title: 'Sign in to Claude?', why: account + ' on Station m1',
+            action: { kind: 'href', href: '#/capacity/accounts?s=needs&account=' + account + '&machine=m1' },
+            detail: 'If Accounts shows Sign in, you can finish from your phone. You can also leave it signed out.',
+          }));
+        }
       }
     }
   });
@@ -450,7 +459,9 @@ it('gives a repair one exact destination without changing the original message',
   notice.description = 'Then open Subscriptions and tap Try repair again: https://sample.invalid/dashboard?tab=subscriptions';
   expect((await liveIds(freshApp())).body.items).toContainEqual(expect.objectContaining({ detail: 'Then choose Try repair again in Accounts.' }));
   items.push({ ...notice, id: 'q3', conditionKey: 'subscription-relogin:other:m1' });
-  expect((await liveIds(freshApp())).body.items).toContainEqual(expect.objectContaining({
-    title: 'Sign-in repair', action: { kind: 'href', href: '#/capacity/accounts?s=needs' },
-  }));
+  const repairs = (await liveIds(freshApp())).body.items.filter((i: { title: string }) => i.title === 'Sign-in repair');
+  expect(repairs).toHaveLength(2);
+  expect(repairs.map((i: { action: { href: string } }) => i.action.href).sort()).toEqual([
+    '#/capacity/accounts?s=needs&account=a%2Bb&machine=m1', '#/capacity/accounts?s=needs&account=other&machine=m1',
+  ]);
 });

@@ -344,7 +344,7 @@ function actionsNode(card, actions, status, refresh, { primaryFilled = false, qu
   return el('div', { class: `confirm-row work-actions${quiet ? ' wc-quiet-actions' : ''}` }, kids);
 }
 
-function answerControl(card, status, refresh) {
+export function answerControl(card, status, refresh, beforeSend = null) {
   const q = card.question;
   if (!q) return null;
   if (Array.isArray(q.options) && q.options.length) {
@@ -362,7 +362,18 @@ function answerControl(card, status, refresh) {
   const same = kept && kept.about === typedAbout(card, 'answer');
   if (same) input.value = kept.value;
   const go = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Send answer' });
-  go.addEventListener('click', () => confirmTap(card, 'answer', { answer: input.value }, status, refresh));
+  if (beforeSend) {
+    const prompt = 'Type an answer.';
+    input.addEventListener('input', () => {
+      if (status.textContent === prompt) status.textContent = '';
+    });
+    go.addEventListener('click', () => {
+      if (!input.value.trim()) { status.textContent = prompt; input.focus(); return; }
+      beforeSend(input, go);
+    });
+  } else {
+    go.addEventListener('click', () => confirmTap(card, 'answer', { answer: input.value }, status, refresh));
+  }
   return el('div', { class: 'confirm-row work-answer' },
     kept && !same ? el('p', { class: 'need-sub', text: 'The question changed, so your earlier answer was not carried over.' }) : null, input, go);
 }
@@ -509,7 +520,13 @@ function decideOnPhone(card, action, tap, pin) {
 }
 
 /** Show exactly what the tap covers, then send it; the PIN only when the sign-in of this page is not enough. */
-function confirmTap(card, action, extra, status, refresh, onRefused = null) {
+// The request page uses the board's own confirmation, tap binding, owner proof and phone fallback.
+export function confirmRequestCard(card, action, extra, status, refresh, get, current, onAccepted = null) {
+  readFn = get;
+  confirmTap(card, action, extra, status, refresh, null, current, onAccepted);
+}
+
+function confirmTap(card, action, extra, status, refresh, onRefused = null, current = () => true, onAccepted = null) {
   const built = tapBody(card, action, extra);
   if (!built.ok) { status.textContent = built.reason; return; }
   const typed = typedWords(card, action, extra);
@@ -518,17 +535,19 @@ function confirmTap(card, action, extra, status, refresh, onRefused = null) {
   const waiting = el('p', { class: 'need-sub', role: 'status', 'aria-live': 'polite' });
   const go = el('button', { class: action === 'redact' ? 'btn-danger' : 'btn-primary btn-inline', type: 'button', text: 'Continue' });
   go.addEventListener('click', async () => {
+    if (!current()) return;
     if (onItsWay.has(card.id)) { waiting.textContent = 'Your earlier tap on this card is still being sent. Please try again in a moment.'; return; }
     closeSheet();
     status.textContent = 'Working…';
     onItsWay.add(card.id);
-    const res = await sendAsOwner((proof, headers) => send(`/work-board/cards/${encodeURIComponent(card.id)}/tap`, { ...built.body, ...proof }, undefined, headers),
-      { title: tapWordsTitle(action, card), explain: pinExplain(card, action), onPhone: (_res, pin) => decideOnPhone(card, action, built.body, pin) }).finally(() => onItsWay.delete(card.id));
+    const res = await sendAsOwner((proof, headers) => !current() ? Promise.resolve({ status: 409, data: { error: 'stale-card' } }) : send(`/work-board/cards/${encodeURIComponent(card.id)}/tap`, { ...built.body, ...proof }, undefined, headers),
+      { title: tapWordsTitle(action, card), explain: pinExplain(card, action), isCurrent: current, stillWanted: current, onPhone: (_res, pin) => decideOnPhone(card, action, built.body, pin) }).finally(() => onItsWay.delete(card.id));
     if (!res) {
       status.textContent = '';
       if (draft && draftFor(typedKey(card, action)) === draft) toast(`Not sent. Your ${action === 'answer' ? 'answer' : 'note'} is kept while this page stays open.`);
       return;
     }
+    if (res.status === 200 || res.byPhone) onAccepted?.(!!res.byPhone);
     // The phone's own answer stands on the card; it may differ from the one chosen here.
     if (res.byPhone) { if (draft) dropDraft(typedKey(card, action), draft); toast(PHONE_WORDS.done); status.textContent = PHONE_WORDS.done; setTimeout(refresh, 300); return; }
     if (res.status === 200 && draft) dropDraft(typedKey(card, action), draft);
