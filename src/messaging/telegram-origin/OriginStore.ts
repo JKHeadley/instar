@@ -311,6 +311,9 @@ export class OriginStore {
   /** held-and-startup-parked-send-release §3–4 — retirement of held / startup-parked replies. */
   retireHeldOperation(input: Parameters<import('./OriginStoreBackend.js').OriginStoreBackend['retireHeldOperation']>[0]): Promise<import('./OriginStoreBackend.js').RetireResult> { return this.call('retireHeldOperation', input); }
   recordHolderRetirement(input: Parameters<import('./OriginStoreBackend.js').OriginStoreBackend['recordHolderRetirement']>[0]): Promise<boolean> { return this.call('recordHolderRetirement', input); }
+  /** S2251 — rest an unasked update, and take a resting one back. */
+  restAdmission(input: Parameters<import('./OriginStoreBackend.js').OriginStoreBackend['restAdmission']>[0]): Promise<boolean> { return this.call('restAdmission', input); }
+  withdrawResting(input: Parameters<import('./OriginStoreBackend.js').OriginStoreBackend['withdrawResting']>[0]): Promise<boolean> { return this.call('withdrawResting', input); }
   readmitLeaseHold(input: { operationId: string }): Promise<boolean> { return this.call('readmitLeaseHold', input); }
   markLeaseHeld(operationId: string): Promise<void> { return this.call('markLeaseHeld', operationId); }
   wasLeaseHeld(operationId: string): Promise<boolean> { return this.call('wasLeaseHeld', operationId); }
@@ -383,7 +386,7 @@ export class OriginStore {
   heldForwardAdmissions(input: { now?: number; limit?: number } = {}): Promise<Array<{ admission: import('./StoreTypes.js').OriginAdmission; row: HeldOperationRow }>> { return this.call('heldForwardAdmissions', input); }
   supersedeOperation(input: { operationId: string; supersededBy: string; now?: number }): Promise<boolean> { return this.call('supersedeOperation', input); }
   supersedeWithAdmission(input: { operationId: string; admission: import('./StoreTypes.js').OriginAdmission; holdReason?: string | null; holdDetail: Record<string, unknown> | null; now?: number;
-    replacementState?: 'held' | 'admitted'; firstPreparedAt?: number; lateMarkedAt?: number | null }): Promise<boolean> { return this.call('supersedeWithAdmission', input); }
+    replacementState?: 'held' | 'admitted'; firstPreparedAt?: number; lateMarkedAt?: number | null; onlyResting?: { topicId: string } }): Promise<boolean> { return this.call('supersedeWithAdmission', input); }
   /** native-conversation-base §3a item 7 — merge into a held forward's detail (ownerVerdict / ownerUnstated). */
   mergeHoldDetail(input: { operationId: string; patch: Record<string, unknown> }): Promise<boolean> { return this.call('mergeHoldDetail', input); }
   /** §3a items 5 and 8 — keyed operation events (one line per operation, restart-safe). */

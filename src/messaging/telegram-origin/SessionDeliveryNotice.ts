@@ -180,6 +180,8 @@ export const STALE_HELD_RELEASE_MS = 30 * 60_000;
 
 /** The earliest authored time a held row carries (a supersede chain never resets it). */
 export function firstAuthoredAt(input: { firstPreparedAt?: number | null; preparedAt: number; holdDetail?: Record<string, unknown> | null }, now: number): number {
+  // S2251 — a first time later than the writing time is the planned time of an update that rested: it is late from then on.
+  if (typeof input.firstPreparedAt === 'number' && Number.isSafeInteger(input.firstPreparedAt) && input.firstPreparedAt > input.preparedAt) return Math.min(input.firstPreparedAt, now);
   // Only positive safe integers not later than now count: a garbage or future value is ignored, never forcing a retirement.
   const values = [input.firstPreparedAt, input.holdDetail?.authoredPreparedAt, input.preparedAt]
     .filter((value): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= now);

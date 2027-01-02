@@ -111,6 +111,8 @@ function retirementRow(row: Record<string, unknown>): RetirementRow {
 }
 /** The earliest authored time a row carries; a supersede chain never resets it. */
 function firstAuthored(op: { first_prepared_at?: number | null; prepared_at: number }, detail: Record<string, unknown>, now: number): number {
+  // S2251 — a first time later than the writing time is the planned time of an update that rested (firstAuthoredAt says the same).
+  if (typeof op.first_prepared_at === 'number' && op.first_prepared_at > op.prepared_at) return Math.min(op.first_prepared_at, now);
   const values = [op.first_prepared_at, detail.authoredPreparedAt, op.prepared_at].filter((v): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0 && v <= now);
   return values.length ? Math.min(...values) : now;
 }
@@ -813,7 +815,9 @@ export class OriginStoreBackend {
     /** native-conversation-base §3a item 2 — `admitted` for a replacement the execution owner sends itself (direct recovery). */
     replacementState?: 'held' | 'admitted';
     /** §3a item 2 — set on the replacement; copied from the old row when omitted. */
-    firstPreparedAt?: number; lateMarkedAt?: number | null }): boolean {
+    firstPreparedAt?: number; lateMarkedAt?: number | null;
+    /** S2251 — the author replaces a RESTING update: refused in this same transaction unless the old row still rests. */
+    onlyResting?: { topicId: string } }): boolean {
     id(input.operationId); id(input.admission.operationId);
     if (input.operationId === input.admission.operationId) fail('invalid-supersede');
     const replacementState = input.replacementState ?? 'held';
@@ -827,11 +831,13 @@ export class OriginStoreBackend {
     const now = input.now ?? Date.now();
     return this.db.transaction(() => {
       const op = this.operation(input.operationId); if (!op || op.kind !== 'ordinary' || !['admitted', 'held'].includes(op.state)) return false;
+      if (input.onlyResting && !this.restingRow(op, input.onlyResting.topicId)) return false;
       const children = this.db.prepare('SELECT * FROM telegram_origin_children WHERE operation_id=? ORDER BY rowid').all(op.operation_id) as DbChild[];
       if (children.some(child => child.state !== 'queued')) return false;
       const active = this.db.prepare("SELECT 1 FROM entries e JOIN telegram_origin_children c ON c.delivery_id=e.delivery_id WHERE c.operation_id=? AND e.state='claimed'").get(op.operation_id);
       if (active) return false;
       this.admitInternal(input.admission, false);
+      if (!input.onlyResting && this.hasOperationEvent({ eventId: `${op.operation_id}:rested`, metric: 'unasked-rested' })) this.event(`${input.admission.operationId}:rested`, 'unasked-rested');
       if ((replacementState === 'held' && input.holdReason === 'lease-not-held') || op.hold_reason === 'lease-not-held' || this.wasLeaseHeld(op.operation_id)) this.markLeaseHeld(input.admission.operationId);
       if (replacementState === 'held') {
         this.db.prepare("UPDATE telegram_origin_operations SET state='held',hold_reason=?,hold_detail_json=? WHERE operation_id=?").run(input.holdReason, holdDetailJson, input.admission.operationId);
@@ -848,6 +854,57 @@ export class OriginStoreBackend {
       this.event(`${op.operation_id}:superseded`, 'operation:superseded');
       return true;
     }).immediate();
+  }
+
+  /** S2251 — an admitted update nobody asked for rests: held with its planned time, in one
+   * transaction, in BOTH places a pass looks at (the ladder for a row another machine sends, the
+   * recovery schedule for a row this machine sends). `first_prepared_at` becomes the planned time,
+   * so lateness counts from then. Refused once any part was claimed or sent. */
+  restAdmission(input: { operationId: string; until: number; detail: Record<string, unknown>; checkPassed?: boolean }): boolean {
+    id(input.operationId); integer(input.until, 1, Number.MAX_SAFE_INTEGER);
+    const detailJson = JSON.stringify({ ...input.detail, restUntil: input.until, ladder: { attempts: 0, nextAt: input.until } });
+    json(detailJson, 64 * 1024);
+    return this.db.transaction(() => {
+      const op = this.operation(input.operationId);
+      if (!op || op.kind !== 'ordinary' || op.state !== 'admitted' || op.policy_verdict_json || input.until >= op.deadline_at || !this.untouched(op.operation_id)) return false;
+      this.markLeaseHeld(op.operation_id);
+      this.db.prepare("UPDATE telegram_origin_operations SET state='held',hold_reason='lease-not-held',hold_detail_json=?,first_prepared_at=? WHERE operation_id=?")
+        .run(detailJson, input.until, op.operation_id);
+      this.db.prepare(`INSERT INTO telegram_origin_recovery_schedule(operation_id,attempts,next_attempt_at) VALUES (?,0,?)
+        ON CONFLICT(operation_id) DO UPDATE SET next_attempt_at=excluded.next_attempt_at`).run(op.operation_id, input.until);
+      this.event(`${op.operation_id}:rested`, 'unasked-rested');
+      if (input.checkPassed) this.event(`${op.operation_id}:check-passed`, 'unasked-check-passed');
+      return true;
+    }).immediate();
+  }
+  /** S2251 — the author takes a resting update back. The same one-step test as a replacement: the
+   * pass that sends it re-admits the row first, so exactly one of the two wins. */
+  withdrawResting(input: { operationId: string; topicId?: string; now?: number }): boolean {
+    id(input.operationId);
+    return this.db.transaction(() => {
+      const op = this.operation(input.operationId);
+      if (!op || !this.restingRow(op, input.topicId) || !this.untouched(op.operation_id)) return false;
+      const detail = suppressionDetail({ ...JSON.parse(op.hold_detail_json!) as Record<string, unknown>, withdrawnAt: input.now ?? Date.now() });
+      this.db.prepare("UPDATE telegram_origin_operations SET state='suppressed',hold_reason='withdrawn-by-author',hold_detail_json=? WHERE operation_id=?").run(JSON.stringify(detail), op.operation_id);
+      this.db.prepare("UPDATE telegram_origin_children SET state='suppressed' WHERE operation_id=? AND state='queued'").run(op.operation_id);
+      this.db.prepare("UPDATE entries SET state='dead-letter',claimed_by=NULL,next_attempt_at=NULL,error_body='withdrawn by its author' WHERE origin_child_id IN (SELECT child_id FROM telegram_origin_children WHERE operation_id=?) AND state='queued'").run(op.operation_id);
+      this.event(`${op.operation_id}:suppressed`, 'operation:suppressed');
+      return true;
+    }).immediate();
+  }
+  /** Held for its rest, for this conversation, and never handed to another machine. A row whose
+   * attempt may have arrived elsewhere (`outcome-unknown`, `local-sent`, an owner's answer) is not. */
+  private restingRow(op: DbOperation, topicId?: string): boolean {
+    if (op.kind !== 'ordinary' || op.state !== 'held' || op.hold_reason !== 'lease-not-held' || op.policy_verdict_json || !op.hold_detail_json) return false;
+    const detail = JSON.parse(op.hold_detail_json) as Record<string, unknown>;
+    return typeof detail.restUntil === 'number' && detail.lastAttempt === 'resting' && !detail.ownerVerdict && !detail.ownerUnstated
+      && (topicId === undefined || this.recordFacts(op.origin_id).topicId === topicId);
+  }
+  /** Every part queued, none claimed, none dispatched without a definite failure. */
+  private untouched(operationId: string): boolean {
+    const children = this.db.prepare('SELECT * FROM telegram_origin_children WHERE operation_id=?').all(operationId) as DbChild[];
+    return children.length > 0 && children.every(child => child.state === 'queued') && !this.db.prepare(`SELECT 1 FROM entries e JOIN telegram_origin_children c ON c.delivery_id=e.delivery_id
+      WHERE c.operation_id=? AND (e.state='claimed' OR EXISTS (SELECT 1 FROM telegram_origin_attempts a WHERE a.child_id=c.child_id AND a.phase='dispatched' AND (a.outcome IS NULL OR a.outcome IN ('outcome-unknown','accepted'))))`).get(operationId);
   }
 
   claim(input: ClaimInput): ClaimResult {
@@ -1170,7 +1227,7 @@ export class OriginStoreBackend {
       JOIN telegram_origin_destinations d ON d.origin_id=o.origin_id
       WHERE o.kind='ordinary' AND (o.prepared_at>? OR (o.prepared_at=? AND o.operation_id>?))
         AND (o.state IN ('held','known-failed','outcome-unknown','expired')
-          OR (o.state='admitted' AND o.prepared_at<=?
+          OR (o.state='admitted' AND MAX(o.prepared_at,COALESCE(o.first_prepared_at,0))<=?
             AND EXISTS(SELECT 1 FROM telegram_origin_children c JOIN entries e ON e.delivery_id=c.delivery_id
               WHERE c.operation_id=o.operation_id AND e.state='queued'))
           OR (o.state='accepted' AND o.prepared_at>=1793811600000)
@@ -1189,7 +1246,7 @@ export class OriginStoreBackend {
     return rows.map(row => ({ operationId: row.operationId, state: row.state,
       reason: row.holdReason ?? row.state, uncertain: row.uncertain !== 0,
       preparedAt: row.preparedAt, acceptedAt: row.acceptedAt,
-      outOfOrder: row.state === 'accepted' && outOfOrder.get(row.preparedAt,
+      outOfOrder: row.state === 'accepted' && outOfOrder.get(Math.max(row.preparedAt, row.firstPreparedAt ?? 0),
         (row.acceptedAt ?? Date.now()) + OUT_OF_ORDER_CLOCK_SKEW_MS, row.operationId) !== undefined,
       chatId: row.chatId, threadId: row.topicId === null ? null : Number(row.topicId),
       originMachineId: row.originMachineId ?? null, sessionId: row.sessionId ?? null, harnessId: row.harnessId ?? null,
@@ -1251,11 +1308,12 @@ export class OriginStoreBackend {
    * `telegram-origin-held:<topic>` attention condition: independent of retry
    * due-time and of the held-listing page limit (both exist for other readers
    * and must not be the signal). Read-only. */
-  unresolvedHeldOperationCount(topicId: string): number {
+  unresolvedHeldOperationCount(topicId: string, now = Date.now()): number {
     const row = this.db.prepare(`SELECT COUNT(*) n FROM telegram_origin_operations o
       JOIN telegram_origin_destinations d ON d.origin_id=o.origin_id
       WHERE o.kind='ordinary' AND o.state='held' AND o.hold_reason='lease-not-held' AND CAST(d.topic_id AS TEXT)=?
-        AND json_extract(o.hold_detail_json,'$.ownerVerdict') IS NULL AND ${NOT_ADVISORY}`).get(String(topicId)) as { n: number };
+        AND COALESCE(json_extract(o.hold_detail_json,'$.restUntil'),0)<=?
+        AND json_extract(o.hold_detail_json,'$.ownerVerdict') IS NULL AND ${NOT_ADVISORY}`).get(String(topicId), now) as { n: number };
     return Number(row?.n ?? 0);
   }
   /** held-and-startup-parked-send-release §3 — retire one held or startup-parked reply so it

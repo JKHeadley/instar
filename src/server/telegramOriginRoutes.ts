@@ -29,6 +29,8 @@ export function sendOriginHoldResponse(res: Response, error: TelegramOriginHoldE
     // Telegram accepted it: the caller must not resend (held-reply outcome lookup).
     ...(delivered ? { delivered: true, messageId: error.delivered?.messageId ?? null, fallbackRecorded: error.delivered?.fallbackRecorded ?? false } : {}),
     ...(error.operationId ? { checkOutcome: `/telegram/origins/operations/${error.operationId}/outcome` } : {}),
+    // S2251 — it rests and goes out by itself: no failure, nothing to resend.
+    ...(error.goesOutAt ? { goesOutAt: new Date(error.goesOutAt).toISOString() } : {}),
     ...(error.custody ? { custody: error.custody } : {}) });
 }
 export function mountTelegramOriginRoutes(router: Router, deps: {
@@ -250,6 +252,23 @@ export function mountTelegramOriginRoutes(router: Router, deps: {
         detail: 'The delivery record cannot be read right now. Do not resend; ask again in a minute.' }, stateDir) };
     }
   }
+  // S2251 — the session takes back an update that still rests on THIS machine. Agent API token only.
+  // Too late (it is being sent, or was sent) changes nothing and says so.
+  router.post('/telegram/origins/operations/:operationId/withdraw', async (req, res) => {
+    const operationId = req.params.operationId;
+    if (!isOperationIdParam(operationId)) { res.status(400).json({ error: 'invalid-operation-id' }); return; }
+    if (principalOf(req).kind !== 'token' || devicePersonOf(req) !== null) { res.status(403).json({ error: 'device-token-refused' }); return; }
+    const runtime = deps.runtime();
+    if (!runtime) { res.status(503).json({ error: 'origin-runtime-unavailable', operationId }); return; }
+    try {
+      if (await runtime.store.withdrawResting({ operationId })) { res.json({ withdrawn: true, operationId }); return; }
+      const audit = await runtime.store.getOperation(operationId);
+      if (!audit) { res.status(404).json({ error: 'unknown-operation', operationId, detail: 'This machine holds no such message. A waiting update lives on the machine that wrote it.' }); return; }
+      res.status(409).json({ withdrawn: false, operationId, detail: 'It no longer waits, so nothing was changed.', outcome: classifyOperationOutcome(operationId, audit, []) });
+    } catch {
+      res.status(503).json(storageErrorResponse({ error: 'origin-store-unavailable', operationId }, req.app.locals.stateDir));
+    }
+  });
   // held-and-startup-parked-send-release §5 — retire ONE held or startup-parked reply on THIS
   // machine by operation id, so it is never sent. Agent API token only (a device token is refused);
   // the agent is the operator's interface. Only ever stops a send; every success writes an audit row.

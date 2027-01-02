@@ -29,6 +29,7 @@ export { STALE_HELD_RELEASE_MS } from './SessionDeliveryNotice.js';
 import { readPolicyVerdict } from './OriginPolicyVerdict.js';
 import type { PolicyVerdict } from './OriginPolicyVerdict.js';
 import { AdvisoryAnswerClosedError } from './types.js';
+import { restingDetail } from './OriginRest.js';
 export { AdvisoryAnswerClosedError };
 
 /** Only a durable Telegram receipt may turn a recovered hold into a topic
@@ -321,7 +322,9 @@ export async function submitOriginToHolder(input: {
 /** `local-sent`: this machine started a LOCAL send of the held text (the lease
  * came back here) — recorded BEFORE the send, so a crash or a failed resolve
  * can never cause a second local send. */
-export type ForwardLastAttempt = 'refused' | 'unreachable' | 'outcome-unknown' | 'unsettled' | 'local-sent';
+export type ForwardLastAttempt = 'refused' | 'unreachable' | 'outcome-unknown' | 'unsettled' | 'local-sent'
+  /** S2251 — it rests: no machine was asked to send it yet. */
+  | 'resting';
 /** Stored in the held row's `holdDetail`: what the recovery tick needs to
  * re-forward the SAME operation (or re-prepare it for a new holder) without
  * the original request. Never key material, never a receipt it did not get. */
@@ -360,6 +363,10 @@ export interface HeldForwardDetail {
   /** §3a item 2 — a late first line could not be added (part limit, producer record, refused
    * replace): the reply goes out as it is, counted `lateUnmarked`, and is not tried again. */
   lateMarkUnavailable?: boolean;
+  /** S2251 — an update nobody asked for: its planned time, how often it was replaced, and what it replaced. */
+  restUntil?: number;
+  restReplacements?: number;
+  replaces?: string;
 }
 
 /** native-conversation-base §3a item 8 — which session line a forward that expired
@@ -442,7 +449,9 @@ export interface ForwardInput { topicId: number; chatId: string; text: string; s
   replacement?: { record: TelegramOriginRecord; policyInput: OriginSendPolicyInput | null; firstPreparedAt: number; deadlineAt: number; maxParts: number };
   /** native-conversation-forwarded-advisory item 5 — this reply answers the handed-back reply `<id>`:
    * it is made durable by superseding that row before it is forwarded. */
-  advisoryReplacementOf?: string }
+  advisoryReplacementOf?: string;
+  /** S2251 — nobody asked for this update: it is held here until its planned time, and only then forwarded. */
+  rest?: import('./OriginRest.js').OriginRest }
 export interface ForwardDeps {
   lease: ForwardLeaseView;
   /** Prepare (and record intent for) an operation whose execution owner is `holder`. */
@@ -460,6 +469,8 @@ export interface ForwardDeps {
    * Resolves false when the state writer refused (the row stays `admitted` and the
    * ordinary local replay carries it) — audited, never silently assumed. */
   hold: (operation: OriginPreparedBotOperation, detail: HeldForwardDetail) => Promise<boolean | void>;
+  /** S2251 — admit locally and rest it until `until`, in one store step. */
+  rest?: (operation: OriginPreparedBotOperation, detail: HeldForwardDetail, until: number) => Promise<boolean>;
   /** The fixed template through the holder; resolves true when the holder accepted it. */
   notify?: (holder: string, topicId: number) => Promise<boolean>;
   /** Gates `notify`: background output and already-told topics get no notice. */
@@ -487,7 +498,7 @@ export interface AdvisoryAnswerDeps {
 export type ForwardOutcome =
   | { kind: 'sent'; messageId: number; holder: string; operationId: string }
   | { kind: 'local' }
-  | { kind: 'held'; operationId: string; holder: string | null; lastAttempt: ForwardLastAttempt; reason: string; noticeDelivered: boolean; noticeSuppressed?: HeldNoticeSuppression };
+  | { kind: 'held'; operationId: string; holder: string | null; lastAttempt: ForwardLastAttempt; reason: string; noticeDelivered: boolean; noticeSuppressed?: HeldNoticeSuppression; goesOutAt?: number };
 
 /** §4.1 + §4.2 — settle, ONE forward attempt, then the durable hold. The
  * remaining ladder steps belong to the recovery tick (`recoverForwardedHold`). */
@@ -501,6 +512,22 @@ export async function forwardReplyToHolder(deps: ForwardDeps, input: ForwardInpu
   // token-less `self` settle is held too: forwardAdvisoryAnswer has no holder for it.
   if (settled.kind === 'self' && !tokenless) return { kind: 'local' };
   if (input.advisoryReplacementOf) return forwardAdvisoryAnswer(deps, input, input.advisoryReplacementOf, settled, delays, audit);
+  if (input.rest && deps.rest) {
+    const holder = settled.kind === 'peer' ? settled.holder : null;
+    const rest = { ...input.rest, silent: input.silent, formatMode: input.formatMode, kindMetadata: input.kindMetadata };
+    const resting = tokenless ? await deps.prepare(holder ?? UNRESOLVED_LEASE_HOLDER, input, undefined, UNRESOLVED_TOKENLESS_ACCOUNT)
+      : await deps.prepare(holder ?? UNRESOLVED_LEASE_HOLDER, input);
+    const operationId = resting.record.operationId, at = deps.now(), detail = restingDetail(resting.record, input.chatId, rest, holder, at);
+    if (await deps.rest(resting, detail, rest.until)) {
+      audit({ phase: 'resting', holder, operationId, goesOutAt: rest.until });
+      return { kind: 'held', operationId, holder, lastAttempt: 'resting', reason: 'resting', noticeDelivered: false, goesOutAt: rest.until };
+    }
+    // It could not rest: the same operation goes the ordinary held way, whose first step is due in seconds.
+    const { restUntil: _until, ...ordinary } = detail;
+    const recorded = await deps.hold(resting, { ...ordinary, lastAttempt: 'unsettled', reason: 'rest-not-recorded', ladder: nextLadderState(undefined, at, delays) });
+    audit({ phase: recorded === false ? 'hold-not-recorded' : 'held', holder, operationId, lastAttempt: 'unsettled', reason: 'rest-not-recorded' });
+    return { kind: 'held', operationId, holder, lastAttempt: 'unsettled', reason: 'rest-not-recorded', noticeDelivered: false };
+  }
   let operation: OriginPreparedBotOperation | null = null;
   let lastHolder: string | null = null;
   let lastAttempt: ForwardLastAttempt = 'unsettled';

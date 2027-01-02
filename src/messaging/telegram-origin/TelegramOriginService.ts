@@ -36,6 +36,8 @@ import type { RuntimeOriginObserver } from './RuntimeOriginObserver.js';
 import type { AdmissionResult, ClaimInput, ClaimResult, ClaimFence, ClaimedChild, EvidenceReceipt, OriginAdmission, OutcomeInput, OutcomeWriteResult, StoredOriginInput, OriginAuditRecord, OriginListQuery, OriginListPage, OriginMetrics } from './StoreTypes.js';
 import { mergeDefaults } from '../../core/mergeDefaults.js';
 import { HARNESS_NAMES } from '../messageOrigin.js';
+import { RestingClosedError, restingDetail } from './OriginRest.js';
+import type { OriginRest } from './OriginRest.js';
 
 export interface OriginServiceStore {
   getOperation?(operationId: string): Promise<OriginAuditRecord | null>;
@@ -55,7 +57,10 @@ export interface OriginServiceStore {
     holdReason?: string; holdDetail?: Record<string, unknown> | null}): Promise<boolean>;
   /** native-conversation-forwarded-advisory item 5 — the answer's local supersede (one transaction). */
   supersedeWithAdmission?(input: { operationId: string; admission: OriginAdmission; holdReason?: string | null; holdDetail: Record<string, unknown> | null;
-    replacementState?: 'held' | 'admitted'; firstPreparedAt?: number }): Promise<boolean>;
+    replacementState?: 'held' | 'admitted'; firstPreparedAt?: number; onlyResting?: { topicId: string } }): Promise<boolean>;
+  /** S2251 — hold an admitted update until its planned time, in one store step. */
+  restAdmission?(input: { operationId: string; until: number; detail: Record<string, unknown>; checkPassed?: boolean }): Promise<boolean>;
+  hasOperationEvent?(input: { eventId: string; metric: string }): Promise<boolean>;
   getOrigin(originId: string): Promise<OriginAuditRecord | null>;
   listOrigins(query?: OriginListQuery): Promise<OriginListPage>;
   getMetrics(): Promise<OriginMetrics>;
@@ -67,6 +72,8 @@ export interface OriginServiceOptions {
   sendPolicy?: OriginSendPolicyAuthority;
   /** native-conversation-forwarded-advisory item 7 — an answer superseded its original, or found it closed. */
   onAdvisoryAnswer?: (answer: OriginAdvisoryAnswer) => void | Promise<void>;
+  /** S2251 — an update started to rest: the runtime watches for its time and for a person who writes. */
+  onRested?: () => void;
   authorizeOrigin?: (record: TelegramOriginRecord) => boolean | Promise<boolean>;
   store: OriginServiceStore;
   sessions: OriginSessionRegistry;
@@ -117,7 +124,9 @@ interface OriginScope { producer: TelegramOriginProducer; operations: string[]; 
   /** A session reply sent under the sender's own delivery number: its messages get operation numbers the sender can ask about. */
   reply?: { key: string; sends: number };
   /** native-conversation-forwarded-advisory item 5 — this request answers a handed-back reply. */
-  advisoryAnswer?: OriginAdvisoryAnswer; }
+  advisoryAnswer?: OriginAdvisoryAnswer;
+  /** S2251 — nobody asked for this message: it rests (used once), and the resting update it takes the place of. */
+  rest?: OriginRest; replaces?: { operationId: string; topicId: number; settled?: boolean }; }
 /** The handed-back reply an answer replaces: the replacement keeps its draft time and deadline. */
 export interface OriginAdvisoryAnswer { originalId: string; firstPreparedAt: number; deadlineAt: number; kind: 'complied' | 'acked'; handedBackAt: number;
   /** The one operation prepared as the replacement in this request. */
@@ -324,6 +333,32 @@ export class TelegramOriginService {
     answer.settled = outcome;
     try { void Promise.resolve(this.options.onAdvisoryAnswer?.({ ...answer })).catch(() => undefined); } catch { /* counters never gate */ }
   }
+  /** S2251 — the reply route decided that nobody asked for this message. */
+  setRest(rest: OriginRest | undefined): void {
+    const scope = this.#scope.getStore();
+    if (scope) scope.rest = rest;
+  }
+  currentRest(): OriginRest | undefined { return this.#scope.getStore()?.rest; }
+  /** S2251 — this message takes the place of a resting update, at admission. */
+  setReplaces(operationId: string, topicId: number): void {
+    const scope = this.#scope.getStore();
+    if (!scope) throw new TelegramOriginHoldError('producer-context-required');
+    scope.replaces = { operationId, topicId };
+  }
+  currentReplaces(): { operationId: string; topicId: number; settled?: boolean } | undefined { return this.#scope.getStore()?.replaces; }
+  /** Put `next` in the place of the resting update, or refuse: one store step decides against the send. */
+  async replaceResting(next: OriginPreparedBotOperation, held?: Record<string, unknown>): Promise<void> {
+    const replaces = this.#scope.getStore()!.replaces!;
+    let replaced: boolean;
+    try {
+      replaced = this.options.store.supersedeWithAdmission
+        ? await within(this.options.store.supersedeWithAdmission({ operationId: replaces.operationId, admission: next.admission,
+          holdReason: held ? 'lease-not-held' : null, holdDetail: held ?? null, replacementState: held ? 'held' : 'admitted',
+          firstPreparedAt: next.admission.preparedAt, onlyResting: { topicId: String(replaces.topicId) } }), this.#stageDeadline('admitMs')) : false;
+    } catch { throw new TelegramOriginHoldError('advisory-answer-unrecorded', next.record.operationId, 'held'); }
+    if (!replaced) throw new RestingClosedError(replaces.operationId);
+    replaces.settled = true;
+  }
   /** An `op:` answer reference is resolved on this machine; it is removed before the policy input is sealed. */
   dropOperationReference(): void {
     const policy = this.#scope.getStore()?.policy;
@@ -364,7 +399,10 @@ export class TelegramOriginService {
     const alreadyReviewed = scope?.policyReviewed && scope.producer.sessionId === operation.record.sessionId &&
       operation.record.originMachineId === this.options.identity.originMachineId &&
       canonicalOrigin(scope.policy) === canonicalOrigin(first.policy);
-    if (!alreadyReviewed) {
+    // S2251 — an update that rested here was checked before it rested: its sealed text is not checked twice.
+    const reviewedBeforeRest = !alreadyReviewed && operation.record.originMachineId === this.options.identity.originMachineId &&
+      await this.options.store.hasOperationEvent?.({ eventId: `${operation.record.operationId}:check-passed`, metric: 'unasked-check-passed' }).catch(() => false);
+    if (!alreadyReviewed && !reviewedBeforeRest) {
       const decision = await this.options.sendPolicy!.review(operation.record, structuredClone(first.policy));
       if (!decision.ok) throw new OriginSendPolicyRefusal(decision, operation.record.operationId);
     }
@@ -721,10 +759,12 @@ export class TelegramOriginService {
         this.settleAdvisoryAnswer('superseded');
         return;
       }
+      const replaces = this.#scope.getStore()?.replaces;
+      if (replaces && !replaces.settled) return await this.replaceResting(operation);
       await within(this.options.store.admit(operation.admission), this.#stageDeadline('admitMs'));
     }
     catch (error) {
-      if (error instanceof AdvisoryAnswerClosedError || (error instanceof TelegramOriginHoldError && error.reason === 'advisory-answer-unrecorded')) throw error;
+      if (error instanceof AdvisoryAnswerClosedError || error instanceof RestingClosedError || (error instanceof TelegramOriginHoldError && error.reason === 'advisory-answer-unrecorded')) throw error;
       return this.#hold(operation, 'execution-admission-unavailable');
     }
   }
@@ -778,6 +818,8 @@ export class TelegramOriginService {
       await this.bindRevision(operation);
       stage = 'admit';
       await this.admit(operation);
+      stage = 'rest';
+      await this.rest(operation);
       stage = 'execute';
       return await this.executePreparedBot(operation, network);
     } catch (error) {
@@ -789,6 +831,24 @@ export class TelegramOriginService {
       console.warn(`[telegram-origin] origin-execution-state-unavailable: held ${operation.record.operationId} at ${stage} (${executionFailureCategory(error)})`);
       return this.#hold(operation, 'origin-execution-state-unavailable');
     } });
+  }
+  /** S2251 — an update nobody asked for is held with its planned time instead of being sent now. It is
+   * no failure: it does not enter the in-memory hold list. When it cannot be recorded, it goes at once. */
+  private async rest(operation: OriginPreparedBotOperation): Promise<void> {
+    const scope = this.#scope.getStore(), rest = scope?.rest;
+    if (!scope || !rest || !this.options.store.restAdmission) return;
+    scope.rest = undefined;
+    const { record } = operation;
+    let rested = false;
+    try {
+      rested = await within(this.options.store.restAdmission({ operationId: record.operationId, until: rest.until, checkPassed: scope.policyReviewed === true,
+        detail: restingDetail(record, record.destination.chatId ?? '', rest, record.executionOwnerMachineId ?? null, this.#now()) as unknown as Record<string, unknown> }), this.#stageDeadline('admitMs'));
+    } catch { /* A step that was recorded late keeps its place: the claim below then finds it held and sends nothing now. */ }
+    if (!rested) return;
+    this.options.onRested?.();
+    const held = new TelegramOriginHoldError('lease-not-held', record.operationId, 'held');
+    held.goesOutAt = rest.until;
+    throw held;
   }
   async bindRevision(operation: OriginPreparedBotOperation): Promise<void> {
     const destination = operation.record.destination;
@@ -1100,7 +1160,7 @@ export class TelegramOriginService {
 
 /** One line naming a failed network call: its message and error code, never a credential. */
 /** Where the first send was when an unexpected failure reached the catch-all hold. */
-export type ExecutionStage = 'logical-send-lookup' | 'bind-revision' | 'admit' | 'execute';
+export type ExecutionStage = 'logical-send-lookup' | 'bind-revision' | 'admit' | 'rest' | 'execute';
 
 /**
  * A fixed category for an unexpected failure. It never reads the error's name, message, cause,

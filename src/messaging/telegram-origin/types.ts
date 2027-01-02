@@ -199,6 +199,8 @@ export class TelegramOriginHoldError extends Error {
   /** Set on a token-less hold (standby-durable-forward-without-token §9): only this
    * machine has the reply until the sending machine is reachable. */
   custody?: 'this-machine-only';
+  /** S2251 — an update nobody asked for rests and goes out by itself at this time. */
+  goesOutAt?: number;
 }
 /** native-conversation-forwarded-advisory item 5 — an answer named a handed-back reply that is no
  * longer held (it expired, or was already replaced). Nothing is admitted and nothing is sent; the
