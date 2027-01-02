@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-request-judges-keep-what-they-were-shown",
+  "sessionId": "3b7c17aa-67f4-4a35-acb6-dfc23bcfbf58",
+  "timestamp": "2027-01-02T05:09:45.639Z",
+  "artifactPath": "upgrades/side-effects/group-request-judges-keep-what-they-were-shown.md",
+  "artifactSha256": "040fa0f44cb8430f640b0f36f3f3a8e627de35ded4a8fac0b477f6c02bbb0eb6",
+  "coveredFiles": [
+    "src/core/DecisionQualityRecorderImpl.ts",
+    "src/core/IntelligenceRouter.ts",
+    "src/core/decisionQualityTypes.ts",
+    "src/core/judgedInputCapture.ts",
+    "src/data/awareness/tone-gate-replay-input.md",
+    "src/data/provenanceCoverage.ts",
+    "src/intentAlignment/runtime.ts",
+    "tests/integration/stop-gate-replay-input-provenance.test.ts",
+    "tests/unit/DecisionQualityRecorderImpl.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "It writes masked words of messages into a private local log. Identity and Security read the code. It stays on development agents and under the existing switch.",
+  "eli16Path": "upgrades/side-effects/request-judges-keep-what-they-were-shown.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-request-judges-keep-what-they-were-shown.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "93bb45dac7518d55b321b0ca315dacc1934b5b881482766128689be0fcdec1fe",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T05:09:46.130Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

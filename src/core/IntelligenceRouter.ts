@@ -58,6 +58,7 @@ import {
   type DecisionAttemptCapture,
   type DecisionProvenanceBlock,
 } from './decisionQualityTypes.js';
+import { DP_INTENT_ALIGNMENT_JUDGE } from '../data/provenanceCoverage.js';
 import { keepsJudgedInput } from './judgedInputCapture.js';
 
 export interface ComponentFrameworksConfig {
@@ -1364,6 +1365,8 @@ export class IntelligenceRouter implements IntelligenceProvider {
             }
           : undefined,
         settledAttempt: {
+          ...(p?.decisionPoint === DP_INTENT_ALIGNMENT_JUDGE && fullResponse !== undefined && capture?.resolved?.accountId
+            ? { accountId: capture.resolved.accountId } : {}),
           model: capture?.resolved?.model,
           framework: capture?.resolved?.framework,
           usage: capture?.usage,

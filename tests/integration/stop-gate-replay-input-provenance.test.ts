@@ -28,6 +28,7 @@ import {
   installDecisionQualityRecorder,
 } from '../../src/core/DecisionQualityRecorderImpl.js';
 import { startUserIntentAlignment } from '../../src/intentAlignment/runtime.js';
+import { intakePrompt, capturePrompt, statePrompt, rankPrompt, mergePrompt, type AskModel } from '../../src/intentAlignment/IntentJudges.js';
 import { SessionWatchdog } from '../../src/monitoring/SessionWatchdog.js';
 import { createLlmExtractFn } from '../../src/core/TopicIntentExtractor.js';
 import { AttributionJudge } from '../../src/core/attribution/AttributionJudge.js';
@@ -53,10 +54,12 @@ async function capture(read: () => boolean): Promise<void> {
  * The router mints the correlation id and fires the settlement seam — exactly
  * the production path (nothing about provenance is stubbed).
  */
-function makeRouter(reply: string): { router: IntelligenceRouter; prompts: string[] } {
+function makeRouter(reply: string, served?: { model: string; accountId?: string }): { router: IntelligenceRouter; prompts: string[] } {
   const prompts: string[] = [];
   const defaultProvider: IntelligenceProvider = {
+    ...(served ? { frameworkId: 'claude-code' as IntelligenceFramework, singleSubscription: true } : {}), // signed in
     async evaluate(prompt: string, _opts?: IntelligenceOptions): Promise<string> {
+      if (served) _opts?.onModel?.(served);
       prompts.push(prompt);
       return reply;
     },
@@ -216,6 +219,128 @@ describe('three checks keep what they judged on this machine only', () => {
     const row = file.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.decisionPoint === point && r.kind === 'decision').pop();
     return { views, file, row, context: row.contextFull as Record<string, any> };
   }
+
+  const intentPoint = 'intent-alignment-judge';
+  const sample = { text: `${SAID} api_key: ${KEY}`, candidates: [], nowIso: '2030-06-01T00:00:00Z', timeZone: 'UTC' };
+  const intake = intakePrompt({ ...sample, context: [], omitted: 0 });
+  const questions: Array<[string, string]> = [
+    ['intent-intake', intake],
+    ['intent-intake-rejudge', intake],
+    ['intent-capture', capturePrompt(sample)],
+    ['intent-state', statePrompt({ requestId: 'a', summary: sample.text, facts: [], reads: [], allowed: ['done'], nowIso: sample.nowIso })],
+    ['intent-rank', rankPrompt([{ id: 'a', facts: sample.text }, { id: 'b', facts: 'sort the cups' }])],
+    ['intent-merge', mergePrompt([{ id: 'a', summary: sample.text, nearest: ['b'] }])],
+  ];
+
+  const startIntent = (intelligence: IntelligenceRouter) => startUserIntentAlignment({
+    config: { stateDir: tmpDir!, port: 0, developmentAgent: true },
+    machineId: 'pantry', intelligence, sessions: () => [], isConfined: () => false, timers: false,
+    identity: {
+      machineId: 'pantry', ownerPersonKey: () => null, deviceRecord: () => null,
+      telegramOwnerId: () => null, teamPersonForTelegramId: () => null,
+      slackOwnerId: () => null, teamPersonForSlackId: () => null,
+    },
+  });
+
+  async function askIntent(judge: string, prompt: string, reply: string, accountId?: string) {
+    const { router, prompts } = makeRouter(reply, { model: 'porcelain-model', accountId });
+    const rt = startIntent(router);
+    try {
+      const fast = judge === 'intent-intake' || judge === 'intent-capture';
+      const caller = fast || judge === 'intent-intake-rejudge' ? rt.intake : rt.review;
+      const { ask } = (caller as unknown as { s: { ask: AskModel } }).s;
+      expect(await ask(prompt, fast ? 'fast' : 'frontier', judge)).toBe(reply);
+      expect(prompts).toEqual([prompt]);
+    } finally { rt.stop(); }
+  }
+
+  it.each(questions)('%s keeps its masked question, answer and serving account only here', async (judge, prompt) => {
+    await capture(() => true);
+    const reply = `${ANSWERED} ${'x'.repeat(700)} api_key: ${KEY} end of answer`;
+    await askIntent(judge, prompt, reply, 'porcelain-pool');
+    const { views, file, context, row } = await look(intentPoint);
+    expect(context.judge).toBe(judge);
+    expect(row.model).toBe('porcelain-model');
+    const judged = context._contentFull?.judged;
+    expect(judged?.accountId).toBe('porcelain-pool');
+    expect(judged?.input.prompt).toContain(SAID);
+    expect(judged?.input.prompt).toContain(prompt.split('\n')[0]);
+    expect(judged?.answer).toContain(ANSWERED);
+    expect(judged?.answer).toContain('end of answer');
+    expect(file).not.toContain(KEY);
+    for (const view of views) {
+      expect(view).not.toMatch(/kettle|porcelain-pool|_contentFull|end of answer/);
+      expect(view).not.toContain(KEY);
+    }
+  });
+
+  it('an unmaskable intent question leaves out the answer as well', async () => {
+    await capture(() => true);
+    await askIntent('intent-intake', intake + 'z'.repeat(2_000_000), ANSWERED, 'porcelain-pool');
+    const { file, context } = await look(intentPoint);
+    expect(context.captureVersion).toBe('capture-failed');
+    expect(context).not.toHaveProperty('_contentFull');
+    expect(file).not.toMatch(/kettle|porcelain-pool|rawResponseHead/);
+  });
+
+  it('an unmaskable intent answer leaves no private copy or answer head', async () => {
+    await capture(() => true);
+    await askIntent('intent-intake', intake, ANSWERED + 'z'.repeat(2_000_000), 'porcelain-pool');
+    const { file, context } = await look(intentPoint);
+    expect(context.captureVersion).toBe('capture-failed');
+    expect(context).not.toHaveProperty('_contentFull');
+    expect(file).not.toMatch(/kettle|porcelain-pool|rawResponseHead/);
+  });
+
+  it('a question that waits in the queue while a conversation is deleted keeps none of its words', async () => {
+    await capture(() => true);
+    const answers: Array<(reply: string) => void> = [];
+    const rt = startIntent(new IntelligenceRouter({
+      defaultProvider: { evaluate: () => new Promise<string>((done) => { answers.push(done); }) },
+      defaultFramework: 'claude-code' as IntelligenceFramework, resolveConfig: () => undefined, buildProvider: () => null,
+    }));
+    const clock = Date.now.bind(Date);
+    const later = vi.spyOn(Date, 'now');
+    try {
+      const { ask } = (rt.intake as unknown as { s: { ask: AskModel } }).s;
+      const waiting = [1, 2, 3].map(() => ask(intake, 'fast', 'intent-intake')); // two run at a time, the third waits
+      await vi.waitFor(() => expect(answers).toHaveLength(2));
+      jpl!.clearJudgedText();
+      later.mockImplementation(() => clock() + 11 * 60_000); // its turn comes after the quiet minutes of the deletion
+      answers.forEach((done) => done(ANSWERED));
+      await vi.waitFor(() => expect(answers).toHaveLength(3));
+      answers[2](ANSWERED);
+      await Promise.all(waiting);
+      const { file, context } = await look(intentPoint);
+      expect(file.split('\n').filter((l) => l.includes(intentPoint))).toHaveLength(3);
+      expect(context).toMatchObject({ judge: 'intent-intake', captureVersion: 'capture-cleared' });
+      expect(file).not.toContain('kettle');
+    } finally { later.mockRestore(); rt.stop(); }
+  });
+
+  it('a question whose call fails is kept without an answer', async () => {
+    await capture(() => true);
+    const rt = startIntent(new IntelligenceRouter({
+      defaultProvider: { evaluate: async () => { throw new Error('the pantry is closed'); } },
+      defaultFramework: 'claude-code' as IntelligenceFramework, resolveConfig: () => undefined, buildProvider: () => null,
+    }));
+    try {
+      const { ask } = (rt.intake as unknown as { s: { ask: AskModel } }).s;
+      await expect(ask(intake, 'fast', 'intent-intake')).rejects.toThrow('the pantry is closed');
+      const { context, row } = await look(intentPoint);
+      expect(row.decision).toBe('<errored>');
+      expect(context._contentFull?.judged?.input.prompt).toContain(SAID);
+      expect(context._contentFull?.judged).not.toHaveProperty('answer');
+    } finally { rt.stop(); }
+  });
+
+  it('disabled intent capture records the judge without text or account', async () => {
+    await capture(() => false);
+    await askIntent('intent-intake', intake, ANSWERED, 'porcelain-pool');
+    const { file, context } = await look(intentPoint);
+    expect(context.judge).toBe('intent-intake');
+    expect(file).not.toMatch(/kettle|porcelain-pool|rawResponseHead|_contentFull/);
+  });
 
   it.each(sites)('$point: input and whole answer are kept masked, and neither view shows a word of them', async ({ point, run }) => {
     await capture(() => true);

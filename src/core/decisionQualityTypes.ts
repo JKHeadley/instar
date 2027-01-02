@@ -81,7 +81,7 @@ export interface DecisionProvenanceBlock {
 /** Usage/model captured per attempt via fresh wrapper closures (per-attempt scoping). */
 export interface DecisionAttemptCapture {
   usage?: { inputTokens: number; outputTokens: number; cachedTokens?: number };
-  resolved?: { model: string; framework?: string };
+  resolved?: { model: string; framework?: string; accountId?: string };
 }
 
 /**
@@ -112,6 +112,8 @@ export interface DecisionSettlement {
    * errored settlement where no attempt resolved.
    */
   settledAttempt: {
+    /** Only for private intent replay when the successful provider identifies the account. */
+    accountId?: string;
     model?: string;
     framework?: string;
     usage?: { inputTokens: number; outputTokens: number; cachedTokens?: number };
