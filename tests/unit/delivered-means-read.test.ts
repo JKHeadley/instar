@@ -512,7 +512,7 @@ describe('transcriptHolds', () => {
 
   it('finds the id in the transcript', () => {
     const f = path.join(dir, 't.jsonl');
-    fs.writeFileSync(f, line(ago(60_000), 'hello') + line(ago(1000), '[AGENT MESSAGE] id: abc-123 GO'));
+    fs.writeFileSync(f, line(ago(60_000), 'hello') + line(ago(1000), '[AGENT MESSAGE] from: echo/x | priority: high\ntype: handoff | id: abc-123\nGO'));
     expect(transcriptHolds(f, 'abc-123', Date.now() - 120_000)).toBe(true);
   });
 
@@ -555,11 +555,35 @@ describe('transcriptHolds', () => {
 
   it('finds an id that straddles a 1 MiB chunk boundary', () => {
     const f = path.join(dir, 'big.jsonl');
-    const needle = 'id: 7b76f487-2e44-4493-b548-d8b874bb79eb';
+    const id = '7b76f487-2e44-4493-b548-d8b874bb79eb';
     const tail = 'x'.repeat(1024 * 1024 - 10);
-    fs.writeFileSync(f, `${line(ago(1000), 'start')}${needle}${tail}`);
-    // The needle begins 10 bytes before the last chunk's start.
-    expect(transcriptHolds(f, needle, Date.now() - 60_000)).toBe(true);
+    fs.writeFileSync(f, `${line(ago(1000), 'start')}| id: ${id}${tail}`);
+    // The head begins 10 bytes before the last chunk's start.
+    expect(transcriptHolds(f, id, Date.now() - 60_000)).toBe(true);
+  });
+
+  it('a number in a list the session asked for is no arrival; every form of the typed head is', () => {
+    const f = path.join(dir, 't.jsonl');
+    const { message } = delivered();
+    const list = { type: 'user', timestamp: ago(1000), message: { content: [{ type: 'tool_result', content: `${message.id} 2027-01-02 x -> y | Plan\n{"id": "${message.id}"}` }] } };
+    fs.writeFileSync(f, line(ago(600_000), 'start') + JSON.stringify(list) + '\n');
+    expect(transcriptHolds(f, message.id, Date.now() - 120_000)).toBe(false);
+    const write = new MessageFormatter();
+    for (const head of [write.formatInline(message), write.formatWaiting([message]), write.formatPointer(message)]) {
+      fs.writeFileSync(f, line(ago(600_000), 'start') + line(ago(1000), head));
+      expect(transcriptHolds(f, message.id, Date.now() - 120_000)).toBe(true);
+    }
+  });
+
+  it('finds a head whose number is cut by the mark between two pasted pieces', () => {
+    const f = path.join(dir, 't.jsonl');
+    const id = '5f0c2b1e-1111-4222-8333-944455556666';
+    for (const mark of ['\n</pasted_content id="1a2b">\n\n\n<pasted_content id="1a2b">\n', '\n</pasted_content id="1a2b">\n\n']) {
+      for (const at of [0, 8, 20, 35]) {
+        fs.writeFileSync(f, line(ago(600_000), 'start') + line(ago(1000), `type: handoff | id: ${id.slice(0, at)}${mark}${id.slice(at)}\nGO`));
+        expect(transcriptHolds(f, id, Date.now() - 120_000), `${at} ${mark}`).toBe(true);
+      }
+    }
   });
 });
 
@@ -583,7 +607,7 @@ describe('findLiveCodexRollout', () => {
 
   it('finds the rollout in a per-account Codex home, and it answers read when it holds the id', () => {
     const msg = '14ebde24-1111-4222-8333-944455556666';
-    const f = put('.codex-acct', started, line(ago(600_000), 'start') + line(ago(1000), `[AGENT MESSAGE] id: ${msg} GO`));
+    const f = put('.codex-acct', started, line(ago(600_000), 'start') + line(ago(1000), `[AGENT MESSAGE] from: echo/x | priority: high\ntype: handoff | id: ${msg}\nGO`));
     expect(findLiveCodexRollout(tid, started.toISOString(), home)).toBe(f);
     const found = findSessionTranscript(rec(), '/nowhere', home)!;
     expect(found).toBe(f);
