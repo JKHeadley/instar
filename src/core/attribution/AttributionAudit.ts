@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SafeFsExecutor } from '../SafeFsExecutor.js';
 import { neverReachedItsTarget, type AttributionLedger } from './AttributionLedger.js';
-import type { CheckContext, CheckResult, ClaimFinding } from './AttributionService.js';
+import { canRetryFinding, type CheckContext, type CheckResult, type ClaimFinding } from './AttributionService.js';
 import { withoutManagedRegion } from './attributionScope.js';
 import { mightCreditSomeone } from './prefilter.js';
 
@@ -228,7 +228,7 @@ export class AttributionAudit {
     };
 
     const handled = (key: string, block: { file?: string; text: string; surface: string }, result: CheckResult) => {
-      const unsure = result.findings.filter((f) => f.strength !== 'imported' &&
+      const unsure = result.findings.filter((f) => canRetryFinding(f) &&
         (f.outcome === 'unreachable' || f.outcome === 'unverifiable' || f.verdict === 'unchecked'));
       if (unsure.length) {
         scheduleRetry(key, { file: block.file, text: block.text, surface: block.surface, failedMachines: [...new Set(unsure.flatMap((f) => f.failed ?? []))] });
