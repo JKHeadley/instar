@@ -123,4 +123,27 @@ describe('approve a code-owner pull request from the phone — production wiring
     expect(ch.status).toBe(503);
     expect(ch.body.reason).toMatch(/does not name a repository/);
   });
+
+  it('refused pull request approvals never write client into the permission audit trail', async () => {
+    const { server, app, stateDir } = await boot({ enabled: false });
+    const { signed, deviceId } = await pairPhone(server, app);
+    const appClient = { platform: 'ios', version: '1.5.0', build: '601' };
+
+    const badSha = await signed('/mobile/github/approvals/3478/approve', { headSha: 'not-a-sha', appClient });
+    expect(badSha.status).toBe(400);
+    expect(badSha.body.error).toBe('bad-head-sha');
+
+    const badProof = await signed('/mobile/github/approvals/3478/approve', { headSha: HEAD, challenge: 'x'.repeat(43), presenceSig: 'AAAA', appClient });
+    expect(badProof.status).toBe(401);
+    expect(badProof.body.error).toBe('challenge-invalid');
+
+    const auditFile = path.join(stateDir, 'state', 'mobile-permission-actions.jsonl');
+    const rows = fs.readFileSync(auditFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+    const refused = rows.filter((row) => row.event === 'refused' && row.deviceId === deviceId);
+    expect(refused.length).toBeGreaterThanOrEqual(1);
+    for (const row of refused) {
+      expect(row.client).toBeUndefined();
+      expect('client' in row).toBe(false);
+    }
+  });
 });

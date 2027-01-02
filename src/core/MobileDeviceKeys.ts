@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PAIRING_WORDS, PAIRING_WORD_SET } from './pairingWords.js';
+import type { AppClient } from './appClient.js';
 
 export const DEVICE_SIG_VERSION = 'instar-device-v1';
 export const DEVICE_TIME_WINDOW_MS = 60_000;
@@ -232,6 +233,10 @@ export interface DeviceRecord {
   pushRevision?: number;
   /** Last app build reported in a device-signed registration for this pairing. */
   appBuild?: string;
+  /** Self-reported app version at enrollment; set once, never overwritten. */
+  enrolledWith?: AppClient;
+  /** Self-reported app version of the approving owner phone; set once, never overwritten. */
+  approvedWith?: AppClient;
   pushVersion?: number;
   pushUpdatedAt?: string;
   /**
@@ -548,7 +553,7 @@ export class DeviceRegistry {
   pairingPaused(): boolean { return (this.normalize(this.read()).wrongCodeTimes ?? []).length >= WRONG_BUDGET; }
 
   /** Adds a pending device. Refuses a duplicate key, too many pending, or a paused budget. */
-  createPending(row: { deviceName: string | null; label: string | null; publicKey: string; host: string; userId?: string | null; role?: 'owner' | 'msp' | 'team'; outcomeWatchId?: string; deviceKind?: 'computer'; addressKind?: 'same-network'; pinnedKeyHash?: string; admission?: 'at-computer' }):
+  createPending(row: { deviceName: string | null; label: string | null; publicKey: string; host: string; userId?: string | null; role?: 'owner' | 'msp' | 'team'; outcomeWatchId?: string; deviceKind?: 'computer'; addressKind?: 'same-network'; pinnedKeyHash?: string; admission?: 'at-computer'; enrolledWith?: AppClient }):
     { ok: true; device: DeviceRecord } | { ok: false; reason: 'duplicate-key' | 'too-many-pending' | 'pairing-paused' } {
     const f = this.normalize(this.read());
     if ((f.wrongCodeTimes ?? []).length >= WRONG_BUDGET) return { ok: false, reason: 'pairing-paused' };
@@ -564,6 +569,7 @@ export class DeviceRegistry {
       ...(row.deviceKind ? { deviceKind: row.deviceKind } : {}),
       ...(row.addressKind ? { addressKind: row.addressKind, ...(row.pinnedKeyHash ? { pinnedKeyHash: row.pinnedKeyHash } : {}) } : {}),
       ...(row.admission ? { admission: row.admission } : {}),
+      ...(row.enrolledWith ? { enrolledWith: row.enrolledWith } : {}),
       // Pairing outcome notice (§3.2): joined in this same write, so no crash window separates them.
       ...(row.outcomeWatchId ? { outcomeWatchId: row.outcomeWatchId, pendingDeadline: new Date(t + PENDING_TTL_MS).toISOString() } : {}),
       // Only a non-owner role is written: absent already means owner, so an owner phone's record
@@ -629,7 +635,7 @@ export class DeviceRegistry {
   }
 
   /** Records the outcome of a confirmation attempt. `wrongHmac` is set for a wrong code. */
-  applyConfirm(id: string, outcome: { ok: true; approvedVia?: ApprovedVia; approvedAt?: string; approvedBy?: string } | { ok: false; wrongHmac: string }): DeviceRecord | null {
+  applyConfirm(id: string, outcome: { ok: true; approvedVia?: ApprovedVia; approvedAt?: string; approvedBy?: string; approvedWith?: AppClient } | { ok: false; wrongHmac: string }): DeviceRecord | null {
     const f = this.normalize(this.read());
     const d = f.devices.find((x) => x.id === id);
     if (!d || d.status !== 'pending') return d ?? null;
@@ -643,6 +649,7 @@ export class DeviceRegistry {
     if (outcome.ok) {
       d.status = 'active'; d.approvedAt = outcome.approvedAt ?? new Date(this.now()).toISOString(); d.approvedVia = outcome.approvedVia ?? 'telegram-dm';
       if (outcome.approvedBy) d.approvedBy = outcome.approvedBy;
+      if (outcome.approvedWith && !d.approvedWith) d.approvedWith = outcome.approvedWith;
       delete d.wrongCodes; delete d.expiresAt;
     } else {
       d.wrongCodes = d.wrongCodes ?? [];
