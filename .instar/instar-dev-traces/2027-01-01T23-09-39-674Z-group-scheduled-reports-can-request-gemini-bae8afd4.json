@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-scheduled-reports-can-request-gemini",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-01T23:09:39.674Z",
+  "artifactPath": "upgrades/side-effects/group-scheduled-reports-can-request-gemini.md",
+  "artifactSha256": "ce9b164a88af4ee8e3d914b67cd3fc355f0da18eef4827b330a808e86461e406",
+  "coveredFiles": [
+    ".gitignore",
+    "src/core/SessionManager.ts",
+    "src/core/agyCapacityWait.ts",
+    "src/data/awareness/antigravity-cli.md",
+    "src/scheduler/JobModelRoute.ts",
+    "src/scheduler/JobRunHistory.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/server/fileRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/job-run-history-lifecycle.test.ts",
+    "tests/integration/job-launch-history.test.ts",
+    "tests/unit/JobRunHistory.test.ts",
+    "tests/unit/file-routes-never-served-jev-circles-excerpts.test.ts",
+    "tests/unit/repo-gitignore-machine-local-paths.test.ts",
+    "tests/unit/scheduler/JobScheduler.agentmd-dispatch.test.ts",
+    "tests/unit/scheduler/JobScheduler.run-record.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This adds a dispatch decision, retained answers and a route that writes grades. Review covers the scheduler, server and persistence across reopening.",
+  "eli16Path": "upgrades/side-effects/scheduled-reports-can-request-gemini.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-scheduled-reports-can-request-gemini.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8a50dc68de1eb3eb9c63fb47bd659464fcd44ed4c00dbea5bdf92bcfdf00a3eb",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-01T23:09:40.581Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

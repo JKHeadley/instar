@@ -926,4 +926,34 @@ describe('JobRunHistory unit tests', () => {
       expect(readRawJSONL(stateDir)).toEqual([]);
     });
   });
+
+  it('keeps an independent grade and attempt evidence under the byte limit after reopening', () => {
+    const history = new JobRunHistory(stateDir);
+    const runId = history.recordStart({
+      slug: 'fixture', trigger: 'scheduled', sessionId: 'launch-name',
+      framework: 'antigravity-cli', requestedFramework: 'antigravity-cli', requestedModel: 'fixture-pin',
+      routeBasis: 'manual', bodyHash: 'sha256:' + 'a'.repeat(64),
+    });
+    expect(history.findRun(runId)).toMatchObject({ grade: 'ungraded', model: 'unknown', tokens: 'unknown' });
+    const grade = { verdict: 'wrong', certain: true, rule: 'matches-files', version: 'v2' } as const;
+    expect(history.recordGrade(runId, 'reader', grade)).toBe(false);
+    history.recordAgyEvidence(runId, { model: 'fixture-actual', modelLabel: 'Fixture (High)', tokens: 33, answerPath: 'ledger/job-answers/fixture.txt' });
+    history.recordCompletion({ runId, result: 'failure', error: '長'.repeat(2000), outputSummary: 'x'.repeat(5000) });
+    expect(history.recordGrade(runId, 'launch-name', grade)).toBe(false);
+    expect(history.recordGrade(runId, 'reader', grade)).toBe(true);
+    const revised = { ...grade, verdict: 'right', reason: 'The missing section is in the appendix.' } as const;
+    expect(history.recordGrade(runId, 'reader', revised)).toBe(true);
+    const rows = readRawJSONL(stateDir);
+    expect(rows.every(row => Buffer.byteLength(JSON.stringify(row)) <= 2048)).toBe(true);
+    expect(new JobRunHistory(stateDir).findRun(runId)).toMatchObject({
+      result: 'failure', grade: { ...revised, judge: 'reader', time: expect.any(String) },
+      model: 'fixture-actual', modelLabel: 'Fixture (High)', tokens: 33, answerPath: 'ledger/job-answers/fixture.txt',
+      requestedFramework: 'antigravity-cli', requestedModel: 'fixture-pin', routeBasis: 'manual',
+      bodyHash: 'sha256:' + 'a'.repeat(64), truncated: true,
+    });
+    expect(readRawJSONL(stateDir)).toHaveLength(1);
+    const grades = fs.readFileSync(path.join(stateDir, 'ledger', 'job-grades.jsonl'), 'utf8')
+      .trim().split('\n').map(line => JSON.parse(line));
+    expect(grades).toMatchObject([{ runId, ...grade, judge: 'reader' }, { runId, ...revised, judge: 'reader' }]);
+  });
 });
