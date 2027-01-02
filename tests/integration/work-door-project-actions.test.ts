@@ -81,7 +81,15 @@ function setup(withLink = false) {
       ], couldNotCheck: [], workLinks: new Map([['telegram:102', { topic: 101 }]]) }),
       mayNameTopic: (id: number) => id === 101,
     } : {}),
-    projects: () => loop.projectsOverview() ?? 'failed', boardFor: () => ({ status: 200, body: { lanes: [{ lane: 'waiting-on-you', cards: [] }] } }), bearerOk: (req) => req.headers.authorization === 'Bearer tok-1',
+    currentWork: id => withLink && id === 16 ? { data: { origin: 'tool', goal: 'Shape the clay' }, asOf: { at: Date.now() - 60_000 } } : null,
+    projects: () => {
+      const rows = loop.projectsOverview();
+      if (!rows) return 'failed';
+      return withLink ? [...rows, { conversationKey: 'telegram:16', title: 'Clay', goal: 'Shape pots',
+        lastCheckAt: new Date().toISOString(), lastVerdict: 'stalled', parked: true, restartsWithoutProgress: 2,
+        doneDefinition: [], doneItems: {} }] : rows;
+    },
+    boardFor: () => ({ status: 200, body: { lanes: [{ lane: 'waiting-on-you', cards: [] }] } }), bearerOk: (req) => req.headers.authorization === 'Bearer tok-1',
     checkContext: () => ({ here: loop.checksHere(), gapMs: loop.requestGapMs() }), checkNow: (k, by) => loop.checkNow(k, by),
   });
   const deps: MobilePermissionsDeps = {
@@ -137,6 +145,11 @@ describe('the owner phone pauses, checks an item and finishes a project', () => 
     const other = await send(c.app, c.pair({ userId: 'mo', role: 'msp' }), 'GET', '/mobile/work/projects');
     expect(other.text).not.toContain('workElsewhere');
     expect(other.text).not.toContain('Harbour Lights');
+    expect(other.text).not.toContain('Shape the clay');
+    expect(other.text).not.toContain('telegram:16');
+    expect(owner.body.projects.find((p: { key: string }) => p.key === 'telegram:16')).toMatchObject({
+      state: 'moving', lastWork: { text: 'Shape the clay' }, stopped: { reason: 'no-progress' },
+    });
   });
 
   it('does not fold a project awaiting the owner into background chats', async () => {
