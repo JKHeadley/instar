@@ -5,6 +5,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readListMomentum, withProjectListHistory } from '../../src/server/projectListMomentum.js';
+import { CoherenceJournal } from '../../src/core/CoherenceJournal.js';
+import { createMomentumUnionReader } from '../../src/core/ProjectMomentumUnion.js';
+import { foldProjectMomentum } from '../../src/core/ProjectMomentumFold.js';
+import { ProjectMetricsService } from '../../src/server/ProjectMetricsService.js';
+import { mountProjectMetricsRoutes } from '../../src/server/projectMetricsRoutes.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createConversationBindAuth } from '../../src/core/conversationBindToken.js';
 import { MomentumOwnerFixService } from '../../src/core/MomentumOwnerFixService.js';
@@ -217,4 +223,46 @@ it('shows when the daily allowance returns without treating journal failures as 
   const r = await request(api).get('/work/projects/momentum/wait-check').set('Authorization', `Bearer ${TOKEN}`);
   expect(r.status).toBe(200);
   expect(r.body.allowanceWaits).toEqual([{ wait: 'project/a', reason: 'The daily allowance cannot cover this check.', nextLookAt }]);
+});
+
+it('reads archived deadlines inside the local metrics HTTP list and withholds them after archive loss', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'project-view-'));
+  try {
+    const root = path.join(dir, 'state', 'coherence-journal');
+    fs.mkdirSync(root, { recursive: true });
+    const closed = path.join(root, 'm1.project-momentum-record.1.jsonl');
+    const key = 'telegram:42';
+    const data = { ...node.data, conversationKey: key, origin: 'm1',
+      body: { ...node.data.body, conversationKey: key, target: '2035-01-01T00:00:00Z' } };
+    fs.writeFileSync(closed, JSON.stringify({ seq: 1, kind: 'project-momentum-record', data }) + '\n');
+    const journal = new CoherenceJournal({ stateDir: dir, machineId: 'm1' });
+    const union = withProjectListHistory(createMomentumUnionReader({ journal, peers: null, selfMachineId: 'm1' }),
+      dir, 'm1', () => journal.flush({ wait: false }));
+    const metric = { name: 'Beds', unit: 'beds', better: 'up', target: 9, freshForMinutes: 60, minCases: 1, reader: null };
+    fs.mkdirSync(path.join(dir, 'project-metrics'));
+    fs.writeFileSync(path.join(dir, 'project-metrics', 'telegram-42.json'), JSON.stringify({
+      conversationKey: key, picture: 'stairs', metrics: [
+        { ...metric, id: 'beds', role: 'result', kind: 'climb', steps: { a: 9 } },
+        { ...metric, id: 'late', role: 'counter', kind: 'hold', better: 'down', target: 1, steps: {} },
+      ],
+    }));
+    const service = new ProjectMetricsService({
+      stateDir: dir, projectDir: dir, projects: () => [{ key, title: 'Garden' }],
+      milestones: ck => foldProjectMomentum(ck, readListMomentum(union).entries).nodes,
+      run: async () => { throw new Error('Lists must never run a measurement'); },
+    });
+    const server = express();
+    const router = express.Router();
+    mountProjectMetricsRoutes(router, { service: () => service, ownerOk: req => req.header('authorization') === 'Bearer ' + TOKEN });
+    server.use(router);
+    const list = async () => (await request(server).get('/work/projects/metrics?scope=local')
+      .set('Authorization', 'Bearer ' + TOKEN).expect(200)).body.projects[0].metrics[0].due;
+    expect(await list()).toBe(Date.parse(data.body.target));
+    expect(fs.existsSync(path.join(dir, 'cache', 'project-history', 'm1.snapshot'))).toBe(true);
+    fs.renameSync(closed, closed + '.missing');
+    expect(await list()).toBeNull();
+    expect(union().complete).toBe(true);
+  } finally {
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/project-momentum-routes.test.ts' });
+  }
 });

@@ -13,7 +13,7 @@ import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import { projectMomentumEnabled, s12GateOpen as s12GateOpenFor, s12bGateOpen as s12bGateOpenFor, s10GateOpen as s10GateOpenFor, PROJECT_MOMENTUM_S12_CAPABILITY, PROJECT_MOMENTUM_S12B_CAPABILITY, PROJECT_MOMENTUM_S10_CAPABILITY } from '../core/ProjectMomentumRecords.js';
 import { metricCheckGateOpen, PROJECT_MOMENTUM_METRIC_CHECK_CAPABILITY } from '../core/ProjectMomentumRecords.js';
 import { getProjectMetrics } from './projectMetricsWiring.js';
-import { readListMomentum } from './projectListMomentum.js';
+import { readListMomentum, withProjectListHistory } from './projectListMomentum.js';
 import { publicationOnly, metricCheckReader, setMetricCheckGate, stepMarkSources } from './projectMomentumMetricCheck.js';
 import { PURPOSE_REVIEW_CAPABILITY } from '../core/PurposeReviewRecords.js';
 
@@ -750,7 +750,11 @@ export async function startProjectMomentumForServer(args: () => {
   const { createMomentumUnionReader } = await import('../core/ProjectMomentumUnion.js');
   const { ReplicatedPeerStreamReader } = await import('../core/ReplicatedPeerStreamReader.js');
   const peers = new ReplicatedPeerStreamReader({ stateDir: a.deps.config.stateDir, registry: a.registry as never, selfMachineId: a.selfMachineId, autoRebuild: true });
-  const union = createMomentumUnionReader({ journal: a.journal as never, peers: peers as never, selfMachineId: a.selfMachineId });
+  const journal = a.journal as import('../core/ProjectMomentumUnion.js').MomentumJournalReader;
+  const union = withProjectListHistory(
+    createMomentumUnionReader({ journal, peers: peers as never, selfMachineId: a.selfMachineId }),
+    a.deps.config.stateDir, a.selfMachineId, () => journal.flush({ wait: false }),
+  );
   const source = a.s12Pool;
   const pool = source && {
     selfReceive: () => source.selfReceive(),
