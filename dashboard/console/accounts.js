@@ -223,6 +223,7 @@ function repairStatusSection(page, main, currentVisit, target) {
   return machineRepairs.length || allSignedIn
     ? el('section', { class: 'page-sections acct-repairs', id: 'sec-needs', 'aria-labelledby': 'account-repair-title' },
       el('h2', { class: 'section-heading', id: 'account-repair-title', text: 'Sign-ins by machine' }),
+      page.hasUncheckedSignIn ? el('p', { class: 'row-sub', text: 'The signed-in count includes active accounts whose sign-in has not been rechecked.' }) : null,
       machineRepairs.length ? el('p', { class: 'row-sub', text: 'Open a machine to see its accounts and any sign-in steps that need you.' }) : null,
       machineRepairs, allSignedIn) : null;
 
