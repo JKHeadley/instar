@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-late-work-list-tasks-in-session-brief",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T07:22:10.817Z",
+  "artifactPath": "upgrades/side-effects/group-late-work-list-tasks-in-session-brief.md",
+  "artifactSha256": "9a476b9fe12eaa94c8eb49530e1d4bb853958b3f24d353de3e15e84c3b39717e",
+  "coveredFiles": [
+    "src/core/EvolutionManager.ts",
+    "tests/unit/evolution-fast-track-lane.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A single filter change in getSessionBrief with unit coverage. No new route, setting, store, timer, or user-facing surface.",
+  "eli16Path": "upgrades/side-effects/late-work-list-tasks-in-session-brief.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-late-work-list-tasks-in-session-brief.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ebf34d299fc9168496c34597d8152907b437943490cd039f827dd8072bdb5807",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T07:22:11.042Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
