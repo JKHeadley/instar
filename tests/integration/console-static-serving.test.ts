@@ -221,12 +221,32 @@ async function worker(enabled = true) {
     });
     return answer;
   }
-  return { visit, batch, keys, unregistered, immediate, origin,
+  return { handlers, self, visit, batch, keys, unregistered, immediate, origin,
     connect: (fn: () => Promise<Response>) => { network = fn; },
     expire: () => { timer?.(); return delay; } };
 }
 
 describe('console page saved on this browser', () => {
+  it('shows fixed reply wording and opens only a local Chats link', async () => {
+    const w = await worker();
+    const shown: Array<{ body: string; data: { ref: string } }> = [];
+    const opened: string[] = [];
+    Object.assign(w.self.registration, { showNotification: async (_: string, opts: typeof shown[number]) => { shown.push(opts); } });
+    Object.assign(w.self, { clients: { openWindow: async (url: string) => { opened.push(url); } } });
+    expect(w.handlers.push).toBeTypeOf('function');
+    let work: Promise<unknown> | undefined;
+    const waitUntil = (task: Promise<unknown>) => { work = task; };
+    w.handlers.push!({ waitUntil, data: { json: () => ({ ref: 'telegram:42', body: 'private' }) } });
+    await work;
+    expect(shown).toEqual([{ body: 'You have a new reply.', data: { ref: 'telegram:42' } }]);
+    for (const ref of [shown[0]!.data.ref, 'https://site.invalid/']) {
+      w.handlers.notificationclick!({ waitUntil, notification: { close() {}, data: { ref } } });
+      await work;
+    }
+    const chats = w.origin + consolePath + '#/work/chats?alert=1';
+    expect(opened).toEqual([chats + '&c=telegram%3A42', chats]);
+  });
+
   it('leaves pairing, PIN confirmation, documents and non-console addresses alone', async () => {
     const w = await worker();
     for (const route of ['/dashboard', '/dashboard/pair', '/dashboard/service-yes', '/dashboard/legacy',

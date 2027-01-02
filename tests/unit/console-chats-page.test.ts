@@ -219,12 +219,12 @@ if (RealBroadcastChannel) {
   globalThis.BroadcastChannel = class extends RealBroadcastChannel { constructor(name: string) { super(name); pageChannels.add(this); } } as typeof BroadcastChannel;
 }
 
-async function boot(handler: (c: Call) => { status: number; body?: unknown } | undefined | Promise<{ status: number; body?: unknown } | undefined>, hash = '#/work/chats', idb = fakeIndexedDB(), savedProjects?: string) {
+async function boot(handler: (c: Call) => { status: number; body?: unknown } | undefined | Promise<{ status: number; body?: unknown } | undefined>, hash = '#/work/chats', idb = fakeIndexedDB(), savedProjects?: string, beforeStart?: () => void) {
   const generation = ++bootGeneration;
-  return bootContext.run(generation, () => bootPage(handler, hash, idb, savedProjects));
+  return bootContext.run(generation, () => bootPage(handler, hash, idb, savedProjects, beforeStart));
 }
 
-async function bootPage(handler: (c: Call) => { status: number; body?: unknown } | undefined | Promise<{ status: number; body?: unknown } | undefined>, hash: string, idb: ReturnType<typeof fakeIndexedDB>, savedProjects?: string) {
+async function bootPage(handler: (c: Call) => { status: number; body?: unknown } | undefined | Promise<{ status: number; body?: unknown } | undefined>, hash: string, idb: ReturnType<typeof fakeIndexedDB>, savedProjects?: string, beforeStart?: () => void) {
   disposePage();
   dom?.window.close();
   dom = new JSDOM('<!doctype html><html><body></body></html>', { url: `http://localhost:4040/dashboard/console/${hash}`, pretendToBeVisual: true });
@@ -271,6 +271,7 @@ async function bootPage(handler: (c: Call) => { status: number; body?: unknown }
   const renderChats = chatsModule.renderChats;
   let page: any;
   vi.spyOn(chatsModule, 'renderChats').mockImplementation((...args: any[]) => { page = renderChats(...args); return page; });
+  beforeStart?.();
   await import('../../dashboard/console/console.js');
   for (let i = 0; i < 10; i++) await flush();
   // `page` (main) and `chatPage` (attachment sheet tests) name the same rendered page.
@@ -295,6 +296,129 @@ function verifySigned(c: Call, publicKey: string, host = 'localhost:4040') {
 }
 
 describe('Conversations page', () => {
+  it('stays signed out with a linked computer after failed disable and pending removal', async () => {
+    const { idb } = await seeded();
+    const linkedKey = await (await import('../../dashboard/console/browser-device.js')).generateDeviceKey();
+    idb.databases.set('instar-docs', {
+      version: 1, running: false, queue: [], schema: new Map([['device', { keyPath: 'machineId', indexes: new Map() }]]),
+      stores: new Map([['device', new Map([['m1', { machineId: 'm1', deviceId: 'linked-desk',
+        host: 'localhost:4040', status: 'active', keyPair: linkedKey.keyPair }]])]]),
+    });
+    vi.stubGlobal('Notification', { permission: 'granted' });
+    vi.stubGlobal('PushManager', class {});
+    try {
+      const { doc } = await boot(c => {
+        if (c.url.startsWith('/mobile/browser-devices/status')) {
+          Object.assign(navigator, { serviceWorker: {} });
+          return { status: 200, body: STATUS };
+        }
+        if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: LIST() };
+        if (c.url === '/mobile/device/reply-alerts') return JSON.parse(c.body!).action === 'status'
+          ? { status: 200, body: { enabled: true, version: 1 } } : { status: 503 };
+        if (c.url.endsWith('/revoke')) return { status: 202, body: { pending: true } };
+        if (c.url === '/docs/_dashboard/session') return { status: 200, body: { token: 'reopened' } };
+        if (c.url === '/dashboard/unlock') return { status: 200, body: { token: 'deliberate' } };
+      }, '#/work/chats', idb);
+      const linked = await import('../../dashboard/console/linked-dashboard.js');
+      expect((await linked.linkedComputer())?.id).toBe('linked-desk');
+      const toggle = () => doc.querySelector<HTMLButtonElement>('.chat-browser-settings div button');
+      await vi.waitFor(() => expect(toggle()?.textContent).toBe('Check reply alerts'));
+      toggle()!.click();
+      await vi.waitFor(() => expect(toggle()?.textContent).toContain('Turn off'));
+      toggle()!.click();
+      await vi.waitFor(() => expect(doc.body.textContent).toContain('Alerts may continue'));
+      doc.querySelector<HTMLButtonElement>('.chat-forget')!.click();
+      doc.querySelector<HTMLButtonElement>('.sheet .btn-primary')!.click();
+      await vi.waitFor(() => expect(doc.body.textContent).toContain('Removal was not confirmed'));
+      doc.querySelector<HTMLButtonElement>('.sheet-close')!.click();
+      doc.querySelector<HTMLButtonElement>('.chat-sign-out')!.click();
+      await vi.waitFor(() => expect(doc.querySelector('.unlock')?.textContent).toContain('they continue here'));
+      await flush(500);
+      expect(calls.some(c => c.url === '/docs/_dashboard/session')).toBe(false);
+      expect(localStorage.getItem('instar_token')).toBeNull();
+      expect(doc.querySelector('.unlock')).not.toBeNull();
+      expect(idb.stores.get('device')?.has('m1')).toBe(true);
+      doc.querySelector<HTMLButtonElement>('.unlock button[type=submit]')!.click();
+      await vi.waitFor(() => expect(localStorage.getItem('instar_token')).toBe('deliberate'));
+      expect(localStorage.getItem(linked.LINKED_KEY)).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it.each([
+    ['opens with a new ticket from the phone', 'one-use', 'from-phone'],
+    ['stays locked without one', '', null],
+  ] as const)('after a deliberate sign-out the page %s', async (_title, ticket, kept) => {
+    const LINKED = 'instar_dashboard_linked';
+    const { doc } = await boot(c => {
+      if (c.url === '/dashboard/console-ticket') return { status: 200, body: { token: 'from-phone' } };
+      if (c.url === '/docs/_dashboard/session') return { status: 200, body: { token: 'reopened' } };
+    }, '#/work/chats', fakeIndexedDB(), undefined, () => {
+      localStorage.removeItem('instar_token');
+      localStorage.setItem(LINKED, JSON.stringify({ signedOut: true }));
+      if (ticket) sessionStorage.setItem('instar_console_ticket', ticket);
+    });
+    await vi.waitFor(() => expect(doc.querySelector('.unlock') === null).toBe(kept !== null));
+    await flush(50);
+    expect(localStorage.getItem('instar_token')).toBe(kept);
+    expect(localStorage.getItem(LINKED) === null).toBe(kept !== null);
+    expect(calls.some(c => c.url === '/docs/_dashboard/session')).toBe(false);
+  });
+
+  it('a late alert click cannot open saved Chats when sign-in cannot be checked', async () => {
+    const { idb } = await seeded();
+    const { doc } = await boot(c => {
+      if (c.url === '/sessions') return { status: 504 };
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+    }, '#/work/chats?alert=1&c=telegram%3A7', idb);
+    await vi.waitFor(() => expect(doc.querySelector('.unlock')?.textContent).toContain('Unlock to read your replies.'));
+    expect(doc.querySelector('.chats-page, .saved-chats')).toBeNull();
+    expect(calls.some(c => c.url.startsWith('/mobile/browser-devices/') || c.url.startsWith('/mobile/conversations'))).toBe(false);
+  });
+
+  it('asks for permission only on opt-in and signs browser setup and removal', async () => {
+    const { idb, publicKey } = await seeded();
+    const permission = vi.fn(async () => 'granted');
+    const actions: string[] = [];
+    vi.stubGlobal('Notification', { permission: 'granted', requestPermission: permission });
+    vi.stubGlobal('PushManager', class {});
+    try {
+      const { doc } = await boot(c => {
+        if (c.url.startsWith('/mobile/browser-devices/status')) {
+          Object.assign(navigator, { serviceWorker: { getRegistration: async () => ({
+            scope: location.origin + '/dashboard/console/', active: {},
+            pushManager: { subscribe: async () => ({ toJSON: () => ({
+              endpoint: 'https://site.invalid/push', keys: { auth: 'test', p256dh: publicKey },
+            }) }) },
+          }) } });
+          return { status: 200, body: STATUS };
+        }
+        if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: LIST() };
+        if (c.url === '/mobile/device/reply-alerts') {
+          if (!verifySigned(c, publicKey).ok) return { status: 403 };
+          const { action, version } = JSON.parse(c.body!);
+          actions.push(action);
+          return { status: 200, body: action === 'prepare' ? { publicKey } :
+            { enabled: action === 'on', version: action === 'status' ? 0 : version + 1 } };
+        }
+      }, '#/work/chats', idb);
+      const button = () => doc.querySelector<HTMLButtonElement>('.chat-browser-settings div button');
+      await vi.waitFor(() => expect(button()?.textContent).toBe('Check reply alerts'));
+      expect(actions).toEqual([]);
+      button()!.click();
+      await vi.waitFor(() => expect(button()?.textContent).toContain('Turn on'));
+      expect(permission).not.toHaveBeenCalled();
+      button()!.click();
+      await vi.waitFor(() => expect(button()?.textContent).toContain('Turn off'));
+      button()!.click();
+      await vi.waitFor(() => expect(button()?.textContent).toContain('Turn on'));
+      expect(permission).toHaveBeenCalledOnce();
+      expect(actions).toEqual(['status', 'prepare', 'on', 'off']);
+      doc.querySelector<HTMLButtonElement>('.chat-sign-out')!.click();
+      await vi.waitFor(() => expect(doc.querySelector('.unlock')).not.toBeNull());
+      expect(doc.body.textContent).not.toContain('they continue here');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it.each(['fresh', 'still waiting', 'already complete'])('rechecks a slow list once through the poller: %s', async mode => {
     const { idb } = await seeded();
     let reads = 0;
@@ -2989,6 +3113,34 @@ describe('interactive chat history explanations', () => {
     await vi.waitFor(() => expect(calls.some(c => c.url.startsWith(`/mobile/chat/app/${UUID}/messages`) && c.url.includes('scope=pool'))).toBe(true));
     return opened;
   }
+
+  it('a late alert with a valid dashboard token cannot show saved history for a revoked Chats device', async () => {
+    const row = { eventId: 'saved', role: 'agent', at: new Date().toISOString(), text: 'Hidden garden plan' };
+    const { page, idb } = await openHistory(() => ({ status: 200, body: { messages: [row] } }));
+    await vi.waitFor(() => expect(savedCount(idb)).toBe(1));
+    expect((await page.saved.read(page.device.record, 'app:' + UUID)).rows[0].text).toBe(row.text);
+    let answer!: () => void;
+    const held = new Promise<void>(resolve => { answer = resolve; });
+    let checks = 0;
+    const { doc } = await boot(async c => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) {
+        if (c.url.includes('keyHash=')) return { status: 200, body: { ...STATUS, key: { state: 'revoked' } } };
+        // Let the navigation probe finish. Hold the Chats page's own check.
+        if (++checks > 1) await held;
+        return { status: 200, body: STATUS };
+      }
+    }, '#/work/chats?alert=1&c=' + encodeURIComponent('app:' + UUID), idb);
+    await vi.waitFor(() => expect(checks).toBeGreaterThan(1));
+    await flush(500);
+    expect(doc.body.textContent).not.toContain(row.text);
+    answer();
+    await vi.waitFor(() => expect(doc.body.textContent).toContain('could not confirm access to Chats'));
+    expect(doc.body.textContent).not.toContain(row.text);
+    expect(doc.querySelector('[data-saved-id], .saved-list, .chat-compose')).toBeNull();
+    expect(calls.some(c => c.url.startsWith('/mobile/chat/') || c.url.startsWith('/mobile/conversations') ||
+      c.url === '/docs/_dashboard/session' || c.url === '/mobile/device/reply-alerts')).toBe(false);
+    expect(localStorage.getItem('instar_token')).toBe('tok');
+  });
 
   it('keeps captionless photos and file labels in a saved thread with fixed picture space', async () => {
     const { page } = await openHistory(() => ({ status: 200, body: { messages: [] } }));

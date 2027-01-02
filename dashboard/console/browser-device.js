@@ -523,6 +523,8 @@ export function createBrowserDevice({ bearer, fetchFn = (...a) => globalThis.fet
         res = { ok: r.ok, status: r.status };
       } catch { res = { ok: false, status: 0 }; }
     }
+    // A forwarded removal can still be waiting for an owner or for another machine.
+    if (res.status === 202) return { ...res, ok: false };
     if (res.ok) {
       const deleted = await deleteRecord(captured.machineId, captured);
       if (deleted && sameDeviceIdentity(record, captured)) record = null;

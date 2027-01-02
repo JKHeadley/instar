@@ -56,6 +56,17 @@ export function sessionOutcome(status, data) {
 
 const read = (key) => { try { return localStorage.getItem(key) || ''; } catch { return ''; } };
 function linkedSession() { try { return JSON.parse(read(LINKED_KEY) || 'null'); } catch { return null; } }
+// Keep the computer grant, but never exchange it automatically after a deliberate sign-out.
+let lockedHere = false;
+export function signedOutByUser() { return lockedHere || linkedSession()?.signedOut === true; }
+export function setSignedOut(value) {
+  lockedHere = value;
+  try {
+    if (value) localStorage.setItem(LINKED_KEY, JSON.stringify({ signedOut: true }));
+    else if (linkedSession()?.signedOut) localStorage.removeItem(LINKED_KEY);
+  } catch { /* Storage blocked. The current tab still observes the lock. */ }
+}
+
 /** Did this sign-in come from a link (and not from a PIN)? */
 export function isLinkedToken(token) { const s = linkedSession(); return !!token && !!s && s.token === token; }
 
@@ -121,9 +132,12 @@ let onLost = () => {};
  */
 export async function openSession(lost = '') {
   const run = async () => {
+    if (signedOutByUser()) return { state: 'later' };
     const now = linkedSession();
     if (lost && now && now.token !== lost && read(TOKEN_KEY) === now.token) return { state: 'open', token: now.token };
     const a = await act('session');
+    // A renewal already in flight must not write a token over a later sign-out.
+    if (signedOutByUser()) return { state: 'later' };
     const state = sessionOutcome(a.status, a.data);
     if (state !== 'open') return { state, ...(state === 'unlinked' && a.data.removed === true ? { removed: true } : {}) };
     // The mark first: another tab that sees the new sign-in must already know where it came from.
