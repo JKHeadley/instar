@@ -77,14 +77,14 @@ describe('MobilePushService.askCard', () => {
 });
 
 describe('MobilePushService.notifyInfo', () => {
-  it('sends the fixed information text, with no approval subject, and reports it accepted', async () => {
+  it('sends the fixed information text and subject without requiring approval rights', async () => {
     const c = setup();
     const r = await c.svc.notifyInfo('unanswered-message', 'never-silent:d1');
     expect(r).toMatchObject({ eligible: 1, accepted: 1, queued: 0, fannedTo: 0, deduped: false });
     expect(c.sent).toHaveLength(1);
     const p = c.sent[0] as { aps: { alert: { body: string } }; instar: Record<string, unknown> };
     expect(p.aps.alert.body).toBe(INFO_SUBJECT_TEXT['unanswered-message']);
-    expect(p.instar.subject).toBeUndefined();
+    expect(p.instar.subject).toBe('unanswered-message');
     expect(p.instar.kind).toBe('notice');
   });
 

@@ -58,7 +58,7 @@ export interface PushTrigger {
   subject?: PushSubject;
   /**
    * An information notice (never-silent-notice-delivery §2.3): its own fixed wording, NOT an approval
-   * subject, so the approval-only filters do not apply and `instar.subject` is not set.
+   * subject. Only the outgoing payload sets `instar.subject`, after the approval filters.
    */
   infoSubject?: InfoSubject;
   dedupeKey: string;
@@ -969,6 +969,7 @@ export function payloadParts(agentId: string, deviceId: string, p: PushPayloadIn
   const instar: Record<string, unknown> = { kind: p.kind, agentId, deviceId, count: p.count };
   // The app opens the waiting approval when this is tapped.
   if (p.kind === 'notice' && p.subject && SUBJECT_TEXT[p.subject]) instar.subject = p.subject;
+  else if (p.kind === 'notice' && !p.subject && isInfoSubject(p.infoSubject)) instar.subject = p.infoSubject;
   if (p.kind === 'item' && p.itemId) { instar.itemId = p.itemId; instar.machine = p.machine; }
   // The document and comment to open; never the answer's text or the title (the phone fetches them).
   if (p.kind === 'document' && p.itemId) { instar.itemId = p.itemId; instar.machine = p.machine; if (p.commentKey && p.commentKey.length <= 200) instar.commentKey = p.commentKey; if (p.decide) instar.decide = p.decide === 'approve' || p.decide === 'decline' ? p.decide : true; }

@@ -509,7 +509,13 @@ function decideOnPhone(card, action, tap, pin) {
 }
 
 /** Show exactly what the tap covers, then send it; the PIN only when the sign-in of this page is not enough. */
-function confirmTap(card, action, extra, status, refresh, onRefused = null) {
+// The request page uses the board's own confirmation, tap binding, owner proof and phone fallback.
+export function confirmRequestCard(card, action, extra, status, refresh, get, current) {
+  readFn = get;
+  confirmTap(card, action, extra, status, refresh, null, current);
+}
+
+function confirmTap(card, action, extra, status, refresh, onRefused = null, current = () => true) {
   const built = tapBody(card, action, extra);
   if (!built.ok) { status.textContent = built.reason; return; }
   const typed = typedWords(card, action, extra);
@@ -518,12 +524,13 @@ function confirmTap(card, action, extra, status, refresh, onRefused = null) {
   const waiting = el('p', { class: 'need-sub', role: 'status', 'aria-live': 'polite' });
   const go = el('button', { class: action === 'redact' ? 'btn-danger' : 'btn-primary btn-inline', type: 'button', text: 'Continue' });
   go.addEventListener('click', async () => {
+    if (!current()) return;
     if (onItsWay.has(card.id)) { waiting.textContent = 'Your earlier tap on this card is still being sent. Please try again in a moment.'; return; }
     closeSheet();
     status.textContent = 'Working…';
     onItsWay.add(card.id);
-    const res = await sendAsOwner((proof, headers) => send(`/work-board/cards/${encodeURIComponent(card.id)}/tap`, { ...built.body, ...proof }, undefined, headers),
-      { title: tapWordsTitle(action, card), explain: pinExplain(card, action), onPhone: (_res, pin) => decideOnPhone(card, action, built.body, pin) }).finally(() => onItsWay.delete(card.id));
+    const res = await sendAsOwner((proof, headers) => !current() ? Promise.resolve({ status: 409, data: { error: 'stale-card' } }) : send(`/work-board/cards/${encodeURIComponent(card.id)}/tap`, { ...built.body, ...proof }, undefined, headers),
+      { title: tapWordsTitle(action, card), explain: pinExplain(card, action), isCurrent: current, stillWanted: current, onPhone: (_res, pin) => decideOnPhone(card, action, built.body, pin) }).finally(() => onItsWay.delete(card.id));
     if (!res) {
       status.textContent = '';
       if (draft && draftFor(typedKey(card, action)) === draft) toast(`Not sent. Your ${action === 'answer' ? 'answer' : 'note'} is kept while this page stays open.`);

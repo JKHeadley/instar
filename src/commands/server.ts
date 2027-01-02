@@ -318,7 +318,8 @@ import { advertSetFresh } from '../core/StaleOwnerReleaseEngine.js';
 import { AttentionConditionStore, baseKeyOfItemId } from '../core/AttentionConditionStore.js';
 import { clearRecoveredReloginAttention, resolveSubscriptionReloginAttention, subscriptionReloginConditionKey } from '../core/SubscriptionReloginAttention.js';
 import { deliverRepairLetter, SubscriptionReloginApprovalReminder, DEFAULT_APPROVAL_REMINDER_HOURS, waitingSinceMs, approvalReminderSummary } from '../core/SubscriptionReloginApprovalReminder.js';
-import { createOperatorLinkOriginResolver, PublicLinkPendingError } from '../server/dashboardPaths.js';
+import { needRef } from '../core/AgentLinks.js';
+import { createOperatorLinkOriginResolver, PublicLinkPendingError, type OperatorLinkOrigin } from '../server/dashboardPaths.js';
 import { DEFAULT_SLOW_RETRY, outsideQuietHours } from '../core/SubscriptionReloginService.js';
 import { isWslHost } from '../core/wslPlatform.js';
 import { emailMismatchAttentionIdPrefix } from '../core/AccountFollowMeEmailGate.js';
@@ -698,6 +699,39 @@ export function telegramSenderEnvelope(
     ...mobileEnvelope(msg),
     ...(label ? { signedByAgent: label } : {}),
   };
+}
+
+/** Only a notice that needs a link waits for the public address. */
+export function signInRequestSummary(
+  origin: OperatorLinkOrigin, conditionKey: string, doorway: string,
+  episode: Pick<import('../core/SubscriptionReloginStore.js').SubscriptionReloginEpisode, 'slowRetryCount' | 'failureClass' | 'state'>,
+  kind: 'approval' | 'operator-only' | 'terminal' | 'phone-tap' | { account: string | null; waitingSinceMs: number },
+  permissionName?: string | null,
+): string {
+  if (kind === 'phone-tap') {
+    return `${doorway} sign-in repair is waiting on your phone: tap "Yes, it's me" on the Google prompt now. The helper continues on its own after that.`;
+  }
+  if (origin.kind === 'pending') {
+    if (typeof kind === 'object') return 'deferred';
+    throw new PublicLinkPendingError();
+  }
+  const subscriptionsLink = `${origin.origin}/dashboard/console/#/needs?ref=${needRef('attention:' + conditionKey)}`;
+  if (typeof kind === 'object') {
+    return approvalReminderSummary({ doorway, ...kind, machine: null, link: subscriptionsLink })
+      .replace(`Open Accounts and tap Repair: ${subscriptionsLink}`, () => `Open this request and tap Repair: ${subscriptionsLink}`);
+  }
+  if (kind === 'approval') {
+    return `${(episode.slowRetryCount ?? 0) > 0 ? `The last ${doorway} sign-in repair didn't finish and the account is still signed out. ` : ''}A ${doorway} subscription sign-in needs repair. Open this request and tap Repair sign-in once: ${subscriptionsLink}`;
+  }
+  return kind === 'operator-only'
+    ? (episode.failureClass === 'no-healthy-seat'
+      ? `${doorway} sign-in repair has no other healthy account on this machine to run its helper. Finish the sign-in from your phone: open ${subscriptionsLink} and tap Sign in on that account.`
+      : episode.failureClass === 'automation-permission' && permissionName
+        ? `${doorway} sign-in repair needs a one-time macOS permission on this machine: ${permissionName}. On that machine, click Allow if the prompt is showing, or turn it on in System Settings, Privacy & Security. Then open ${subscriptionsLink} and tap Try repair again, or tap Sign in to finish it yourself.`
+        : episode.failureClass === 'automation-permission'
+          ? `${doorway} sign-in repair needs a one-time permission on this machine: allow the agent to control Google Chrome. On that machine, signed in as the Mac user the agent runs as, click Allow on the "control Google Chrome" prompt if one is showing, or turn it on in System Settings, Privacy & Security, Automation. Then open this request and tap Try repair again: ${subscriptionsLink}`
+          : `Automated sign-in paused and needs you. Open ${subscriptionsLink} to continue, or tap Sign in to finish it from your phone.`)
+    : `${doorway} subscription repair ended in ${episode.state}. Open ${subscriptionsLink} for the redacted audit, or tap Sign in to finish it from your phone.`;
 }
 
 /**
@@ -20299,11 +20333,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         const notify = telegram ? async (episode: import('../core/SubscriptionReloginStore.js').SubscriptionReloginEpisode,
           deliveryKey: string, kind: 'approval' | 'operator-only' | 'terminal' | 'phone-tap') => {
           const doorway = episode.framework === 'codex-cli' ? 'Codex' : 'Claude Code';
-          // The dashboard's Subscriptions tab, where the operator can finish from a phone. While the
-          // tunnel is configured but not up, a notice carrying this link is retried (the store's
-          // backoff) rather than sent with a localhost link the phone cannot open.
           const origin = operatorLinkOrigin();
-          const subscriptionsLink = `${origin.kind === 'pending' ? `http://localhost:${config.port}` : origin.origin}/dashboard?tab=subscriptions`;
           // A helper-reported macOS permission rides the reason token `agent-permission-<name>`.
           const permissionReason = episode.failureClass === 'automation-permission'
             ? (subscriptionReloginRuntime?.store.listEvents(episode.id, 5)
@@ -20312,23 +20342,6 @@ export async function startServer(options: StartOptions): Promise<void> {
           const permissionName = permissionReason === 'agent-permission-screen-recording' ? 'Screen Recording'
             : permissionReason === 'agent-permission-accessibility' ? 'Accessibility'
               : permissionReason === 'agent-permission-automation' ? 'Automation (control Google Chrome)' : null;
-          const summary = kind === 'approval'
-            ? `${(episode.slowRetryCount ?? 0) > 0 ? `The last ${doorway} sign-in repair didn't finish and the account is still signed out. ` : ''}A ${doorway} subscription sign-in needs repair. Open Subscriptions and tap Repair sign-in once: ${subscriptionsLink}`
-            : kind === 'phone-tap'
-              ? `${doorway} sign-in repair is waiting on your phone: tap "Yes, it's me" on the Google prompt now. The helper continues on its own after that.`
-              : kind === 'operator-only'
-                ? (episode.failureClass === 'no-healthy-seat'
-                  ? `${doorway} sign-in repair has no other healthy account on this machine to run its helper. Finish the sign-in from your phone: open ${subscriptionsLink} and tap Sign in on that account.`
-                  : episode.failureClass === 'automation-permission' && permissionName
-                    ? `${doorway} sign-in repair needs a one-time macOS permission on this machine: ${permissionName}. On that machine, click Allow if the prompt is showing, or turn it on in System Settings, Privacy & Security. Then open ${subscriptionsLink} and tap Try repair again, or tap Sign in to finish it yourself.`
-                    : episode.failureClass === 'automation-permission'
-                      ? `${doorway} sign-in repair needs a one-time permission on this machine: allow the agent to control Google Chrome. On that machine, signed in as the Mac user the agent runs as, click Allow on the "control Google Chrome" prompt if one is showing, or turn it on in System Settings, Privacy & Security, Automation. Then open Subscriptions and tap Try repair again: ${subscriptionsLink}`
-                      : `Automated sign-in paused and needs you. Open ${subscriptionsLink} to continue, or tap Sign in to finish it from your phone.`)
-                : episode.failureClass === 'resolved-elsewhere'
-                  ? `${doorway} subscription is signed in again (verified), so its open sign-in repair was closed. Nothing to do.`
-                : episode.state === 'succeeded'
-                  ? `${doorway} subscription sign-in was repaired and verified.`
-                  : `${doorway} subscription repair ended in ${episode.state}. Open ${subscriptionsLink} for the redacted audit, or tap Sign in to finish it from your phone.`;
           // attention-lifecycle-close-on-cause §3.3 — one row per account×machine condition.
           // A VERIFIED recovery (succeeded / resolved elsewhere / operator cancel) is the
           // close of that row, never a second "nothing to do" row; failed/refused terminals
@@ -20341,7 +20354,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 : `${doorway} subscription is signed in again (verified elsewhere)`);
             return;
           }
-          if (origin.kind === 'pending' && summary.includes(subscriptionsLink)) throw new PublicLinkPendingError();
+          const summary = signInRequestSummary(origin, conditionKey, doorway, episode, kind, permissionName);
           await telegram!.createAttentionItem({ id: deliveryKey.replace(/:/g, '-'), title: `${doorway} sign-in repair`,
             summary, description: summary, category: 'subscription-relogin', conditionKey,
             priority: kind === 'phone-tap' ? 'URGENT' : 'HIGH',
@@ -20504,12 +20517,14 @@ export async function startServer(options: StartOptions): Promise<void> {
               const doorway = episode.framework === 'codex-cli' ? 'Codex' : 'Claude Code';
               // A link the phone cannot open is no path to act: wait for the tunnel's public URL.
               const origin = operatorLinkOrigin();
-              if (origin.kind === 'pending') return 'deferred';
-              const link = `${origin.origin}/dashboard/console/#/capacity/accounts?s=needs`;
-              const email = subscriptionPool.get(episode.accountId)?.email ?? null;
-              const summary = approvalReminderSummary({ doorway, account: email, machine: null, waitingSinceMs: since, link });
+              const conditionKey = subscriptionReloginConditionKey(episode);
+              const summary = signInRequestSummary(origin, conditionKey, doorway, episode, {
+                account: origin.kind === 'pending' ? null : subscriptionPool.get(episode.accountId)?.email ?? null,
+                waitingSinceMs: since,
+              });
+              if (summary === 'deferred') return 'deferred';
               await tg.createAttentionItem({ id: `subscription-relogin-${episode.id}-approval-reminder`, title: `${doorway} sign-in repair is waiting for you`,
-                summary, description: summary, category: 'subscription-relogin', conditionKey: subscriptionReloginConditionKey(episode),
+                summary, description: summary, category: 'subscription-relogin', conditionKey,
                 priority: 'HIGH', sourceContext: 'assisted-subscription-relogin' });
             },
           }).start();

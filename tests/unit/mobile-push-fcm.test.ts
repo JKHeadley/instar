@@ -342,6 +342,22 @@ describe('FCM send path and answers', () => {
 });
 
 describe('approval notices to Android phones', () => {
+  it('delivers the fixed information subject to an Android phone that cannot approve', async () => {
+    const c = setup({ canApprove: () => false });
+    await c.svc.notifyInfo('unanswered-message', 'notice:unanswered');
+    expect(c.fcmSent).toHaveLength(1);
+    expect(JSON.parse(c.fcmSent[0]!.body.message.data.instar)).toEqual({
+      kind: 'notice', agentId: expect.any(String), deviceId: c.fcmId, count: 1, subject: 'unanswered-message',
+    });
+  });
+
+  it('keeps bare and unknown notices generic and gives an approval precedence', () => {
+    const notice = { kind: 'notice', count: 1 } as const;
+    expect(payloadParts('garden', 'd', notice).instar).not.toHaveProperty('subject');
+    expect(payloadParts('garden', 'd', { ...notice, infoSubject: 'constructor' as never }).instar).not.toHaveProperty('subject');
+    expect(payloadParts('garden', 'd', { ...notice, subject: 'phone-approval', infoSubject: 'unanswered-message' }).instar.subject).toBe('phone-approval');
+  });
+
   it('skip an FCM device that cannot approve, reach one that can; iPhone unchanged', async () => {
     const allowed = new Set<string>();
     const c = setup({ fcmDevices: 2, apnsDevice: true, canApprove: (id) => allowed.has(id) });

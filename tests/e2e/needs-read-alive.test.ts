@@ -94,6 +94,8 @@ describe('Needs-you read — production wiring', () => {
     await request(app).post('/needs/reminder').set('Authorization', 'Bearer e2e-token').send(change).expect(403);
     const result = await request(app).post('/needs/reminder').set(session).send(change).expect(200);
     expect((await list('later')).items).toContainEqual(expect.objectContaining({ title: row.title }));
+    const lookup = await request(app).get('/needs').query({ ref: row.linkRef }).set(session).expect(200);
+    expect(lookup.body.request).toMatchObject({ state: 'open', item: { title: row.title, linkRef: row.linkRef } });
     await request(app).post('/needs/reminder').set(session).send({ ...result.body.reminder, until: null }).expect(200);
     expect((await list('active')).items).toContainEqual(expect.objectContaining({ title: row.title }));
   });
@@ -446,6 +448,17 @@ describe('Needs-you read-only replay — production wiring (needs-you-owner-sour
 });
 
 it('opens the matching repair directly from the owner list and rechecks hands-off marks on every read', async () => {
+    const { signInRequestSummary } = await import('../../src/commands/server.js');
+    const { subscriptionReloginConditionKey } = await import('../../src/core/SubscriptionReloginAttention.js');
+    const key = subscriptionReloginConditionKey({ accountId: 'a1', machineId: 'm1' });
+    const episode = { slowRetryCount: 0, state: 'suggested', failureClass: null } as const;
+    const reminder = { account: 'garden@example.invalid', waitingSinceMs: Date.now() };
+    const pending = { kind: 'pending' } as const;
+    expect(signInRequestSummary).toBeTypeOf('function');
+    expect(() => signInRequestSummary(pending, key, 'Codex', episode, 'approval')).toThrow('public-link-pending');
+    expect(signInRequestSummary(pending, key, 'Codex', episode, reminder)).toBe('deferred');
+    expect(signInRequestSummary(pending, key, 'Codex', episode, 'phone-tap')).not.toContain('http');
+
     const { server, config, gate } = await boot(undefined, undefined, { developmentAgent: false });
     const app = server.getApp();
     const answers: Record<string, { status: number; body: unknown }> = {
@@ -468,6 +481,19 @@ it('opens the matching repair directly from the owner list and rechecks hands-of
       source: 'attention', detail: 'Open Accounts to continue.',
       action: { kind: 'href', href: '#/capacity/accounts?s=needs&account=a1&machine=m1' },
     }));
+    const origin = { kind: 'public', origin: 'https://garden.invalid' } as const;
+    for (const kind of ['approval', reminder] as const) {
+      const summary = signInRequestSummary(origin, key, 'Codex', episode, kind);
+      expect(summary).toContain('Open this request');
+      const url = summary.slice(summary.lastIndexOf(' ') + 1);
+      expect(url).toMatch(/^https:\/\/garden\.invalid\/dashboard\/console\/#\/needs\?ref=[a-f0-9]{32}$/);
+      const ref = url.split('?ref=')[1]!;
+      const lookup = await request(app).get('/needs').query({ ref }).set('Authorization', 'Bearer e2e-token')
+        .set('X-Instar-AgentId', 'needs-e2e').expect(200);
+      expect(lookup.body.request).toMatchObject({ state: 'open', item: {
+        linkRef: ref, action: { href: '#/capacity/accounts?s=needs&account=a1&machine=m1' },
+      } });
+    }
     const file = placementExclusionsPath(config.stateDir);
     const mark = { accountId: 'a1', scope: 'hands-off', source: { by: 'fixture', messageId: '42', quote: 'Leave the sample slot alone.' } };
     const write = (...entries: unknown[]) => fs.writeFileSync(file, JSON.stringify({ entries }));
