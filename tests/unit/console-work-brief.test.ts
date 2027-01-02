@@ -413,6 +413,51 @@ describe('the page', () => {
     expect(main.querySelector('.work-card').textContent).not.toContain('After you approve');
   });
 
+  const tapped = { status: 'waiting-on-person', approved: true, approvedBy: { by: { kind: 'person', name: 'Robin' }, at: '2026-01-01T12:00:00Z', id: 'tap1', source: 'tap' } };
+  it('after an approving tap the open question is the ask and the approved request moves to Details', async () => {
+    for (const need of ['Approve the garden brochure.', 'Approve the garden brochure. It has four pages.']) for (const status of ['waiting-on-person', 'held']) {
+      const { main } = await render({ ...printCard(), ...tapped, status, need });
+      const tile = main.querySelector('.work-card');
+      expect(tile.textContent).not.toContain('Approve the garden brochure');
+      expect(tile.textContent.split(question)).toHaveLength(2);
+      tile.querySelector('.work-open').click();
+      const sheet = document.querySelector('.sheet');
+      expect(sheet.querySelector('.wc-hero .wc-ask').textContent).toBe(question);
+      const details = sheet.querySelector('.wc-details');
+      expect(details.open).toBe(false);
+      expect(details.textContent).toContain('What was approved');
+      expect(details.textContent).toContain(need);
+      details.remove();
+      expect(sheet.textContent).not.toContain('Approve the garden brochure');
+      expect([...sheet.querySelectorAll('.work-answer button')].map(b => b.textContent)).toEqual(['Linen', 'Gloss']);
+    }
+  });
+
+  it('keeps a short line of the agent in Details when it says something else than the approved request', async () => {
+    const { main } = await render({ ...printCard(), ...tapped, brief: { ask: 'Two papers are in stock.' } });
+    main.querySelector('.work-open').click();
+    expect(document.querySelector('.wc-hero').textContent).not.toContain('Two papers');
+    expect(document.querySelector('.sheet .wc-details').textContent).toContain('Two papers are in stock.');
+  });
+
+  it('says a long approved request once in Details', async () => {
+    const first = `Approve the garden brochure ${'with one more picture '.repeat(14)}today.`;
+    const { main } = await render({ ...printCard(), ...tapped, brief: null, need: `${first} It has four pages.` });
+    main.querySelector('.work-open').click();
+    expect(document.querySelector('.wc-hero .wc-ask').textContent).toBe(question);
+    expect(document.querySelector('.sheet .wc-details').textContent.split('Approve the garden brochure')).toHaveLength(2);
+  });
+
+  it('keeps the request on top without an approving tap or without an open question', async () => {
+    const message = { ...tapped.approvedBy, source: 'requester-message' };
+    for (const over of [{ ...tapped, approvedBy: message }, { ...tapped, status: 'with-agent', question: null }, { status: 'needs-approval', approved: false }]) {
+      const { main } = await render({ ...printCard(), ...over });
+      main.querySelector('.work-open').click();
+      expect(document.querySelector('.wc-hero .wc-ask').textContent).toBe('Approve the garden brochure.');
+      expect(document.querySelector('.sheet').textContent).not.toContain('What was approved');
+    }
+  });
+
   it('keeps an old question off a finished tile but shows it once before the answer on opening', async () => {
     const c = { ...printCard('The brochures are printed.'), status: 'done', lane: 'done', turn: 'nobody',
       done: true, doneByAgentOwnEvidence: true, approved: true, needLine: 'Finished',

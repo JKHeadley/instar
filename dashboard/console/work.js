@@ -783,6 +783,7 @@ function openCard(card, refresh) {
   if (brief.goal) detail.push(el('div', { class: 'wc-detail-block' }, el('h4', { class: 'wc-label', text: 'Goal' }), el('p', { class: 'wc-body', text: brief.goal })));
   if (brief.chiefSaid) detail.push(el('div', { class: 'wc-detail-block' }, el('h4', { class: 'wc-label', text: 'The Chief of Staff said' }), el('blockquote', { class: 'wc-quote', text: brief.chiefSaid })));
   for (const p of brief.intro) detail.push(el('p', { class: 'wc-body', text: p }));
+  if (brief.approvedText) detail.push(el('div', { class: 'wc-detail-block' }, el('h4', { class: 'wc-label', text: 'What was approved' }), needNode(brief.approvedText)));
   const project = cardProjectLink(card);
   if (project) detail.push(detailSlot || projectDetail(project));
   const source = cardSourceLink(card);

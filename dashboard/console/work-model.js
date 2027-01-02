@@ -884,6 +884,14 @@ export function cardBrief(card) {
   const chiefSaidRaw = str(b && b.chiefSaid) || parsed.chiefSaid;
   const waitingSince = (b && str(b.waitingSince) && Number.isFinite(Date.parse(b.waitingSince)) ? b.waitingSince : null) || parsed.waitingSince;
   const body = parsed.structured || !str(c.need) ? null : String(c.need);
+  // A tap has answered the request in the need (the approval covers exactly that text), so an open question is what
+  // is asked now. The request moves to Details. A card approved by the owner's own message keeps that message on top.
+  const question = str(c.question?.text);
+  const own = str(b && b.ask);
+  const settled = c.approved === true && c.approvedBy?.source === 'tap' && (c.status === 'waiting-on-person' || c.status === 'held')
+    && body && question && !chiefOfStaffCard(c);
+  if (settled) return { ask: question, goal: str(b && b.goal), checks: briefChecks(b && b.checks) || [], chiefSaid: str(b && b.chiefSaid), waitingSince,
+    intro: own && own !== question && !unescapeMd(body).includes(own) ? [own] : [], body: null, approvedText: body, fromBrief: false };
   return {
     ask,
     goal: str(b && b.goal) || parsed.goal,
