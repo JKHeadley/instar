@@ -304,3 +304,29 @@ This amendment records a change that is already on main: #5688, commit `3129de3a
 If one of these is missing, the attempt stays, and the next round asks again. If it stays until the run bound, it ends as `unknown-attempt`, also without a failure.
 
 **What stays.** The take-back after 10 minutes of silence works as described above, with the same conditions; an `unknown` answer still counts as a failed poll for it. The check for a forgotten attempt comes before the take-back and before the main-peer-silent rule. Polls with no answer count against the peer's breaker as before.
+
+## Amendment of 1 January 2027
+
+Everything above stays as it was approved. This section replaces section C ("Late results are excluded") and the cancel in B.5.
+
+**Why.** On 1 January the preferred peer lost only its internet connection, twice. It finished a run green while nobody could reach it. That run had been taken back minutes before the peer returned, so its result was thrown away and the same change was tested again for 50 minutes.
+
+**What is new.** The take-back itself, its conditions and its ten minutes do not change, and the coordinator still tests the change itself meanwhile. But the run on the peer is no longer cancelled. The coordinator keeps the attempt's marker in memory and asks the peer for it once per poll interval, beside the ordinary round and never waiting for it:
+
+| The peer answers | What happens |
+|---|---|
+| nothing | it is asked again, at the longest until the run bound of that attempt |
+| finished, green or red | the change gets its old reservation back, and the ordinary poll imports the result |
+| still testing, and the change waits here | the change gets its old reservation back |
+| still testing, and the repeat runs here | both go on, and the first to finish counts |
+| finished with an error, or it does not know the attempt | nothing is taken; the change may be handed to that peer again |
+
+**The same checks.** A late result enters only through the ordinary poll. So every check of sender, signature, head, base, verifier, policy, lease and limits applies as always. The same record checks are made once before the repeat is stopped, so a result that would be refused never ends a good repeat.
+
+**Main.** The result counts when main is still the commit it was tested on, or when only certified releases came after it. After any other landing it is dropped, and the repeat goes on.
+
+**One result.** The repeat is stopped through the existing replacement: the entry with the old reservation is saved first, and then the child is ended. A repeat that already has its own result on disk is left alone, and the late one is not recorded. If the repeat was recorded first, the change no longer waits, and the late result is dropped.
+
+**What it does not do.** After a restart of the coordinator the attempt is forgotten, as before. A change that is held keeps its late result waiting until the hold ends. A dropped attempt that still runs on the peer is cancelled there, so it does not hold a place for nothing.
+
+**Audit lines.** `peer-attempt-resumed` (with `state` and `repeatStopped`) and `peer-late-result-dropped` (with its reason).
