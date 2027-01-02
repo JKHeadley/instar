@@ -1,0 +1,101 @@
+{
+  "ts": "2027-01-02T07:52:22.635Z",
+  "slug": "group-saved-chats-and-a-true-feature-list",
+  "headCommit": "ab73e1599ac63ac82cb8006b6cb0cd0957a0abef",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 99,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/conversations.js",
+      "src/data/feature-ladders.json",
+      "src/monitoring/MaturationLadder.ts"
+    ],
+    "addedLines": 76,
+    "deletedLines": 23
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8526a86df2ad96492be346a04d3dba507da3ebe48519c8df51e2bd91bbc4c14b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The page asks once when it is drawn, and the list is read when somebody reads it."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two corrections of what is shown. One adds a way from the start page to chats the browser already holds, behind the same check as before. One corrects entries of a list. Nobody gets a message, no right is given and no setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T07-51-53-734Z-group-saved-chats-and-a-true-feature-list-26f1a403.json",
+      "hash": "1563d08b860c3050256bd132bde2f1d058ab2475",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-saved-chats-and-a-true-feature-list.md",
+      "hash": "4b9f6609895d3810bbec31e27bc8b2751b1ed5a9",
+      "stagedHash": "4b9f6609895d3810bbec31e27bc8b2751b1ed5a9"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 173
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 584
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 773
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/conversations.js",
+        "added": 59,
+        "deleted": 8,
+        "baseBlob": "d9cdbf0571467b4cb207656e6e7879f534b0624c",
+        "stagedBlob": "006cf54b45ca8cb0aed0eafa3780fb4d1d9d7e64"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 15,
+        "deleted": 15,
+        "baseBlob": "6fc071951491e05dd553be1bda73ae50ac044e3e",
+        "stagedBlob": "d182bb761356e30cab5a9c1814ad22419b9d9359"
+      },
+      {
+        "path": "src/monitoring/MaturationLadder.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "ef10b263b52796639154faf8efe199a45a209f8e",
+        "stagedBlob": "4f4e2c0dabf96ef8c16a295bb634d3712954ebca"
+      }
+    ]
+  }
+}

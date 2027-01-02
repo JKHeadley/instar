@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-saved-chats-and-a-true-feature-list",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T07:51:53.734Z",
+  "artifactPath": "upgrades/side-effects/group-saved-chats-and-a-true-feature-list.md",
+  "artifactSha256": "f1a78cd3328d28c8f90e9686d8128d77aa3f745208b4b4bdd145deb25e977398",
+  "coveredFiles": [
+    "dashboard/console/conversations.js",
+    "src/data/feature-ladders.json",
+    "src/monitoring/MaturationLadder.ts",
+    "tests/unit/MaturationLadder.test.ts",
+    "tests/unit/console-conversations-dom.test.ts",
+    "tests/unit/machine-maintenance-fleet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections of what is shown. One adds a way from the start page to chats the browser already holds, behind the same check as before. One corrects entries of a list. Nobody gets a message, no right is given and no setting is added.",
+  "eli16Path": "upgrades/side-effects/saved-chats-and-a-true-feature-list.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-saved-chats-and-a-true-feature-list.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8526a86df2ad96492be346a04d3dba507da3ebe48519c8df51e2bd91bbc4c14b",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2027-01-02T07:51:54.354Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The page asks once when it is drawn, and the list is read when somebody reads it."
+  }
+}
