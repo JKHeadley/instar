@@ -17,7 +17,8 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildS10Runtime, type S10Runtime } from '../../src/server/projectMomentumS10Runtime.js';
+import { SessionInjectionLock, S10_LIMITS } from '../../src/core/MomentumDeliveryReservation.js';
+import { buildS10Runtime, type S10Runtime, type S10RuntimeDeps } from '../../src/server/projectMomentumS10Runtime.js';
 import { buildCaptureRuntime, captureSourceReadings } from '../../src/server/projectMomentumCaptureRuntime.js';
 import { clampS10Config } from '../../src/core/MomentumContinuation.js';
 import { replicatedMode } from '../../src/core/MomentumS10.js';
@@ -80,6 +81,7 @@ const codexTurn = (turnId: string, text: string, openAt: number, endAt: number) 
   + codexEv('event_msg', { type: 'task_complete', turn_id: turnId, last_agent_message: 'done' }, endAt);
 
 interface World {
+  session: { id: string; tmuxSession: string };
   dir: string; u: ReturnType<typeof memoryUnion>; s10: S10Runtime; cap: ReturnType<typeof buildCaptureRuntime>;
   stop: (payload: Record<string, unknown>) => void; transcript: string; rollout: string;
   typed: Array<{ tmux: string; text: string }>; frames: string[]; cos: CosJournal;
@@ -88,7 +90,7 @@ interface World {
 }
 const worlds: World[] = [];
 
-function world(o: { gate?: boolean; rolloutLookup?: boolean } = {}): World {
+function world(o: { gate?: boolean; rolloutLookup?: boolean; guard?: Partial<S10RuntimeDeps> } = {}): World {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'pm-s10-capture-'));
   const stateDir = path.join(dir, '.instar');
   const configHome = path.join(dir, 'claude-home');
@@ -143,6 +145,7 @@ function world(o: { gate?: boolean; rolloutLookup?: boolean } = {}): World {
     },
     config: () => clampS10Config({ chainSkewSeconds: 5 }),
     queuePending: (k) => (qp ? qp(k) : true),
+    ...o.guard,
   });
   let stopCb: ((p: Record<string, unknown>) => void) | null = null;
   const cap = buildCaptureRuntime({
@@ -183,7 +186,7 @@ function world(o: { gate?: boolean; rolloutLookup?: boolean } = {}): World {
   };
   const protocol = new ChiefOfStaffActionProtocol(deps);
   const w: World = {
-    dir, u, s10, cap, transcript, rollout, typed, frames, cos, fp, evAt,
+    session: sessions[0]!, dir, u, s10, cap, transcript, rollout, typed, frames, cos, fp, evAt,
     stop: (p) => { expect(stopCb).not.toBeNull(); stopCb!(p); },
     claim: (text, typed = {}) => protocol.claim({ conversationKey: KEY_X, action: 'restart-inject', payload: { text, ...typed } }) as Promise<{ outcome: string; reason?: string }>,
   };
@@ -200,6 +203,121 @@ const stopPayload = (w: World) => ({ instar_session: 'echo-c', instar_session_id
 const queueLines = (w: World) => fs.readFileSync(path.join(w.dir, '.instar', 'project-momentum', 'turn-ends', 'turn-ends.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
 const ofType = (w: World, type: string, key: string) => w.u.entries.map((e, i) => ({ i, d: e.data })).filter((x) => x.d.recordType === type && x.d.conversationKey === key);
 const bodyOf = (d: Record<string, unknown>) => d.body as Record<string, unknown>;
+
+describe('a held delivery without transcript capture', () => {
+  async function fixture(exact = false, queueOff = false) {
+    const state = { work: 'idle' as 'working' | 'idle' | 'indeterminate' | 'unreadable', onCheck: () => {} };
+    const restart = vi.fn(async () => ({ ok: true }));
+    const enqueue = vi.fn(() => true);
+    const press = vi.fn(() => true);
+    let pane = '❯ ';
+    const w = world({ guard: {
+      sessionWorkState: async () => {
+        state.onCheck();
+        if (state.work === 'unreadable') throw new Error('work state unavailable');
+        return state.work;
+      },
+      capturePane: () => pane, capturePaneAnsi: () => pane, sendKey: press,
+      requeue: () => queueOff ? null : enqueue, respawn: restart,
+    } });
+    const { session, s10: rt } = w;
+    const l = rt.ledger;
+    l.setMode(KEY_C, 's10');
+    await rt.cosInject({ conversationKey: KEY_C, tmux: session.tmuxSession, idempotencyKey: W, text: 'Inspect a fixture' });
+    expect(l.held(KEY_C)?.state).toBe('delivered');
+    if (exact) pane += w.typed[0]!.text;
+    rt.sendLog.observe({ target: session.tmuxSession, text: 'A sample note', at: Date.now(),
+      tag: { source: 'unreserved', kind: 'inbound', messageId: 'note' } });
+    for (let i = 1; i < S10_LIMITS.captureUnavailableSpacings; i++) await rt.guardPass();
+    expect(l.held(KEY_C)?.reads.at(-1)).toMatchObject({ obs: exact ? 'present' : 'cleared', exact });
+    const restore = () => {
+      const p = stopPayload(w);
+      rt.claudeStop(KEY_C, p.instar_session, p, Date.now())!.commit();
+    };
+    const untouched = () => {
+      expect(ofType(w, 'cos-request', KEY_C)).toHaveLength(0);
+      expect(l.held(KEY_C)?.heldUnresolved).toBeNull();
+      expect(l.held(KEY_C)?.repair).toBeUndefined();
+      expect(l.pendingRequeue(KEY_C)).toBeNull();
+      expect(press).not.toHaveBeenCalled();
+      expect(enqueue).not.toHaveBeenCalled();
+      expect(restart).not.toHaveBeenCalled();
+    };
+    return { state, session, rt, l, restore, untouched, press, restart, enqueue };
+  }
+
+  for (const work of ['working', 'indeterminate', 'unreadable'] as const) {
+    it(`waits through repeated ${work} readings and recovers once idle`, async () => {
+      const f = await fixture();
+      f.state.work = work;
+      for (let i = 0; i < 3; i++) { await f.rt.guardPass(); f.untouched(); }
+      f.state.work = 'idle';
+      await f.rt.guardPass();
+      expect(f.restart).toHaveBeenCalledTimes(1);
+      expect(f.enqueue).toHaveBeenCalledTimes(1);
+      expect(f.l.snapshot(KEY_C).current?.repair?.respawnAttempts).toBe(1);
+      expect(f.l.outcomeOf(W)).toBe('outcome-unknown');
+    });
+  }
+
+  it('resets the missing capture count when the transcript returns during work', async () => {
+    const f = await fixture();
+    f.state.work = 'working';
+    await f.rt.guardPass();
+    expect(f.l.held(KEY_C)?.captureUnavailable).toBe(S10_LIMITS.captureUnavailableSpacings);
+    f.restore();
+    await f.rt.guardPass();
+    expect(f.l.held(KEY_C)?.captureUnavailable).toBe(0);
+    f.untouched();
+  });
+
+  for (const [action, change] of [
+    ['queue-off report', 'work resumes'], ['queue-off report', 'capture returns'],
+    ['clear', 'work resumes'], ['restart', 'work resumes'],
+    ['clear', 'capture returns'], ['restart', 'capture returns'],
+    ['restart', 'the session changes'], ['restart', 'the delivery changes'],
+  ] as const) {
+    it(`skips the request and ${action} when ${change} during the locked read`, async () => {
+      const f = await fixture(action === 'clear', action === 'queue-off report');
+      const lock = vi.spyOn(SessionInjectionLock.prototype, 'run');
+      let locked = false;
+      let reads = 0;
+      f.state.onCheck = () => {
+        if (++reads !== 2) return;
+        const active = lock.mock.contexts[0] as SessionInjectionLock | undefined;
+        locked = active?.held(f.session.tmuxSession) === true;
+        if (change === 'work resumes') f.state.work = 'working';
+        if (change === 'capture returns') f.restore();
+        if (change === 'the session changes') f.session.id = 'replacement';
+        if (change === 'the delivery changes') {
+          f.l.consume(KEY_C, [W]);
+          f.l.reserve({ bindingKey: KEY_C, deliveryId: 'other', source: 'cos' });
+        }
+      };
+      await f.rt.guardPass();
+      f.untouched();
+      expect(locked).toBe(true);
+      if (change === 'the delivery changes') expect(f.l.held(KEY_C)?.deliveryId).toBe('other');
+      if (change === 'work resumes' && action === 'queue-off report') {
+        f.state.work = 'idle';
+        await f.rt.guardPass();
+        expect(f.l.held(KEY_C)?.heldUnresolved?.subCause).toBe('queue-off');
+        expect(f.restart).not.toHaveBeenCalled();
+      }
+      if (change === 'work resumes' && action === 'clear') {
+        f.state.work = 'idle';
+        await f.rt.guardPass();
+        expect(f.press).toHaveBeenCalled();
+        expect(f.restart).not.toHaveBeenCalled();
+      }
+      if (change === 'capture returns') {
+        await f.rt.guardPass();
+        expect(f.l.held(KEY_C)?.captureUnavailable).toBe(0);
+        f.untouched();
+      }
+    });
+  }
+});
 
 describe('S10 capture: receipts, reservations and the chain (Claude Stop path and Codex poll)', () => {
   it('two unidentified stops around a real turn open separate episodes', async () => {

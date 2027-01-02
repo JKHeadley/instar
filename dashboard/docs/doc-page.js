@@ -708,7 +708,7 @@ function render() {
     ]));
   }
   if (!IN_APP && page.me && page.me.canComment && canWrite() && page.version && page.version.latest) {
-    children.push(el('p', { cls: 'hint', text: isWide() ? 'Select text to comment. Press C with a selection to open the comment box.' : 'Select text to comment.' }));
+    children.push(el('p', { cls: 'hint', text: isWide() ? 'Select text to comment or copy. Press C with a selection to open the comment box.' : 'Select text to comment or copy.' }));
   }
   children.push(el('div', { cls: 'layout' }, [article, threads]));
   const computer = renderComputerFooter();
@@ -1286,7 +1286,7 @@ async function sendComments(btn) {
   }
 }
 
-// ── selection, the Comment pill and the composer ───────────────────────────────────────────────
+// ── selection, the selection menu and the composer ───────────────────────────────────────────────
 
 /** A DOM boundary → projection offset, through the text-node map. */
 function boundaryOffset(node, offset) {
@@ -1309,12 +1309,18 @@ function boundaryOffset(node, offset) {
   return textStart.get(last) + last.data.length;
 }
 
-function currentSelection() {
+function selectedRange() {
   const sel = window.getSelection();
   const article = document.getElementById('doc-body');
   if (!sel || !article || sel.rangeCount === 0 || sel.isCollapsed) return null;
   const range = sel.getRangeAt(0);
   if (!article.contains(range.commonAncestorContainer)) return null;
+  return range;
+}
+
+function currentSelection() {
+  const range = selectedRange();
+  if (!range) return null;
   const a = boundaryOffset(range.startContainer, range.startOffset);
   const b = boundaryOffset(range.endContainer, range.endOffset);
   const norm = M.normalizeSelection(a, b, state.projection);
@@ -1328,11 +1334,34 @@ function onSelectionChange() {
   selTimer = setTimeout(() => {
     if (state.sheet) return;
     const page = state.page;
-    const s = page ? currentSelection() : null;
+    const s = page && mayComment() ? currentSelection() : null;
     state.selection = s;
-    if (!s || !page.version || !page.version.latest || !page.me || !page.me.canComment) { hidePill(); return; }
-    if (canWrite()) showPill(s);
+    const comment = Boolean(s);
+    const range = page && !IN_APP && selectedRange();
+    if (!comment && !range) { hidePill(); return; }
+    showPill(s || { rect: range.getBoundingClientRect() }, comment);
   }, 200);
+}
+
+function mayComment() {
+  return state.page?.version?.latest && state.page.me?.canComment && canWrite();
+}
+
+async function copySelection() {
+  if (!selectedRange()) return;
+  // Native selection text preserves boundary spaces and the browser's paragraph breaks.
+  const control = copyButton;
+  let result;
+  try {
+    await navigator.clipboard.writeText(window.getSelection().toString());
+    result = 'Copied';
+  } catch {
+    result = 'Copy failed';
+  }
+  if (control !== copyButton || menu.hidden) return;
+  control.textContent = result;
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => { control.textContent = 'Copy'; }, 2000);
 }
 
 /** The Comment button: the page's own box in a browser, the app's sheet in the app. */
@@ -1344,28 +1373,39 @@ function commentOnSelection() {
   try { bridge.postMessage({ type: 'selection', docId: DOC_ID, start: s.start, end: s.end }); } catch { notice('The app did not answer. Open the document again.'); }
 }
 
-let pill = null;
-function showPill(s) {
-  if (!pill) {
-    pill = button('Comment', commentOnSelection, 'pill', { 'aria-label': IN_APP ? 'Comment on the selected text' : 'Comment on the selected text (C)' });
-    pill.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the selection
-    document.body.appendChild(pill);
+let menu = null;
+let copyButton = null;
+let copyTimer = 0;
+function showPill(s, comment) {
+  if (!menu) {
+    menu = el('div', { cls: 'selection-menu', attrs: { role: 'group', 'aria-label': 'Selected text' } });
+    menu.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the selection
+    document.body.appendChild(menu);
   }
-  pill.hidden = false;
+  menu.replaceChildren();
+  if (comment) menu.appendChild(button('Comment', commentOnSelection, 'pill', { 'aria-label': IN_APP ? 'Comment on the selected text' : 'Comment on the selected text (C)' }));
+  if (!IN_APP) {
+    copyButton = button('Copy', copySelection, 'copy-selection', { 'aria-live': 'polite' });
+    menu.appendChild(copyButton);
+  }
+  menu.hidden = false;
   const coarse = window.matchMedia('(pointer: coarse)').matches;
-  const w = pill.offsetWidth || 96; const h = pill.offsetHeight || 40;
+  const w = menu.offsetWidth || 96; const h = menu.offsetHeight || 40;
   // Above the selection, clear of the system copy menu (which sits right above it on touch).
   const above = s.rect.top - h - (coarse ? 64 : 10);
   const top = above >= 8 ? above : Math.min(window.innerHeight - h - 8, s.rect.bottom + (coarse ? 40 : 10));
   const left = Math.max(8, Math.min(window.innerWidth - w - 8, s.rect.left + s.rect.width / 2 - w / 2));
-  pill.style.top = `${Math.round(top)}px`;
-  pill.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+  menu.style.left = `${Math.round(left)}px`;
 }
-function hidePill() { if (pill) pill.hidden = true; }
+function hidePill() {
+  if (menu) { menu.hidden = true; menu.replaceChildren(); }
+  copyButton = null;
+}
 
 function openComposer(s) {
   const page = state.page;
-  if (!s || IN_APP || !canWrite() || !page.version || !page.version.latest) return;
+  if (!s || IN_APP || !mayComment()) return;
   hidePill();
   const quote = state.projection.slice(s.start, s.end);
   const key = M.draftKey(DOC_ID, 'comment', s.start, s.end);
@@ -1445,7 +1485,7 @@ function installGlobalHandlers() {
     if (e.key === 'Escape') { if (state.sheet) closeSheet(true); else hidePill(); return; }
     if (!typing && !state.sheet && (e.key === 'c' || e.key === 'C') && !e.metaKey && !e.ctrlKey && !e.altKey) {
       const s = currentSelection();
-      if (s && !IN_APP && canWrite()) { e.preventDefault(); openComposer(s); }
+      if (s && !IN_APP && mayComment()) { e.preventDefault(); openComposer(s); }
     }
   });
   main.addEventListener('click', (e) => {

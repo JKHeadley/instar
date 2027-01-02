@@ -1,0 +1,117 @@
+{
+  "ts": "2027-01-02T13:00:42.173Z",
+  "slug": "group-copy-lost-letters-and-busy-sessions",
+  "headCommit": "bfe141cf033e03c1f98be4a18fd5ac589b5a44a5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 223,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/docs/doc-page.css",
+      "dashboard/docs/doc-page.js",
+      "src/core/MomentumDeliveryReservation.ts",
+      "src/messaging/recipientTranscriptRead.ts",
+      "src/server/projectMomentumS10Runtime.ts"
+    ],
+    "addedLines": 147,
+    "deletedLines": 76
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1ac672efb01b1286a930612fd8d5d688d0ab5edde4759bfeaf06fea97ca132c9",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The button acts on a tap, and the two checks run where they ran before; one of them can now also wait."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small corrections. One adds a button beside selected text. One reads a conversation file more exactly before a letter counts as arrived. One lets a repair for stuck sessions wait while a session works. Nobody gets a message, no right is given and no setting is added.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T13-00-14-331Z-group-copy-lost-letters-and-busy-sessions-708ea2f9.json",
+      "hash": "5c1e16dd296eb8867e6b8ea30fdccfa12d66d0df",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-copy-lost-letters-and-busy-sessions.md",
+      "hash": "07e7e93c2d9e5acfbbf797fb293c02e5df33993e",
+      "stagedHash": "07e7e93c2d9e5acfbbf797fb293c02e5df33993e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 98
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 943
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1075
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/docs/doc-page.css",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "ce20e1332256ca0efdd0b6b631d0b5b50065f713",
+        "stagedBlob": "0b077e508558be01807606a312b24b4cc5c1e299"
+      },
+      {
+        "path": "dashboard/docs/doc-page.js",
+        "added": 59,
+        "deleted": 19,
+        "baseBlob": "db7ae7deba8fd73dc6fd0b19a592fc88d6d4cf9f",
+        "stagedBlob": "16d53782bafab60e02e9efbc4d1eae4260fa305a"
+      },
+      {
+        "path": "src/core/MomentumDeliveryReservation.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "c3ea29b64b321b7b88a8748c4e70b2022ae490ac",
+        "stagedBlob": "afd89da583d15178ef55de59930d4e2f9ada842c"
+      },
+      {
+        "path": "src/messaging/recipientTranscriptRead.ts",
+        "added": 10,
+        "deleted": 5,
+        "baseBlob": "51b04c3a9ef4d7c1e3d7359eb36f0d8bf52f9a64",
+        "stagedBlob": "0a7047eaf3a02d08bdef598c57f703e03e1c3747"
+      },
+      {
+        "path": "src/server/projectMomentumS10Runtime.ts",
+        "added": 65,
+        "deleted": 47,
+        "baseBlob": "290dc25a04b32281dc00f2cc100f9b438497ecdc",
+        "stagedBlob": "6e9b4ee3d39a9b5cd631e8b896840681d413691c"
+      }
+    ]
+  }
+}

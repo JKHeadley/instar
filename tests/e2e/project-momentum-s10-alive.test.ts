@@ -27,6 +27,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { s10EpisodeKey } from '../../src/core/MomentumWakeReceipt.js';
 import { buildCaptureRuntime } from '../../src/server/projectMomentumCaptureRuntime.js';
+import { S10_LIMITS } from '../../src/core/MomentumDeliveryReservation.js';
 import { buildS10Runtime, type S10Runtime } from '../../src/server/projectMomentumS10Runtime.js';
 import { buildS10ServerHandles } from '../../src/server/projectMomentumS10Wiring.js';
 import { getProjectMomentumS10, setProjectMomentumS10 } from '../../src/server/projectMomentumS10Handle.js';
@@ -54,7 +55,7 @@ afterEach(async () => {
   setProjectMomentumS10(null);
 });
 
-function boot(enabled: boolean) {
+function boot(enabled: boolean, workState: 'idle' | 'working' = 'idle') {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'momentum-s10-e2e-'));
   cleanups.push(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/project-momentum-s10-alive.test.ts' }));
   const stateDir = path.join(dir, '.instar');
@@ -81,7 +82,7 @@ function boot(enabled: boolean) {
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
   sessionManager.listRunningSessions = () => sessions;
-  sessionManager.checkSessionWorkState = async () => 'idle';
+  sessionManager.checkSessionWorkState = async () => workState;
   sessionManager.captureOutput = () => pane.text;
   sessionManager.captureCodexComposerFrame = () => null;
   sessionManager.sendKey = (_t: string, k: string) => { keys.push(k); return true; };
@@ -154,6 +155,21 @@ function boot(enabled: boolean) {
 const claudeUser = (promptId: string, text: string, at: number) => JSON.stringify({ type: 'user', sessionId: SID, promptId, timestamp: iso(at), message: { role: 'user', content: text } }) + '\n';
 
 describe('Project Momentum S10 — production wiring', () => {
+  it('keeps a working delivery out of repair on the project route while the queue is off', async () => {
+    const b = boot(true, 'working');
+    const rt = b.s10!;
+    rt.ledger.setMode(KEY, 's10');
+    b.pane.text = '❯ ';
+    await rt.cosInject({ conversationKey: KEY, tmux: TMUX, idempotencyKey: 'fixture-work', text: 'Inspect the sample' });
+    expect(rt.ledger.held(KEY)?.state).toBe('delivered');
+    for (let i = 0; i <= S10_LIMITS.captureUnavailableSpacings; i++) await rt.guardPass();
+    const view = await request(b.app).get(`/work/projects/${KEY}/momentum`).set(auth);
+    expect(view.status).toBe(200);
+    expect(view.body.continuation.held).toMatchObject({ state: 'delivered', heldUnresolved: null });
+    expect(b.entries.filter(e => e.data.recordType === 'cos-request')).toHaveLength(0);
+    expect(b.keys).toEqual([]);
+  });
+
   it('a Stop without a prompt opens the episode for the queued event', async () => {
     const b = boot(true);
     b.stop();

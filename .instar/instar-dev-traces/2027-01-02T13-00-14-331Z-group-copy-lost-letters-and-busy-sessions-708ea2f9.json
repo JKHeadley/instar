@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-copy-lost-letters-and-busy-sessions",
+  "sessionId": "4c0578b2-1409-4da4-9cc0-3ec30b755cf4",
+  "timestamp": "2027-01-02T13:00:14.331Z",
+  "artifactPath": "upgrades/side-effects/group-copy-lost-letters-and-busy-sessions.md",
+  "artifactSha256": "e9e89e55612da41b78b5463097812f9c8d4c150e6c060de33fe0a2b39bf7e4e1",
+  "coveredFiles": [
+    "dashboard/docs/doc-page.css",
+    "dashboard/docs/doc-page.js",
+    "src/core/MomentumDeliveryReservation.ts",
+    "src/messaging/recipientTranscriptRead.ts",
+    "src/server/projectMomentumS10Runtime.ts",
+    "tests/e2e/project-momentum-s10-alive.test.ts",
+    "tests/integration/project-momentum-s10-capture.test.ts",
+    "tests/unit/MomentumDeliveryReservation.test.ts",
+    "tests/unit/delivered-means-read.test.ts",
+    "tests/unit/doc-page-full-screen.test.ts",
+    "tests/unit/momentum-s10-requeue-crash.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three small corrections. One adds a button beside selected text. One reads a conversation file more exactly before a letter counts as arrived. One lets a repair for stuck sessions wait while a session works. Nobody gets a message, no right is given and no setting is added.",
+  "eli16Path": "upgrades/side-effects/copy-lost-letters-and-busy-sessions.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-copy-lost-letters-and-busy-sessions.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1ac672efb01b1286a930612fd8d5d688d0ab5edde4759bfeaf06fea97ca132c9",
+    "excludedPaths": [],
+    "withheldPathCount": 9,
+    "checkedAt": "2027-01-02T13:00:15.512Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The button acts on a tap, and the two checks run where they ran before; one of them can now also wait."
+  }
+}
