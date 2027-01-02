@@ -133,6 +133,10 @@ export function sessionBuildContextKeyFor(machineId: string | null | undefined):
   return `session-build-context-${id}`;
 }
 
+export function waitingRestartKey(machineId: string): string {
+  return `waiting-restarts-${jailMachineIdForKey(machineId)}`;
+}
+
 /**
  * Machine-local stores written DIRECTLY (atomic temp + rename), outside
  * `StateManager.guardWrite` and outside any mutating HTTP route — so they have
@@ -322,6 +326,17 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
       onSharedGitSyncedPath: true,
       fileLevel: 'per-machine-path',
       note: 'machine id embedded in the kv key — single writer per file; peers’ copies ride git-sync inertly',
+    },
+  });
+  if (opts.machineId) reg.add({
+    kind: 'kv',
+    key: waitingRestartKey(opts.machineId),
+    domain: 'machine-local',
+    story: {
+      logical: 'per-machine-path',
+      onSharedGitSyncedPath: true,
+      fileLevel: 'per-machine-path',
+      note: 'Only the machine that received the direct restart reads or writes its pending requests.',
     },
   });
   // ── Route seam, wave 1: the P2-6 family (§3.5) ─────────────────────────
