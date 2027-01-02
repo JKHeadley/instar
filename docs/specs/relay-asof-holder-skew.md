@@ -33,7 +33,7 @@ The original arithmetic proposal added ten minutes to holder acceptance. The ind
 
 ### Signed generation before creation
 
-With the sender-only live flag `multiMachine.messageSessionGeneration.enabled` true, before assigning `message.createdAt`, a named same-agent cross-machine send asks the intended peer's canonical registry addresses `POST /api/messages/session-generation {target}`. Existing machine-auth middleware verifies the signature and consumes nonce/sequence state. The endpoint additionally calls the canonical `isMachineActive` predicate so a merged registry with `status: active` and `revokedAt` still rejects that revoked caller. No Bearer token or new key is involved.
+Unless the sender-only live flag `multiMachine.messageSessionGeneration.enabled` is `false`, before assigning `message.createdAt`, a named same-agent cross-machine send asks the intended peer's canonical registry addresses `POST /api/messages/session-generation {target}`. Existing machine-auth middleware verifies the signature and consumes nonce/sequence state. The endpoint additionally calls the canonical `isMachineActive` predicate so a merged registry with `status: active` and `revokedAt` still rejects that revoked caller. No Bearer token or new key is involved.
 
 The receiver resolves a unique running holder using its actual session records and standing-down exclusions, without a cross-clock cutoff. It returns `observation: {target, sessionId: string | null, observedAt: number}`, plus an existing signed relay ACK bound to its own machine and the request nonce. Its signed `messageId` is `session-generation-v1:` plus SHA-256 of the JSON array `[target, sessionId, observedAt]`. This digest is deliberate: `signRelayAnswer` signs only its named fields and would not cover arbitrary extra properties. The digest binds every observation field and separates this proof from ordinary message ACKs.
 
@@ -63,11 +63,11 @@ Missing pre-send proof cannot be invented after creation, and a replacement is n
 
 Each refusal appends one bounded JSONL audit row with message id, target, reason, reference time, holder start, origin machine, attempt and outcome. An awaited serialized asynchronous writer rotates it at 5 MiB with one retained predecessor; directory initialization is cached and write-error warnings are coalesced until recovery. It never blocks the event loop with synchronous audit IO and is never read to grant delivery. Counts describe retained observations, not an all-time census. Count distinct message ids for incidents and rows for attempts.
 
-The existing automatically installed awareness entry explains generation binding, waiting and notices to new and existing agents. The endpoint is same-agent machine plumbing under the existing messaging surface. The sender flag is absent/off on both new and existing configurations, so no installed-file migration is needed. The normal feature ladder, pool capability status, coherence-exclusion registry and automatically installed awareness entry record the rollout and its live getter.
+The existing automatically installed awareness entry explains generation binding, waiting and notices to new and existing agents. The endpoint is same-agent machine plumbing under the existing messaging surface. The sender flag is on for new agents, added as on during an update, and treated as on when absent. An explicit `false` stays off. The normal feature ladder, pool capability status, coherence-exclusion registry and automatically installed awareness entry record the rollout and its live getter.
 
 ## Compatibility and rollback
 
-- Updated receiver code is always ready to answer preflight and verify signed generation bindings. Sender binding ships off everywhere, including the development agent; root enables a sender only after receiving peer support is proved.
+- Updated receiver code is always ready to answer preflight and verify signed generation bindings. Sender binding is on by default. A paired computer without the signed endpoint receives no named messages from an updated sender until it updates or the sender sets the flag to `false`; such a send fails at once and says so.
 - An enabled new sender that reaches an old receiver obtains no proof and records an explicit origin failure without transmitting the payload. With the sender flag off, previous delivery works unchanged. This is a staged rollout, not mixed-version generation compatibility.
 - An old sender has no generation fields. A new receiver retains its old `arrival − age − 2W` reference. This is an explicit mixed-version limitation, not proof of bounded transit.
 - On receiver downgrade, unresolved waits remain `received`; old code does not inject them and its normal TTL sweep eventually issues the failure. Pinned `queued` envelopes retain their original id check. The old-code behavior is exercised as a separate rollback proof.
@@ -111,7 +111,7 @@ Tier 2: the new published machine-auth endpoint and durable uncertain-injection/
 5. Store unresolved and uncertain work at `received` to prevent old versions from injecting it by name on downgrade.
 6. Reuse the ten-attempt ceiling, 30-second base and derived five-minute work window; apply growing backoff and durable ownership/budget to recipient retries.
 7. Treat physical send failures as uncertain terminal outcomes, preserving evidence and attempting one logical outcome notice through the best-effort notifier.
-8. Ship the sender flag off; verify peer support before coordinated enablement, and roll back live by switching off new bound sends.
+8. The sender flag first shipped off and is now on by default; an explicit `false` stays off, and setting it rolls back live by switching off new bound sends.
 
 ## Evidence at decision boundaries
 
@@ -134,10 +134,10 @@ The preflight inherits the five-second peer session-read resource budget, includ
 ## Maturation plan
 
 - **ladder:** multiMachine.messageSessionGeneration
-- **dark-window:** sender switch is absent/off everywhere. The signed endpoint and receiver checks are always available. This avoids breaking delivery while the pool updates asynchronously.
+- **dark-window:** ended; the sender switch is now on by default. The signed endpoint and receiver checks are always available. While the pool updates asynchronously, a computer without the endpoint gets no named messages from an updated sender.
 - **test-agent-live:** isolated real-session operator drill is required before the repair owner enables development senders. Automated unit, authenticated HTTP integration and actual AgentServer lifecycle proofs are preflight evidence, not a completed physical-tmux live rung.
 - **dev-agent-live:** pool repair owner verifies every intended receiving peer's signed endpoint, enables the designated development-agent sender live, exercises a young holder and a replaced holder, and observes one day with at least three delivered-bound samples and passing development harm metrics before broadening. Deliberate uncertainty/crash drills run in isolated test-agent logs. Development-canary errors remain harm; no silent relabeling or exclusion is implemented.
-- **fleet:** recurring model review and independently agreed fleet-default change remain required. Owner-driven enablement after seven days and at least ten representative bound deliveries; registered metrics can hold or mark harmed when thresholds fail, but cannot switch the sender automatically; owner review remains required. Every intended receiver must already support the signed endpoint.
+- **fleet:** on by default. Registered metrics can hold or mark harmed when thresholds fail, but cannot switch the sender automatically; owner review remains required. Every intended receiver must already support the signed endpoint.
 - **graduation criterion:** peer support proved, live drills match exact generation and no retype on uncertain outcome, and the owner approves the measurements. Rollback is immediate sender flag off; pending bound messages remain fenced.
 - **evidence:** actual bound delivery emits `generation-delivered`, a prevented replacement emits `generation-changed`, unavailable proof emits `proof-unavailable`, and physical uncertainty emits `delivery-outcome-unknown` to the normal feature evidence log. The full recipient/pin remains on the envelope for investigation.
 
