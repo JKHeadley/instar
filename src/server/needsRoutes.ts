@@ -196,6 +196,7 @@ export interface NeedsAnswer {
 export type NeedsReadOrigin = 'needs' | 'mobile-needs';
 
 export interface NeedsDeps {
+  placementRead?: () => Pick<import('../core/accountPlacementExclusions.js').PlacementGateState, 'state' | 'handsOff'>;
   inboxOwner?: (req: Request) => boolean;
   inboxMarkers?: import('../core/ConversationReadMarkers.js').ConversationReadMarkerStore | null;
   /** GET one of this server's own routes with its own token. */
@@ -412,7 +413,7 @@ export interface NeedsComposer {
 }
 
 type Composed = Omit<NeedsAnswer, 'viewer'>;
-type ComposerDeps = Pick<NeedsDeps, 'read' | 'consoleDir' | 'agentName' | 'machineId' | 'now' | 'ownerCardCandidate' | 'pendingActionApprovals'> & {
+type ComposerDeps = Pick<NeedsDeps, 'placementRead' | 'read' | 'consoleDir' | 'agentName' | 'machineId' | 'now' | 'ownerCardCandidate' | 'pendingActionApprovals'> & {
   repairs?: RepairMemory;
   /** The replay's observer (§9): every verdict the gate reaches, with the row it read. Never set on the live composer. */
   onVerdict?: (v: { mode: 'filtered' | 'strict'; source: string; id: string; row: Rec; floor: boolean; result: OwnerNeedsSourceResult | 'provider-failed' }) => void;
@@ -431,7 +432,8 @@ const AGENT_WORK_FLAG_SOURCES = new Set(['workBoard', 'repos', 'context', 'healt
 /** The floor alone, for a grace copy: the row's own stored flag is a known negative, so it needs no fresh read. */
 // A card the board marks with-person is never agent work, whatever else the row says (needs-you-with-person-never-hidden).
 const flaggedAgentWork = (source: string, row: Rec): boolean => AGENT_WORK_FLAG_SOURCES.has(source) && row.ownerAction === false && !isWithPersonBoardRow(row);
-// Only machine ids and times survive an owner read. A replay gets a private snapshot.
+// Automatic repair evidence stores machine ids or account-and-machine condition keys
+// with confirmation times. Hands-off entries never enter this map. Replay gets a private snapshot.
 type RepairMemory = { started: number; applied: number; removed: number; automatic: Map<string, number>; file?: string; dirty?: boolean };
 const repairMemory = (): RepairMemory => ({ started: 0, applied: 0, removed: 0, automatic: new Map() });
 const REPAIR_GRACE_MS = 30 * 60_000;
@@ -459,6 +461,12 @@ const repairOrigins = (items: Rec[]): unknown[] => items.flatMap(i =>
     const target = REPAIR_TARGET.exec(String(i.conditionKey ?? ''));
     return !target ? id : target[2] === id ? i.conditionKey : null;
   }));
+
+function currentHandsOff(deps: ComposerDeps): ReadonlySet<string> {
+  const read = deps.ownerCardCandidate && deps.placementRead?.();
+  // An unreadable file can still carry the last good set for automatic repair.
+  return read?.state === 'ok' && read.handsOff ? read.handsOff : new Set<string>();
+}
 
 function repairAnswers(memory: RepairMemory, seq: number, startedAt: number, now: number,
   notices: Rec[], accounts: Rec[], reads: Record<string, Rec>, self: string | null) {
@@ -608,7 +616,7 @@ export function createNeedsComposer(deps: ComposerDeps): NeedsComposer {
   };
 }
 
-function createFullComposer(deps: ComposerDeps): NeedsComposer {
+function createFullComposer(deps: ComposerDeps) {
   const repairs = deps.repairs ?? repairMemory();
   const now = () => (deps.now ? deps.now() : Date.now());
   const dir = deps.consoleDir ?? resolveConsoleDir();
@@ -737,18 +745,18 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     return { ...base(), ...(mode === 'strict' ? { schemaVersion: 2, divertedCount, couldNotCheckApprovalCount } : {}), count: items.length, complete: couldNotCheck.length === 0, items, truncated: items.length > NEEDS_MAX_ITEMS, sources: withPosture, couldNotCheck, notes: ownerNotes };
   };
 
-  const owner = async (request?: Request, contract?: NeedsContract, origin?: NeedsReadOrigin) => {
+  const owner = async (request?: Request, contract?: NeedsContract, origin?: NeedsReadOrigin, handsOff = currentHandsOff(deps)): Promise<Composed> => {
     const mode: ComposeMode = !deps.ownerCardCandidate ? 'legacy' : (contract ?? 'v2') === 'v2' ? 'strict' : 'filtered';
-    if (mode !== 'strict') return compose(mode, request, origin);
+    if (mode !== 'strict') return compose(mode, handsOff, request, origin);
     const principalKey = strictPrincipal(request);
     strictInFlight.set(principalKey, (strictInFlight.get(principalKey) ?? 0) + 1);
-    try { return await compose(mode, request, origin, principalKey, ++strictReadSeq); } finally {
+    try { return await compose(mode, handsOff, request, origin, principalKey, ++strictReadSeq); } finally {
       const n = (strictInFlight.get(principalKey) ?? 1) - 1;
       if (n > 0) strictInFlight.set(principalKey, n); else { strictInFlight.delete(principalKey); sweepStrictGrace(now()); }
     }
   };
 
-  const compose = async (mode: ComposeMode, request?: Request, origin?: NeedsReadOrigin, principalKey = '', seq = 0) => {
+  const compose = async (mode: ComposeMode, handsOff: ReadonlySet<string>, request?: Request, origin?: NeedsReadOrigin, principalKey = '', seq = 0) => {
     const strict = mode === 'strict';
     const order = ++repairs.started;
     const startedAt = now();
@@ -807,6 +815,16 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     // This call's own reads, for the sources it built rows from (never a grace copy).
     const builtResults: Record<string, Readonly<Record<string, Rec>>> = {};
     for (const id of surfaced.built) { const k = known[id]; if (k && k.results && typeof k.results === 'object') builtResults[id] = k.results as Record<string, Rec>; }
+    // The accounts source also raises a missing-login row without a repair episode.
+    // Use its own account id, never a sibling's status or the machine's policy.
+    const heldAccount = (row: Rec) => {
+      const id = (row.relogin as Rec)?.accountId;
+      if (typeof id !== 'string' || !handsOff.has(id) || mode === 'legacy') return false;
+      deps.onVerdict?.({ mode, source: 'accounts', id: toItem(row, 'accounts').id,
+        row: { ...row, handsOffNotice: true }, floor: false, result: undefined });
+      return true;
+    };
+    if (strict && handsOff.size) surfaced.rows = surfaced.rows.filter(row => row.source !== 'accounts' || !heldAccount(row));
     if (mode === 'filtered') {
       // Overlapping reads keep their own account results even while a provider is awaiting a reply.
       if (order > legacyApplied) {
@@ -818,7 +836,11 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
       // merged row is made only of rows that are not hidden and never keeps a hidden row's words or link. A row merged
       // with a kept row therefore stays. Folded repair notices are checked separately below.
       const hidden = new Set<string>();
+      if (handsOff.size && Array.isArray(known.accounts?.rows)) {
+        (known.accounts.rows as Rec[]).forEach((row, i) => { if (heldAccount(row)) hidden.add(`accounts#${i}`); });
+      }
       for (const { row, source, index } of freshRows) {
+        if (hidden.has(`${source}#${index}`)) continue;
         let result: OwnerNeedsSourceResult = { legacy: true };
         // A provider that cannot answer keeps the row as today and names its source as not checked.
         try { result = await classify('filtered', toItem(row, source), row, source, undefined, freshRows, builtResults); } catch { providerFailed.add(source); }
@@ -840,7 +862,11 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     const pd = pool.ok ? (pool.data as Rec) : null;
     const peers = pd && Array.isArray(pd.machines) ? (pd.machines as Rec[]).filter((m) => m && !m.isSelf && m.machineId !== pd.selfMachineId).length : null;
     const queue = H.buildNeeds(attention, t, names, (top: Rec, items: Rec[]) => ({
-      ...N.repairNotice(top, items), ...(top.category === 'subscription-relogin' ? { repairOrigins: repairOrigins(items) } : {}),
+      ...N.repairNotice(top, items), ...(top.category === 'subscription-relogin' ? {
+        repairOrigins: repairOrigins(items),
+        namedRepairAccount: items.every(i => typeof i.conditionKey === 'string' && REPAIR_TARGET.test(i.conditionKey))
+          ? REPAIR_TARGET.exec(String(top.conditionKey))?.[1] : undefined,
+      } : {}),
     }));
     const promised = H.buildPromised(commitments, t, peers);
     // Legacy clients with the filter off retain the console's original duplicate rule. With it on,
@@ -855,11 +881,15 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
       answers = result;
       if (Array.isArray(queue.all)) queue.all = notices.filter((row: Rec) => {
         const ids = row.repairOrigins;
-        if (row.stale || !/^subscription-relogin[|]/i.test(String(row.key)) || !Array.isArray(ids) || !ids.length ||
-          !ids.every(id => result.ages.has(id))) return true;
-        const minutes = ids.reduce((age, id) => Math.max(age, result.ages.get(id)!), -1);
+        if (row.stale || !/^subscription-relogin[|]/i.test(String(row.key)) || !Array.isArray(ids) || !ids.length) return true;
+        // All copies must identify one account on their respective machines.
+        const account = row.namedRepairAccount;
+        const handsOffNotice = typeof account === 'string' && handsOff.has(account) &&
+          ids.every(id => typeof id === 'string' && REPAIR_TARGET.exec(id)?.[1] === account);
+        if (!handsOffNotice && !ids.every(id => result.ages.has(id))) return true;
+        const minutes = handsOffNotice ? -1 : ids.reduce((age, id) => Math.max(age, result.ages.get(id)!), -1);
         deps.onVerdict?.({ mode, source: 'attention', id: toItem(row, 'attention').id,
-          row: { ...row, repairMinutes: minutes }, floor: false, result: undefined });
+          row: { ...row, handsOffNotice, repairMinutes: minutes }, floor: false, result: undefined });
         return false;
       });
     }
@@ -1039,7 +1069,8 @@ export async function composeOwnerAdmissionReplay(deps: ComposerDeps & { replayC
   // The provider never receives the caller's request: no device principal reaches any adapter.
   const provider: NonNullable<NeedsDeps['ownerCardCandidate']> = (item, _request, context) => deps.replayCandidate(item, undefined, context);
   const today = await createFullComposer(shared).owner(undefined, 'v1');
-  const gated = createFullComposer({ ...shared, ownerCardCandidate: provider, onVerdict, onPlacement });
+  const placement = deps.placementRead?.();
+  const gated = createFullComposer({ ...shared, placementRead: placement && (() => placement), ownerCardCandidate: provider, onVerdict, onPlacement });
   const v1 = await gated.owner(undefined, 'v1');
   const v2 = await gated.owner(undefined, 'v2');
 
@@ -1073,7 +1104,8 @@ export async function composeOwnerAdmissionReplay(deps: ComposerDeps & { replayC
       rows.set(k, r);
     }
     for (const v of vs) {
-      const verdict = source === 'attention' && v.result === undefined && Array.isArray(v.row.repairOrigins)
+      const verdict = v.row.handsOffNotice ? 'hidden: the named account is marked hands-off'
+        : source === 'attention' && v.result === undefined && Array.isArray(v.row.repairOrigins)
         ? 'hidden: every named sign-in works again or its machine repairs it automatically' +
           (Number(v.row.repairMinutes) >= 0 ? ', last read ' + v.row.repairMinutes + ' min ago' : '')
         : v.floor ? 'hidden: the source flagged it agent work (ownerAction false)'
@@ -1291,10 +1323,15 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
   };
   type Snapshot = ReturnType<typeof snapshot>;
   // Keep only the first page and its digest after a build. Concurrent fresh reads share the build.
-  let inFlight: Promise<Snapshot> | null = null;
-  let last: { at: number; first: Snapshot; order: number } | null = null;
-  const ownerFresh = (origin: NeedsReadOrigin) => {
-    if (!inFlight) {
+  let inFlight: { marks: string; build: Promise<Snapshot> } | null = null;
+  let last: { at: number; first: Snapshot; order: number; marks: string } | null = null;
+  const ownerFresh = (origin: NeedsReadOrigin, reuse = false) => {
+    // A lifted, expired or unreadable mark must also invalidate a cached first page.
+    const handsOff = currentHandsOff(deps);
+    const marks = JSON.stringify([...handsOff].sort());
+    if (reuse && last && last.marks === marks && last.order >= repairs.removed &&
+      now() - last.at < NEEDS_CACHE_MS && [...repairs.automatic.values()].every(at => now() >= at && now() - at <= REPAIR_GRACE_MS)) return last.first;
+    if (inFlight?.marks !== marks) {
       // Schema 1 (gate off, or the gate's noise filter) is the same for every owner: whether a row is hidden
       // never depends on who asks, so this shared answer and its cache serve every schema 1 owner read.
       // SEAM (Design Standards ruling 2026-11-30): this shared cache may hold only hidden verdicts that do not depend
@@ -1303,12 +1340,13 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       // per request, as the in-place-v2 path does; otherwise one reader's verdict would be served to another.
       // E2E-PAIRING: EXEMPT — comment only at this seam; the cache behaviour is proven in tests/unit/needs-owner-source-adapters.test.ts.
       const order = repairs.started + 1;
-      inFlight = composer.owner(undefined, 'v1', origin).then(snapshot).then((full) => {
-        last = { at: now(), order, first: { ...full, answer: page(full.answer, 0) } };
+      const build: Promise<Snapshot> = composer.owner(undefined, 'v1', origin, handsOff).then(snapshot).then((full) => {
+        if (!last || order > last.order) last = { at: now(), order, marks, first: { ...full, answer: page(full.answer, 0) } };
         return full;
-      }).finally(() => { inFlight = null; });
+      }).finally(() => { if (inFlight?.build === build) inFlight = null; });
+      inFlight = { marks, build };
     }
-    return inFlight;
+    return inFlight.build;
   };
   const handle = async (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');
@@ -1335,8 +1373,7 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       let full = role === 'owner'
         ? strict
           ? snapshot(await composer.owner(req, 'v2', origin))
-          : (!inbox && !cursorBytes && !canaryRow && last && last.order >= repairs.removed &&
-            now() - last.at < NEEDS_CACHE_MS && [...repairs.automatic.values()].every(at => now() >= at && now() - at <= REPAIR_GRACE_MS) ? last.first : await ownerFresh(origin))
+          : await ownerFresh(origin, !inbox && !cursorBytes && !canaryRow)
         : snapshot(await composer.team(teamMayReadBoard(req) ? deps.boardFor(req) : null));
       if (inbox) {
         full = snapshot(inboxPageSource(full.answer, deps.inboxMarkers, req.query.inbox === 'later', now()));
