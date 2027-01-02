@@ -3,12 +3,17 @@ import { normaliseTitle } from './claudeMdLayout.js';
 
 export const AGENT_SPEED_DEADLINES_HEADING = 'Agent-speed deadlines';
 
-export const AGENT_SPEED_DEADLINES_SECTION = `## ${AGENT_SPEED_DEADLINES_HEADING}
+/** The first wording. A file that still holds exactly this text gets the present one; other wording is the owner's. */
+const FIRST_SECTION = `## ${AGENT_SPEED_DEADLINES_HEADING}
 
 Before estimating, check the conversation, records, and tools. Do routine authorized work now when the tools and sources are available.
 
 - Name any real wait, such as verification, someone's reply, or an external system. If it has no reliable end time, give the next check-in.
 - If an estimate was materially too long, record the original estimate, actual time, and cause in the existing work record. Revise the deadline for open work or record completion. Tell the person if it affected them.`;
+
+export const AGENT_SPEED_DEADLINES_SECTION = `${FIRST_SECTION}
+- When you give a person a date, say what must happen first. If nothing needs to happen first, do the work now.
+- Report problems outside your role to the Chief of Staff or, if there is none, the main chat. Share only what recipients may see. Keep each problem on your list until someone agrees to take it.`;
 
 const deadlineTitle = normaliseTitle(AGENT_SPEED_DEADLINES_HEADING);
 const frontMatter = /^(?:\uFEFF)?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/;
@@ -30,11 +35,14 @@ function hasDeadlineHeading(content: string): boolean {
 }
 
 export function addAgentSpeedDeadlines(content: string, { appendOnly = false } = {}): string {
-  if (hasDeadlineHeading(content)) {
-    return content;
-  }
   const lineEnd = content.includes('\r\n') ? '\r\n' : '\n';
   const section = AGENT_SPEED_DEADLINES_SECTION.replaceAll('\n', lineEnd) + lineEnd;
+  if (hasDeadlineHeading(content)) {
+    const first = FIRST_SECTION.replaceAll('\n', lineEnd) + lineEnd;
+    const whole = content + lineEnd; // the section may be the last line of the file
+    // A further point behind it is the present text or the owner's: then nothing is replaced.
+    return whole.includes(first + '- ') ? content : whole.replace(first, () => section).slice(0, -lineEnd.length);
+  }
   if (!content) return section;
 
   const gap = content.endsWith(lineEnd + lineEnd) ? '' : content.endsWith(lineEnd) ? lineEnd : lineEnd + lineEnd;
