@@ -2411,7 +2411,7 @@ export interface RouteContext {
   /** Records an operator stop instruction (per-topic, or null = global) so the
    *  drainer's R2.6 operator-stop validation can see stops that post-date an
    *  entry's enqueue. Wired by the boot block alongside the queue. */
-  operatorStopRecorder?: ((topicId: number | null) => void) | null;
+  operatorStopRecorder?: import('../messaging/wakeForMessage.js').StopRecorder | null;
   /** Drops the messages of one conversation that wait in the inbound queue. */
   dropWaitingMessages?: ((sessionKey: string) => void) | null;
   /** Records the time of an `/autonomous/stop-all` in memory (reaper-open-work-revival-cmt2813 D1.3). */
@@ -3613,8 +3613,8 @@ export function createRoutes(ctx: RouteContext): Router {
 
   const router = Router();
   /** Round 11: the running sessions' server-issued ids and names, for binding a description request's caller. */
-  const runningSessionRefs = (): Array<{ id: string; tmuxSession: string }> => {
-    try { return ctx.sessionManager.listRunningSessions().map((x) => ({ id: x.id, tmuxSession: x.tmuxSession })); }
+  const runningSessionRefs = () => {
+    try { return ctx.sessionManager.listRunningSessions().map((x) => ({ id: x.id, tmuxSession: x.tmuxSession, topic: x.telegramTopicId })); }
     catch { return []; } // @silent-fallback-ok: an unreadable session list binds no caller, so nothing is pushed (the safe side)
   };
   /** The conversation the caller works in: a scoped token's binding, or a full-key session matched to a running one. */
@@ -11480,10 +11480,83 @@ export function createRoutes(ctx: RouteContext): Router {
     }
   });
 
+  const stopCaller = (req: ExpressRequest, topic: number) => {
+    const id = req.get('X-Instar-Session-Id');
+    const name = req.get('X-Session-Name');
+    if (!id || !name) return;
+    const running = runningSessionRefs();
+    if (!bindCaller(id, name, running)) return;
+    const registered = running.find(s => s.id === id)?.topic;
+    const mapped = ctx.telegram?.getTopicForSession?.(name);
+    const target = ctx.telegram?.getSessionForTopic?.(topic);
+    const own = (registered === topic || mapped === topic || target === name) &&
+      (registered ?? topic) === topic && (mapped ?? topic) === topic && (target ?? name) === name;
+    return { name, own };
+  };
+
+  const ownerStopMessage = (topic: number, id: unknown): boolean => {
+    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || topic <= 0) return false;
+    const now = Date.now(), cutoff = now - 24 * 60 * 60_000;
+    try {
+      const owner = ctx.telegram?.getVerifiedOwner?.();
+      if (owner == null) return false;
+      const row = ctx.telegram?.findTopicMessage?.(topic, id, cutoff).entry;
+      if (!row || row.fromUser !== true || row.forwarded !== false || row.telegramUserId !== owner) return false;
+      const at = Date.parse(row.timestamp);
+      return at >= cutoff && at <= now;
+    } catch {
+      // @silent-fallback-ok: a failed lookup is rejected with the same 400 as missing evidence.
+      return false;
+    }
+  };
+
+  const recordTopicStop = (req: ExpressRequest, res: ExpressResponse, topic: number): boolean => {
+    let by: import('../messaging/wakeForMessage.js').StopSource = 'unnamed';
+    try {
+      if (ctx.verifyDashboardOperatorSession?.(req.get('X-Instar-Operator-Session')) === true) {
+        by = 'owner-page';
+      } else {
+        const caller = stopCaller(req, topic);
+        if (caller?.own) {
+          if (req.body?.ownerMessageId === undefined) return true;
+          if (!ownerStopMessage(topic, req.body.ownerMessageId)) {
+            res.status(400).json({ ok: false, error: 'The run ended, but I could not verify a message from the owner in this conversation within the last day.' });
+            return false;
+          }
+          by = 'owner-chat';
+        } else if (caller) by = `session:${caller.name}`;
+      }
+    } catch (err) {
+      // @silent-fallback-ok: uncertain callers leave a protected stop.
+      console.warn('[stop] the caller could not be verified', err);
+    }
+    try { ctx.operatorStopRecorder?.(topic, by); } catch (err) {
+      // @silent-fallback-ok: the run has its own stop record independent of this revival check.
+      console.warn('[stop] the conversation stop could not be recorded', err);
+    }
+    return true;
+  };
+
+  router.delete('/continuation/:topic/stop', (req, res) => {
+    if (refuseInadmissibleWrite(req, res, { topicId: req.params.topic })) return;
+    const topic = Number(req.params.topic);
+    try {
+      const caller = Number.isSafeInteger(topic) && topic !== 0 && stopCaller(req, topic);
+      if (caller && ctx.operatorStopRecorder?.lift?.(topic, caller.name, caller.own)) {
+        res.json({ ok: true });
+        return;
+      }
+    } catch (err) {
+      // @silent-fallback-ok: refuse the lift below when the record cannot be read or changed.
+      console.warn('[stop] the stop could not be lifted', err);
+    }
+    res.status(403).json({ ok: false, error: 'Only the session that set a session stop or the session for this conversation can lift it.' });
+  });
+
   router.post('/continuation/:topic/stop', (req, res) => {
     if (refuseInadmissibleWrite(req, res, { topicId: req.params.topic })) return;
     const stopped = continuationStore().stop(req.params.topic);
-    try { ctx.operatorStopRecorder?.(Number(req.params.topic)); } catch { /* stop remains authoritative */ }
+    if (!recordTopicStop(req, res, Number(req.params.topic))) return;
     res.json({ ok: true, stopped });
   });
 
@@ -12177,13 +12250,18 @@ export function createRoutes(ctx: RouteContext): Router {
       notSaved = err instanceof Error ? err.message : String(err);
     }
     // An explicit per-topic stop cancels that topic's queued resumes (R2.7).
+    const topicNum = Number(topic);
     try {
-      const topicNum = Number(topic);
       if (Number.isFinite(topicNum)) ctx.resumeQueue?.cancelByTopic(topicNum);
-      // Only a number names a conversation here (negative: an app or Slack conversation on this
-      // machine). Any other key ends its own run above and is no stop of everything (`null`).
-      if (Number.isSafeInteger(topicNum) && topicNum !== 0) ctx.operatorStopRecorder?.(topicNum);
     } catch { /* @silent-fallback-ok — an operator STOP must never fail because queue-cancel bookkeeping raised; an uncancelled entry is still recoverable via TTL + the cancel lever */ }
+    if (Number.isSafeInteger(topicNum) && topicNum !== 0) {
+      if (notSaved === undefined) {
+        if (!recordTopicStop(req, res, topicNum)) return;
+      } else {
+        // The run may still be active. Keep the revival veto even for a failed self-stop.
+        ctx.operatorStopRecorder?.(topicNum, 'unnamed');
+      }
+    }
     if (notSaved !== undefined) {
       console.warn(`[autonomous] the stop of ${topic} could not be saved: ${notSaved}`);
       res.status(500).json({ ok: false, topic, error: 'The stop could not be saved. The run may still be going.' });

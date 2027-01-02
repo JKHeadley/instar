@@ -33,7 +33,7 @@ describe('messages-reach-renamed-sessions wiring', () => {
     expect(wakerBlock).toMatch(/lastStop: \(topicId\) => operatorStopTimes\.lastStop\(topicId\)/);
     expect(wakerBlock).toMatch(/_cosLoop\?\.bindingSummary\(`telegram:\$\{topicId\}`\)/);
     expect(wakerBlock).toMatch(/max: sessionManager\.getMaxSessions\(\), running: sessionManager\.listRunningSessions\(\)\.length/);
-    expect(src).toMatch(/const recordOperatorStop = \(topicId: number \| null\): void => \{\s*operatorStopTimes\.record\(topicId\);/);
+    expect(src).toMatch(/const recordOperatorStop: [^\n]+ = \(topicId, by = 'owner-chat'\) => \{\s*operatorStopTimes\.record\(topicId, by\);/);
     expect(src).toMatch(/const recordStopAll = \(\): void => \{ [^}]*operatorStopTimes\.record\(null\); \};/);
   });
 

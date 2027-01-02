@@ -17,6 +17,9 @@ import type { Server } from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { OperatorStopTimes } from '../../src/messaging/wakeForMessage.js';
+
+let stops: OperatorStopTimes;
 let project: TempProject;
 let server: Server;
 let baseUrl: string;
@@ -49,12 +52,14 @@ describe('Multi-session autonomy API (integration)', () => {
       },
     } as InstarConfig;
     const state = new StateManager(project.stateDir);
+    stops = new OperatorStopTimes(path.join(project.stateDir, 'state', 'operator-stop-times.json'));
 
     const app = express();
     app.use(express.json());
     const router = createRoutes({
       config, state,
-      sessionManager: { sendInput: (tmux: string, input: string) => { sentInputs.push({ tmux, input }); return true; } } as any,
+      operatorStopRecorder: stops.record.bind(stops),
+      sessionManager: { listRunningSessions: () => [{ id: 'birch', tmuxSession: 'demo-birch', telegramTopicId: 81 }], sendInput: (tmux: string, input: string) => { sentInputs.push({ tmux, input }); return true; } } as any,
       scheduler: null, telegram: null, relationships: null,
       feedback: null, dispatches: null, updateChecker: null, autoUpdater: null,
       autoDispatcher: null, quotaTracker: null, publisher: null, viewer: null, tunnel: null,
@@ -309,5 +314,26 @@ describe('Multi-session autonomy API (integration)', () => {
       body: JSON.stringify({ topicId: 'nope', condition: 'x' }),
     });
     expect(res.status).toBe(404);
+  });
+
+  const bound = { 'X-Instar-Session-Id': 'birch', 'X-Session-Name': 'demo-birch', 'Content-Type': 'application/json' };
+
+  it('ends its own continuation without blocking the next letter', async () => {
+    const started = await fetch(`${baseUrl}/continuation/start`, {
+      method: 'POST', headers: bound, body: JSON.stringify({ topicId: '81', tasks: ['Check the draft'] }),
+    });
+    expect(started.status).toBe(201);
+    const res = await fetch(`${baseUrl}/continuation/81/stop`, { method: 'POST', headers: bound });
+    expect(await res.json()).toMatchObject({ ok: true, stopped: true });
+    expect(await (await fetch(`${baseUrl}/continuation/81/status`)).json()).toMatchObject({ active: false });
+    expect(stops.lastStop(81)).toBe(0);
+  });
+
+  it('ends its own autonomous job without blocking the next letter', async () => {
+    writeJob(project.stateDir, '81');
+    const res = await fetch(`${baseUrl}/autonomous/sessions/81/stop`, { method: 'POST', headers: bound });
+    expect(res.status).toBe(200);
+    expect(await (await fetch(`${baseUrl}/continuation/81/status`)).json()).toMatchObject({ autonomousRunActive: false });
+    expect(stops.lastStop(81)).toBe(0);
   });
 });

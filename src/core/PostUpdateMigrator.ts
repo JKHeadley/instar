@@ -16264,13 +16264,20 @@ When narrating a ship, an update I just applied, or a restart I just completed (
 
 - What's running: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/autonomous/sessions\`
 - The cap + budget gate is checked automatically when a job starts (\`GET /autonomous/can-start\`); a start is refused at the cap or under budget pressure.
-- Stop one topic's job: \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/autonomous/sessions/TOPIC/stop\`
+- Stop one topic's job: \`curl -X POST -H "Authorization: Bearer $AUTH" -H "X-Instar-Session-Id: $INSTAR_SESSION_ID" -H "X-Session-Name: $INSTAR_SESSION_NAME" http://localhost:${port}/autonomous/sessions/TOPIC/stop\` Ending your own run this way allows later messages to start the conversation again. If the owner told you to stop, include their message number as the JSON field \`ownerMessageId\` from this conversation within the last day. The same rule applies to \`POST /continuation/TOPIC/stop\`.
 - Stop every job: \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/autonomous/stop-all\`
 - Proactive: "what autonomous jobs are running?" → GET /autonomous/sessions. "stop everything" in chat ends only that conversation (never promise a whole-agent halt); POST /autonomous/stop-all only on the owner's direct ask. "stop the job on topic X" → POST /autonomous/sessions/X/stop.
 `;
       content += '\n' + multiSessionSection;
       patched = true;
       result.upgraded.push('CLAUDE.md: added Multi-Session Autonomy awareness section');
+    }
+
+    const oldStopGuide = `- Stop one topic's job: \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/autonomous/sessions/TOPIC/stop\``;
+    if (content.includes(oldStopGuide)) {
+      content = content.replace(oldStopGuide, () => `- Stop one topic's job: \`curl -X POST -H "Authorization: Bearer $AUTH" -H "X-Instar-Session-Id: $INSTAR_SESSION_ID" -H "X-Session-Name: $INSTAR_SESSION_NAME" http://localhost:${port}/autonomous/sessions/TOPIC/stop\` Ending your own run this way allows later messages to start the conversation again. If the owner told you to stop, include their message number as the JSON field \`ownerMessageId\` from this conversation within the last day. The same rule applies to \`POST /continuation/TOPIC/stop\`.`);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: explained how to end a run without recording an owner stop');
     }
 
     // Autonomous Liveness Reconciler awareness (Agent Awareness Standard).
