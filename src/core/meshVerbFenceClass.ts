@@ -50,6 +50,7 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'org-forward': { cls: 'authority', why: 'acts on the organisation for a machine' },
   'org-apply': { cls: 'authority', why: 'applies organisation membership' },
   'momentum-stopgap': { cls: 'authority', why: 'requests session input on the owning machine' },
+  'refresh-live-topic': { cls: 'authority', why: 'restarts one observed conversation on its current machine' },
   'conversation-stop': { cls: 'authority', why: "ends one conversation's session on the machine that runs it" },
   'momentum-turn-end': { cls: 'work', why: 'asks the lease holder to assess recorded turn-end evidence' },
   'cos-action': { cls: 'authority', why: 'a Chief of Staff action' },

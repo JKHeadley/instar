@@ -14,11 +14,14 @@ import path from 'node:path';
 import { SessionRefresh } from '../../src/core/SessionRefresh.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { SessionManager } from '../../src/core/SessionManager.js';
+import { SessionOwnershipRegistry, InMemorySessionOwnershipStore } from '../../src/core/SessionOwnershipRegistry.js';
+import { SessionReaper } from '../../src/monitoring/SessionReaper.js';
 import type { StateManager } from '../../src/core/StateManager.js';
 import type { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import type { TopicResumeMap } from '../../src/core/TopicResumeMap.js';
 
 function makeDeps(overrides: {
+  placement?: import('../../src/core/SessionRefresh.js').SessionRefreshDeps['deadTopicPlacement'];
   topicId?: number | null;
   uuid?: string | null;
   stateSession?: { id: string; tmuxSession: string } | null;
@@ -98,6 +101,7 @@ function makeDeps(overrides: {
       });
 
   const refresh = new SessionRefresh({
+    deadTopicPlacement: overrides.placement,
     sessionManager: sessionManager as SessionManager,
     state: state as StateManager,
     telegram: overrides.noTelegram ? null : (telegram as TelegramAdapter),
@@ -776,6 +780,196 @@ describe('SessionRefresh', () => {
       expect((await refresh.refreshSession(move)).ok).toBe(true);
       expect(await refresh.refreshSession(move)).toMatchObject({ ok: false, code: 'rate_limited' });
       expect(unboundRespawner).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('restart with incomplete placement', () => {
+    function machine(shared = true) {
+      const store = new InMemorySessionOwnershipStore();
+      const seen = new Set<string>();
+      const registry = new SessionOwnershipRegistry({
+        store, seenNonce: key => seen.has(key), recordNonce: key => { seen.add(key); },
+      });
+      return { registry, store, shared, emit: vi.fn() };
+    }
+    const placement = (local = machine()) => ({
+      ownership: () => local,
+      self: () => 'oak', activeOwner: (): string | null => null, hardPin: () => null,
+      displayName: () => 'Pine', peers: () => ['pine', 'fir'],
+    });
+    const request = { sessionName: 'orchard-chat', followUpPrompt: 'Finish the drawing', fresh: true };
+    const missing = { stateSession: null, sessionForTopic: request.sessionName, topicId: 42 };
+
+    it('waits for both negative answers before clearing the saved conversation', async () => {
+      const send = vi.fn(async () => ({ ok: true, result: { restartStatus: { topic: 42, recordId: null } } }));
+      const d = makeDeps({ ...missing, placement: { ...placement(), send } });
+      const result = d.refresh.respawnDeadBound(request);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(d.callOrder).toEqual([]);
+      expect(await result).toMatchObject({ ok: true });
+      expect(d.callOrder).toEqual(['removeResume', 'respawner']);
+    });
+
+    it('publishes before starting and retires the idle copy when its machine returns', async () => {
+      const pine = machine();
+      const oak = machine();
+      const ctx = { sender: 'pine', sessionKey: '42', nonce: 'reserve' };
+      pine.registry.cas({ type: 'place', machineId: 'pine' }, ctx);
+      pine.registry.cas({ type: 'claim', machineId: 'pine' }, { ...ctx, nonce: 'accept' });
+      const old = pine.registry.read('42')!;
+      expect(old.ownershipEpoch).toBe(2);
+      const d = makeDeps({ ...missing,
+        placement: { ...placement(oak), peers: () => ['pine'], send: async () => ({ ok: false }) },
+        respawnerImpl: async () => {
+          expect(oak.emit).toHaveBeenCalledWith('42', expect.objectContaining({ ok: true }), 'failover', undefined);
+          expect(oak.registry.ownerOf('42')).toBe('oak');
+          return 'new-chat';
+        },
+      });
+      let message = 1;
+      Object.assign(d.state, { set: vi.fn() });
+      d.telegram.ownerRestartMessage = () => ({ topic: 42, chat: 3, message, receivedAt: Date.now() });
+      expect(await d.refresh.restartCommand?.(request.sessionName, 42)).toMatchObject({ code: 'restart_waiting' });
+      expect(oak.registry.read('42')).toBeNull();
+      message++;
+      expect(await d.refresh.restartCommand(request.sessionName, 42)).toMatchObject({ ok: true });
+      expect(d.respawner).toHaveBeenCalledTimes(1);
+      const winner = oak.registry.read('42')!;
+      expect(winner.status).toBe('active');
+      expect(winner.ownershipEpoch).toBeGreaterThan(old.ownershipEpoch);
+      expect(pine.store.casWrite({ ...winner, nonce: 'applier' }).ok).toBe(true);
+      expect(oak.store.casWrite({ ...old, nonce: 'applier' }).ok).toBe(false);
+      expect(pine.registry.ownerOf('42')).toBe('oak');
+      expect(oak.registry.ownerOf('42')).toBe('oak');
+      const terminate = vi.fn(async () => ({ terminated: true }));
+      const reaper = new SessionReaper({
+        pressure: () => ({ tier: 'normal' }),
+        listRunningSessions: () => [{ id: 'old', tmuxSession: 'old-chat' }],
+        topicBinding: () => 42,
+        topicOwnerElsewhereInfo: (topic: number) => {
+          const id = pine.registry.ownerOf(String(topic));
+          return id && id !== 'pine' ? { machineId: id, displayName: id } : null;
+        },
+        remoteOwnerHasLiveSession: (_topic: number, id: string) => ({ state: id === 'oak', reachableAt: Date.now() }),
+        terminate, clearReaping: vi.fn(),
+      } as never, { enabled: true, dryRun: false, topicMovedCloseout: true, closeoutLivenessGate: true, topicMovedConfirmTicks: 1 });
+      await reaper.tick();
+      expect(terminate).toHaveBeenCalledWith('old', expect.any(String), expect.objectContaining({ localPostTransferCloseout: true }));
+    });
+
+    it('keeps the saved conversation when either ownership write loses', async () => {
+      for (const lose of [1, 2]) {
+        const oak = machine();
+        const write = oak.store.casWrite.bind(oak.store);
+        let attempt = 0;
+        vi.spyOn(oak.store, 'casWrite').mockImplementation(row =>
+          ++attempt === lose ? { ok: false, observed: oak.store.read('42') } : write(row));
+        const d = makeDeps({ ...missing, placement: { ...placement(oak),
+          send: async () => ({ ok: true, result: { restartStatus: { topic: 42, recordId: null } } }),
+        } });
+        expect(await d.refresh.respawnDeadBound(request)).toMatchObject({ code: 'restart_unconfirmed' });
+        expect(attempt).toBe(lose);
+        expect(oak.emit).not.toHaveBeenCalled();
+        expect(d.callOrder).toEqual([]);
+      }
+    });
+
+    it('claims an unfinished placement that an earlier attempt left behind', async () => {
+      const oak = machine();
+      oak.registry.cas({ type: 'place', machineId: 'oak' }, { sender: 'oak', sessionKey: '42', nonce: 'left-over' });
+      expect(oak.registry.read('42')?.status).toBe('placing');
+      const d = makeDeps({ ...missing, placement: { ...placement(oak),
+        send: async () => ({ ok: true, result: { restartStatus: { topic: 42, recordId: null } } }),
+      } });
+      expect(await d.refresh.respawnDeadBound(request)).toMatchObject({ ok: true });
+      expect(d.respawner).toHaveBeenCalledOnce();
+      expect(oak.registry.read('42')).toMatchObject({ status: 'active', ownerMachineId: 'oak' });
+    });
+
+    it('expires a program restart at fifteen minutes even on peer return', async () => {
+      let now = 1;
+      const send = vi.fn(async () => ({ ok: false }));
+      const d = makeDeps({ ...missing, clock: () => now, placement: { ...placement(machine(false)), send } });
+      expect(await d.refresh.respawnDeadBound(request)).toMatchObject({ code: 'restart_waiting', message: expect.stringContaining('Pin it') });
+      now += 15 * 60_000;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await d.refresh.resumeWaiting({ online: 'pine' });
+        expect(warn).toHaveBeenCalledWith(expect.any(String), 42, expect.stringContaining('Pine does not answer'));
+        await d.refresh.resumeWaiting({ claimed: 42 });
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(d.callOrder).toEqual([]);
+      } finally { warn.mockRestore(); }
+    });
+
+    it('resumes the original request once after the existing engine claims it', async () => {
+      let owner: string | null = null;
+      const p = { ...placement(), activeOwner: () => owner, send: async () => ({ ok: false }) };
+      const d = makeDeps({ ...missing, placement: p });
+      expect(await d.refresh.respawnDeadBound(request)).toMatchObject({ code: 'restart_waiting' });
+      owner = 'oak';
+      await d.refresh.resumeWaiting({ claimed: 42 });
+      await d.refresh.resumeWaiting({ online: 'pine' });
+      expect(d.callOrder).toEqual(['removeResume', 'respawner']);
+      expect(d.respawner).toHaveBeenCalledWith(request.sessionName, 42, request.followUpPrompt);
+    });
+
+    it('follows a takeover on another computer without asking it on every heartbeat', async () => {
+      let owner: string | null = null;
+      const send = vi.fn(async (id: string, cmd: { type: string }) => {
+        if (!owner) return { ok: false };
+        if (cmd.type === 'session-status') return { ok: true, result: { restartStatus: { topic: 42, recordId: id } } };
+        return { ok: true, result: { ok: true, topicId: 42, newSessionName: 'new-chat' } };
+      });
+      const d = makeDeps({ ...missing, placement: { ...placement(), activeOwner: () => owner, send } });
+      expect(await d.refresh.respawnDeadBound(request)).toMatchObject({ code: 'restart_waiting' });
+      owner = 'fir';
+      await d.refresh.resumeWaiting({ ownership: true });
+      await d.refresh.resumeWaiting({ ownership: true });
+      expect(send).toHaveBeenCalledTimes(4);
+      expect(send).toHaveBeenLastCalledWith('fir', expect.objectContaining({ type: 'refresh-live-topic', fresh: true }), expect.any(Number));
+      expect(d.callOrder).toEqual([]);
+    });
+
+    it('drops a waiting request when a stop precedes the peer return', async () => {
+      let stopped = false;
+      const p = { ...placement(), stopped: () => stopped, send: async () => ({ ok: false }) };
+      const d = makeDeps({ ...missing, placement: p });
+      await d.refresh.respawnDeadBound(request);
+      expect(d.callOrder).toEqual([]);
+      stopped = true;
+      await d.refresh.resumeWaiting({ online: 'pine' });
+      stopped = false;
+      await d.refresh.resumeWaiting({ claimed: 42 });
+      expect(d.callOrder).toEqual([]);
+    });
+
+    it('never starts locally after the live holder loses the restart reply', async () => {
+      const send = async (id: string, cmd: { type: string }) => {
+        if (cmd.type !== 'session-status') throw new Error('lost reply');
+        return { ok: true, result: { restartStatus: { topic: 42, recordId: id === 'pine' ? 'live' : null } } };
+      };
+      const d = makeDeps({ ...missing, placement: { ...placement(), send } });
+      expect(await d.refresh.respawnDeadBound(request)).toMatchObject({ code: 'restart_unconfirmed' });
+      await d.refresh.resumeWaiting({ online: 'pine' });
+      expect(d.callOrder).toEqual([]);
+    });
+
+    it('checks the observed record and waits for the model settings before killing it', async () => {
+      const profileAt = '2025-02-01T10:00:00Z';
+      let applied: string | undefined;
+      const pullProfile = vi.fn(async () => { applied = profileAt; });
+      const d = makeDeps({ topicId: 42, stateSession: { id: 'live', tmuxSession: request.sessionName },
+        placement: { ...placement(), profileAt: () => applied, pullProfile } });
+      d.telegram.restartBinding = () => request.sessionName;
+      vi.mocked(d.sessionManager.isSessionAlive!).mockReturnValue(true);
+      const cmd = { type: 'refresh-live-topic' as const, topicId: 42, profileAt, recordId: 'old', fresh: true };
+      expect(await d.refresh.restartObserved?.(cmd, 'fir')).toMatchObject({ ok: false });
+      expect(pullProfile).not.toHaveBeenCalled();
+      expect(d.callOrder).toEqual([]);
+      expect(await d.refresh.restartObserved({ ...cmd, recordId: 'live' }, 'fir')).toMatchObject({ ok: true });
+      expect(pullProfile).toHaveBeenCalledWith(42, 'fir');
+      expect(d.callOrder[0]).toBe('killSession');
     });
   });
 

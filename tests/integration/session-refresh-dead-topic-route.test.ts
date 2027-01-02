@@ -71,6 +71,42 @@ describe('POST /sessions/refresh — dead mapped topic session (integration)', (
     displayName: (id: string) => id === 'peer-id' ? 'Pine' : 'Oak',
   });
 
+  it('forwards a fresh restart only to the live holder and names it in the answer', async () => {
+    const placement = local();
+    placement.activeOwner.mockReturnValue(null);
+    const send = vi.fn(async (id: string, cmd: { type: string; restartTopic?: number; topicId?: number }) => {
+      if (cmd.type === 'session-status') {
+        if (id === 'absent') throw new Error('offline');
+        return { ok: true, result: { restartStatus: { topic: cmd.restartTopic, recordId: 'pine-record' } } };
+      }
+      return { ok: true, result: { ok: true, newSessionName: 'pine-new', topicId: cmd.topicId } };
+    });
+    const mesh = { ...placement, peers: () => ['absent', 'peer-id'], send, profileAt: () => '2025-02-01T10:00:00Z' };
+    const { url, respawner, remove } = await boot({ ...dead, placement: mesh });
+    const opts = { fresh: true, followUpPrompt: 'Continue the sketch', reason: 'new settings' };
+    const res = await post(url, { sessionName: dead.mappedTo, ...opts });
+    expect(await res.json()).toMatchObject({ ok: true, restartedOn: 'Pine', newSessionName: 'pine-new' });
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenLastCalledWith('peer-id', expect.objectContaining({
+      type: 'refresh-live-topic', recordId: 'pine-record', profileAt: mesh.profileAt(), ...opts,
+    }), expect.any(Number));
+    expect(remove).not.toHaveBeenCalled();
+    expect(respawner).not.toHaveBeenCalled();
+  });
+
+  it('cannot turn missing status into permission by repeating an HTTP request', async () => {
+    const placement = local();
+    placement.activeOwner.mockReturnValue(null);
+    const mesh = { ...placement, peers: () => ['pine'], send: async () => ({ ok: true, result: {} }) };
+    const { url, respawner } = await boot({ ...dead, placement: mesh });
+    for (const messageId of [1, 2]) {
+      const res = await post(url, { sessionName: dead.mappedTo, force: true, reason: 'telegram-/restart', messageId });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: 'restart_waiting' });
+    }
+    expect(respawner).not.toHaveBeenCalled();
+  });
+
   it('restarts on the active owner without consulting a remote pin at either check', async () => {
     const placement = local();
     placement.hardPin.mockReturnValue('peer-id');
