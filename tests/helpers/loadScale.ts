@@ -53,3 +53,12 @@ export function waitDeadlineMs(
   const cap = Math.floor(testTimeoutMs * WAIT_SHARE_OF_TEST_TIMEOUT);
   return Math.max(requestedMs, Math.min(stretched, cap));
 }
+
+/**
+ * The limit for a program the test started itself and whose own end it waits for. It is there only to end a
+ * program that hangs, so it is the whole share of the test's time and no guess how long a busy computer needs:
+ * on 1 January 2027 a check that takes a fraction of a second was ended at 30 s, and the test read that as a wrong answer.
+ */
+export function hangLimitMs(testTimeoutMs: number = currentTestTimeoutMs() ?? 120_000): number {
+  return Math.floor(testTimeoutMs * WAIT_SHARE_OF_TEST_TIMEOUT);
+}
