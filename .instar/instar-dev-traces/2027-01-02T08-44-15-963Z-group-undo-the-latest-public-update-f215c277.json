@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-undo-the-latest-public-update",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T08:44:15.963Z",
+  "artifactPath": "upgrades/side-effects/group-undo-the-latest-public-update.md",
+  "artifactSha256": "b6acec86e7935ae9270f92a22764031241c21b639d05999551de1fed92527aea",
+  "coveredFiles": [
+    ".github/workflows/promote-latest.yml",
+    "scripts/promote-latest.mjs",
+    "tests/unit/promote-latest.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The existing release workflow gains a limited undo action. It uses the same registry permission and requires no agent installation.",
+  "eli16Path": "upgrades/side-effects/undo-the-latest-public-update.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-undo-the-latest-public-update.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3b16263a7b2b2d4beefb653f14d35f5d20cdb106e1ccd8dbf65f22ac916d628f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T08:44:16.223Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

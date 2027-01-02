@@ -1,4 +1,4 @@
-# Moves the npm mark "latest" to ONE already published version, at most once a day.
+# Moves the npm mark "latest" to ONE already published version, at most once a day, or back to the version before the newest move.
 # Every landing is published under the mark "fleet"; whoever updates by itself follows "latest".
 # Started by hand or by our own program, never by a push or a clock. To stop it, disable this workflow.
 # It cannot publish: the only npm write is "npm dist-tag add".
@@ -11,6 +11,10 @@ on:
         description: 'One exact published version, for example 1.3.2999'
         required: true
         type: string
+      back:
+        description: 'Undo the newest move: the version must be the one "latest" had before it'
+        default: false
+        type: boolean
 
 permissions: {}
 
@@ -28,6 +32,7 @@ jobs:
       contents: write # one tag per move
     env:
       VERSION: ${{ inputs.version }}
+      BACK: ${{ inputs.back && 'back' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,7 +48,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          node scripts/promote-latest.mjs check "$VERSION" | tee -a "$GITHUB_OUTPUT"
+          node scripts/promote-latest.mjs check "$VERSION" "$BACK" | tee -a "$GITHUB_OUTPUT"
       - name: Check the signatures of this version
         run: |
           set -euo pipefail
@@ -55,9 +60,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ steps.may.outputs.name }}
+          TEXT: ${{ steps.may.outputs.text }}
         run: |
           set -euo pipefail
-          tag=$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f "tag=$NAME" -f "message=$VERSION" -f "object=$GITHUB_SHA" -f type=commit --jq .sha)
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f "tag=$NAME" -f "message=$TEXT" -f "object=$GITHUB_SHA" -f type=commit --jq .sha)
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$NAME" -f "sha=$tag" --jq .ref
       - name: Move the mark
         env:

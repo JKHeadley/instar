@@ -42,6 +42,26 @@ describe('may "latest" move?', () => {
     expect(newer('1.4.0', '1.3.9999')).toBe(true);
   });
 
+  it('undoes the newest move, also on the same day, and nothing older', () => {
+    const now = registry();
+    now['dist-tags'].latest = '1.3.11';
+    const back = (o: object = {}) => ask({ back: true, version: '1.3.10', statement: statement('a'), registry: now,
+      moves: [{ name: '2026-12-29', version: '1.3.9' }, { name: '2026-12-30', version: '1.3.11', from: '1.3.10' }], ...o });
+    expect(back()).toBe('2026-12-30-back');
+    expect(back({ day: '2027-01-02' })).toBe('2027-01-02-back');
+    expect(() => back({ version: '1.3.9', statement: statement('9') })).toThrow('before the newest move');
+    expect(() => back({ version: '1.3.12', statement: statement('c') })).toThrow('before the newest move');
+    expect(() => back({ moves: [] })).toThrow('before the newest move');
+    expect(() => back({ moves: [{ name: '2026-12-30', version: '1.3.11' }] })).toThrow('before the newest move');
+    expect(() => back({ moves: [{ name: '2026-12-30', version: '1.3.12', from: '1.3.10' }] })).toThrow('settled first');
+    expect(() => back({ statement: null })).toThrow('no statement');
+    // After it: no second step back, nothing forward that day, forward again the next day.
+    const undone = [{ name: '2026-12-30', version: '1.3.11' }, { name: '2026-12-30-back', version: '1.3.10' }];
+    expect(() => ask({ back: true, version: '1.3.9', statement: statement('9'), moves: undone })).toThrow('before the newest move');
+    expect(() => ask({ moves: undone })).toThrow('already moved today');
+    expect(ask({ day: '2026-12-31', moves: undone })).toBe('2026-12-31');
+  });
+
   it('wants the statement of our own release workflow about exactly this build', () => {
     expect(() => ask({ statement: null })).toThrow('no statement');
     expect(() => ask({ statement: statement('c') })).toThrow('no statement');
@@ -74,7 +94,7 @@ describe('may "latest" move?', () => {
     };
     await expect(check('1.3.11', { now: () => clock, read })).rejects.toThrow('already moved today (2026-12-30)');
     expect(pacific(clock)).toBe('2026-12-31');
-    await expect(check('1.3.11', { now: () => clock, read })).resolves.toBe('name=latest-moved/2026-12-31');
+    await expect(check('1.3.11', { now: () => clock, read })).resolves.toBe('name=latest-moved/2026-12-31\ntext=1.3.11 from 1.3.10');
   });
 
   it('counts the day in California, also in summer', () => {
