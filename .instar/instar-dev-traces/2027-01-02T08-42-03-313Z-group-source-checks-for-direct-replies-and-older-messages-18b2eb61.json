@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-source-checks-for-direct-replies-and-older-messages",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T08:42:03.313Z",
+  "artifactPath": "upgrades/side-effects/group-source-checks-for-direct-replies-and-older-messages.md",
+  "artifactSha256": "37a8c9db93be484b3910293e452c3d8f63c9f7ee61062f8b7305b9b90e2ec930",
+  "coveredFiles": [
+    "src/core/attribution/AttributionAudit.ts",
+    "src/core/attribution/AttributionService.ts",
+    "src/core/attribution/attributionRuntime.ts",
+    "src/core/attribution/recordEligibility.ts",
+    "src/core/cosOwnerPauseSource.ts",
+    "tests/unit/attribution/attributionRuntime.test.ts",
+    "tests/unit/attribution/recordEligibility.test.ts",
+    "tests/unit/cos-owner-pause.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The change corrects how the existing check records a claim. It adds no permission or delivery rule.",
+  "eli16Path": "upgrades/side-effects/source-checks-for-direct-replies-and-older-messages.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-source-checks-for-direct-replies-and-older-messages.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5331a4d548213a5a9e48edc3ef874bb57df6471d8a8620573d9ae779c466a43d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T08:42:03.770Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
