@@ -22,7 +22,9 @@ import { MachineIdentityManager, pemToBase64, sign as edSign } from './MachineId
 import { assertValidMachineId, IdentityStore } from './IdentityStore.js';
 import { identityFenceGeneration } from './IdentityFence.js';
 import { DEVICE_SIG_VERSION, DEVICE_TIME_WINDOW_MS, isStrictLowSDer, parseDevicePublicKey } from './MobileDeviceKeys.js';
-import { isAppConversationKey } from './appConversationText.js';
+import { canonicalConversationKey, isAppConversationKey } from './appConversationText.js';
+import type { StoredReplyReference } from './quotedReply.js';
+import { isExactStopMessage } from './exactStopWords.js';
 import { attachmentProjection, canonicalJson, type AttachmentProjection } from './appMediaTypes.js';
 import { verifyMachineSignature } from './machineSignatureVerify.js';
 import type { MachineKeyLookup, MachineSignature, MachineSigner, SignedMachinePayload } from './machineSignatureVerify.js';
@@ -178,6 +180,8 @@ export interface VerifiableRecord {
   origin?: StoredDeviceOrigin;
   receivedAt?: string;
   receipt?: ReceiptSignature;
+  /** The answered message as stored; its address must be the one the person signed. */
+  replyTo?: StoredReplyReference;
   /** A `media-message`: the stored attachments (absent on a plain message). */
   attachments?: ReadonlyArray<AttachmentProjection>;
 }
@@ -282,7 +286,14 @@ export function verifyRecordedOrigin(record: VerifiableRecord, ledger: LedgerVie
   if (!sigOk) return 'failed';
   // A Slack record's path names a machine-local alias; its receipt (v2) binds the stored key below.
   const slack = isSlackStoreKey(record.conversationKey);
-  const expectedPath = slack ? null : sendPathFor(record.conversationKey);
+  const sendPath = slack ? null : sendPathFor(record.conversationKey);
+  // An answer is signed on its own path, so a link added to or dropped from a stored message fails here.
+  // An exact stop sent as an answer is a plain stop: nothing is looked up and no link is stored.
+  const reply = record.replyTo;
+  if (reply && (!isAppConversationKey(record.conversationKey) || !reply.eventId
+    || canonicalConversationKey(reply.conversationKey) !== canonicalConversationKey(record.conversationKey))) return 'failed';
+  const stopAsReply = !reply && isAppConversationKey(record.conversationKey) && isExactStopMessage(record.text) && o.pathWithQuery === `${sendPath}/reply`;
+  const expectedPath = reply || stopAsReply ? `${sendPath}/reply` : sendPath;
   if (o.method.toUpperCase() !== 'POST') return 'failed';
   if (slack ? !SLACK_SEND_PATH_RE.test(o.pathWithQuery) : (!expectedPath || o.pathWithQuery !== expectedPath)) return 'failed';
   const receivedMs = record.receivedAt ? Date.parse(record.receivedAt) : NaN;
@@ -297,12 +308,13 @@ export function verifyRecordedOrigin(record: VerifiableRecord, ledger: LedgerVie
   if (typeof o.bodyB64 === 'string') {
     const body = Buffer.from(o.bodyB64, 'base64');
     if (sha256Hex(body) !== o.bodySha256) return 'failed';
-    let parsed: { text?: unknown; attachments?: unknown };
+    let parsed: { text?: unknown; attachments?: unknown; replyTo?: { eventId?: unknown } | null };
     try { parsed = JSON.parse(body.toString('utf8')) as typeof parsed; } catch { return 'failed'; } // @silent-fallback-ok — an unparseable signed body is a failed check
     // A media message's caption may be absent; a plain message always has text.
     const text = parsed.text === undefined && record.attachments ? '' : parsed.text;
     // The send routes trim the signed text before storing it (1-4000 characters after trimming).
     if (typeof text !== 'string' || text.trim() !== record.text) return 'failed';
+    if (reply && parsed.replyTo?.eventId !== reply.eventId) return 'failed';
     if (record.attachments && !signedAttachmentsMatch(parsed.attachments, record.attachments)) return 'failed';
     mode = 'exact';
   } else if (o.redaction) {
