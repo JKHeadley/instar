@@ -1,5 +1,4 @@
 // dashboardEntry supplies the release and integrity list in this script's first line.
-// Notification module slot for web push and notification clicks.
 const prefix = 'instar-console-page-';
 const scopePath = '/dashboard/console/';
 const page = scopePath + 'index.html';
@@ -77,4 +76,24 @@ if (release) self.addEventListener('fetch', event => {
   if (!url.pathname.startsWith(mount + '/')) return;
   const asset = url.pathname.slice(mount.length);
   if (asset !== page && Object.prototype.hasOwnProperty.call(files, asset)) event.respondWith(saved(asset));
+});
+
+function safeChat(ref) {
+  return typeof ref === 'string' && /^(?:app:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|telegram:[1-9]\d{0,15})$/i.test(ref) ? ref : null;
+}
+
+if (release) self.addEventListener('push', event => {
+  let ref = null;
+  try { ref = safeChat(event.data?.json()?.ref); }
+  catch { ref = null; } // @silent-fallback-ok — a missing chat opens the list
+  event.waitUntil(self.registration.showNotification('Instar', {
+    body: ref ? 'You have a new reply.' : 'Open Chats to see your replies.', data: { ref },
+  }));
+});
+
+if (release) self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const ref = safeChat(event.notification.data?.ref);
+  const target = absolute(scopePath) + '#/work/chats?alert=1' + (ref ? '&c=' + encodeURIComponent(ref) : '');
+  event.waitUntil(self.clients.openWindow(target));
 });
