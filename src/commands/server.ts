@@ -379,7 +379,8 @@ import { PeerEndpointRecorder } from '../core/PeerEndpointRecorder.js';
 import { HttpLiveTailTransport } from '../core/HttpLiveTailTransport.js';
 import { LiveTailBuffer } from '../core/LiveTailBuffer.js';
 import { LiveTailSource } from '../core/LiveTailSource.js';
-import { formatTailRow, readTailRows, takeOverUnanswered, tailAsHistory, MAX_TAIL_AGE_MS } from '../core/leaderTail.js';
+import { formatTailRow, readTailRows, takeOverUnanswered, tailAsHistory, personMessageInTail, MAX_TAIL_AGE_MS } from '../core/leaderTail.js';
+import { neverSilentPersonMessages } from '../server/neverSilentRoutes.js';
 import { HandoffWireTransport } from '../core/HandoffWireTransport.js';
 import { createHandoffReceiverWiring } from '../core/handoffReceiverWiring.js';
 import { createHandoffSentinelBootWiring } from '../core/handoffSentinelBootWiring.js';
@@ -32147,7 +32148,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           // dev-live-in-dryRun / dark fleet; subordinate to sessionPool live AND
           // ≥2 machines (the engine's own gates).
           {
-            const { StaleOwnerReleaseEngine, DEFAULT_STALE_OWNER_RELEASE_CONFIG, mergeStaleOwnerReleaseLiveSettings } = await import('../core/StaleOwnerReleaseEngine.js');
+            const { StaleOwnerReleaseEngine, DEFAULT_STALE_OWNER_RELEASE_CONFIG, mergeStaleOwnerReleaseLiveSettings, RECENT_PERSON_MS } = await import('../core/StaleOwnerReleaseEngine.js');
             const unroutableOwnerMod = await import('../core/unroutableOwner.js');
             const { MachineHeartbeat: SorHeartbeatReader } = await import('../core/MachineHeartbeat.js');
             const sorHeartbeatReader = new SorHeartbeatReader({ stateDir: config.stateDir, machineId: 'stale-owner-release-reader' });
@@ -32200,6 +32201,12 @@ export async function startServer(options: StartOptions): Promise<void> {
               listOwnershipRecords: () => {
                 try { return ownReg.all(); } catch { return []; /* @silent-fallback-ok — no records → nothing to evaluate this tick */ }
               },
+              // Who waits moves first: what this machine saw itself, and what the last leader sent before it was gone.
+              personMessages: () => [
+                ...neverSilentPersonMessages(),
+                ...(liveTailBuffer?.topicsChangedWithin(RECENT_PERSON_MS) ?? [])
+                  .flatMap((t) => personMessageInTail(t, readTailRows(liveTailBuffer?.getTail(t).content ?? ''), Date.now())),
+              ],
               // trustworthy-machine-load D5: honest owner wording in notices (display only).
               ownerLiveness: (machineId) => machinePoolRegistry?.getCapacity(machineId)?.liveness,
               // Unroutable-owner release (spec §2): registry standing of a topic owner.
