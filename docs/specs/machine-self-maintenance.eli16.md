@@ -54,7 +54,10 @@ signal cannot close anything or lose work. At first it only writes down what it 
 closes any left behind, but only ones Instar opened, and the operator's own Chrome can never match.
 Being old is not enough: a browser closes only if its task said it was done, its time limit ran out
 with no renewal, or the session that opened it is confirmed gone. A browser with text typed into a
-form, or one the check cannot read, is kept and reported. There is a limit on how many can be open.
+form, or one the check cannot read, is kept and reported. On a Mac, Instar can keep answering
+you while it checks the download folder. A recent change to an unfinished download keeps the browser
+open. If the folder check takes more than five seconds, Instar leaves the browser open and skips that
+folder for an hour. Restarting Instar clears the wait. There is a limit on how many can be open.
 
 **An honest "locked" answer.** The one flag that misled us becomes one input among several. The answer
 is now locked, screensaver or sleeping display, unlocked, or "unknown" when the evidence disagrees.

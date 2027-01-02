@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-keep-answering-during-download-checks",
+  "sessionId": "24ba29f4-d107-4c75-bbde-3eedc594dca0",
+  "timestamp": "2027-01-02T11:18:11.378Z",
+  "artifactPath": "upgrades/side-effects/group-keep-answering-during-download-checks.md",
+  "artifactSha256": "70d4e4499f5d318d102e39b167257db237dbe60e75cecbf5de53f7ecdbcdc673",
+  "coveredFiles": [
+    "src/core/BrowserCareProbes.ts",
+    "tests/e2e/machine-maintenance-lifecycle.test.ts",
+    "tests/unit/machine-maintenance-browser-care.test.ts",
+    "tests/unit/machine-maintenance-watch-only.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The existing macOS check changes how it reads a folder. It adds no setting, persistent record or new right to close a browser.",
+  "eli16Path": "upgrades/side-effects/keep-answering-during-download-checks.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-keep-answering-during-download-checks.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "409a54c13e9fad80e3875726f38c10b831d0dffe95c6923e13394306f33b27a5",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T11:18:11.793Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
