@@ -23,6 +23,7 @@ export const SILENCE_CLASSES: Readonly<Record<Exclude<SilenceClass, 'undetermine
   crashed: 'The engine process exited, crashed, or the session is gone or showing a fatal error.',
   'working-slow': 'The session is visibly still working on the message (thinking, running tools, making progress) and is simply taking time.',
   'message-not-delivered': 'The session is idle and healthy but shows no sign the waiting message ever arrived in it.',
+  'gone-quiet': 'The session has the message and has stopped: nothing runs, nothing on the screen or in its record changes, no error and no question is open, and it never answered. Only when the message calls for an answer or for work: after a mere thank-you or goodbye choose "other".',
   other: 'Something else is stopping the reply, or the text is too contradictory to tell.',
 };
 

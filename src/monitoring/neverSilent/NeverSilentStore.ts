@@ -54,6 +54,7 @@ export type SilenceClass =
   | 'crashed'
   | 'working-slow'
   | 'message-not-delivered'
+  | 'gone-quiet'
   /** Structural only (never a judge answer): the message is held for the other machine that runs the conversation. */
   | 'waiting-for-machine'
   /** Structural receipt fact, never a model judgment or an engine-recovery trigger. */
