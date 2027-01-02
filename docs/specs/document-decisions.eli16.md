@@ -16,6 +16,6 @@
 
 **Rolling it out.** If you run Echo on two machines, the buttons appear once both have the update, so one machine never gets confused by rows it can't read yet.
 
-**For now, one machine confirms.** Until a later security fix (SEC-088), only the machine your phone is paired with marks the document Approved, clears it from Needs-you and tells the conversation. Your other machines add a note that an answer from your phone is waiting for confirmation, and change nothing else. Your Approve and Decline buttons always stay, so a fake answer can never take them away. An answer whose phone signature does not check out is thrown away.
+**For now, one machine confirms.** Until a later security fix (SEC-088), only the machine your phone is paired with marks the document Approved and tells the conversation. Your other machines add a note that an answer is waiting for confirmation. While it waits, they leave that same question out of Needs-you; that approves nothing, and the document stays open for your answer. A new question, a new version or an answer that turns out to be invalid is listed again. Your Approve and Decline buttons always stay, so a fake answer can never take them away. An answer whose phone signature does not check out is thrown away.
 
 **Undo.** Revert the change; answers already given stay readable.

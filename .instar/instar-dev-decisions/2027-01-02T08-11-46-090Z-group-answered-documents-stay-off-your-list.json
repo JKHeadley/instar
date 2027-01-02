@@ -1,0 +1,117 @@
+{
+  "ts": "2027-01-02T08:11:46.090Z",
+  "slug": "group-answered-documents-stay-off-your-list",
+  "headCommit": "ab73e1599ac63ac82cb8006b6cb0cd0957a0abef",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 16,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/document-decisions.md",
+      "src/documents/service.ts",
+      "src/documents/store.ts"
+    ],
+    "addedLines": 11,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "af40192867c00fad91df4290a5a68efb6481ca14d598bf5a8d8e8fd92e33ff8c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This narrows one existing list by a comparison of stored values. It adds no permission, setting, route or stored record.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T08-11-18-820Z-group-answered-documents-stay-off-your-list-d4fed932.json",
+      "hash": "863b49b0b32ded13f7fd148b29a07bb65b1c9c5f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-answered-documents-stay-off-your-list.md",
+      "hash": "6665edba664a8f80128858fe3d9da5da17755109",
+      "stagedHash": "6665edba664a8f80128858fe3d9da5da17755109"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 370
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 162
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 148
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 210
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 405
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 263
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 67
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 527
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/document-decisions.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9f94f32c435712e1fa4d950328973a8a1107c1cf",
+        "stagedBlob": "b745ebf3b71bfd75172756d8f9115a7e9f5236d7"
+      },
+      {
+        "path": "src/documents/service.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "36ec2ed0d95709ac630cdc2a5056fd364357e489",
+        "stagedBlob": "e90713c78e92278c905b942268603e35ed8d2906"
+      },
+      {
+        "path": "src/documents/store.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "f8ae143702a11bb96267345576ba0a468c7a99bb",
+        "stagedBlob": "ea66d8ef9bea2bd99616e76e3de7bd74500064b4"
+      }
+    ]
+  }
+}

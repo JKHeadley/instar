@@ -551,7 +551,7 @@ export class DocumentService {
     return this.store.heldDecisionsOf(docId).some((r) => r.askId === askId && r.onVersion === versionId);
   }
 
-  /** Every document where the owner is being asked (the Needs-you source, §3.7). Owner view. */
+  /** Every document where the owner still has to answer (the Needs-you source, §3.7). Owner view. */
   waitingOnOwner(opts: { sharedTitles: boolean } = { sharedTitles: true }): Array<{ id: string; title: string | null; question: string | null; versionLabel: number | null; primary: ConversationRef }> {
     const out = [];
     for (const id of this.store.docIds()) {
@@ -563,6 +563,12 @@ export class DocumentService {
       if (s.asks.size === 0) continue;
       const v = decisionView(s);
       if (!v.ask || !v.needsOwner) continue;
+      // An answer to exactly this question and version waits here until the phone's own machine confirms it:
+      // asking again would be a repeat. It settles nothing: a refused answer, a new question or a new version is
+      // listed again. Two answers that crossed always need the owner, and a row from a backup is never checked
+      // again, so neither is left out.
+      const newest = latestVersion(s)?.versionId ?? null;
+      if (!v.crossed && this.store.heldDecisionsOf(id, ['origin-held']).some((r) => r.askId === v.ask!.askId && r.onVersion === newest)) continue;
       const f = this.facts(id);
       if (!f || f.tombstoned || f.purged) continue;
       // Owner-reach sessions never read a shared document's text (viewer §3.3): metadata only for those.
