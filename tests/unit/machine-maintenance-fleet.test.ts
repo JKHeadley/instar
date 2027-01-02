@@ -205,7 +205,8 @@ describe('machine maintenance on the fleet: registries agree', () => {
       { where: { outcome: 'wrong' }, dedupe: 'reason' },
     ]);
     expect(deriveLadderRung(controls!, {}, {}).rung).toBe('dark');
-    expect(deriveLadderRung(controls!, { developmentAgent: true }, {}).rung).toBe('dev-agent-live');
+    // Nothing set: the code keeps to its plan only and restarts nothing.
+    expect(deriveLadderRung(controls!, { developmentAgent: true }, {}).rung).toBe('dry-run');
     expect(deriveLadderRung(controls!, { developmentAgent: true, machineMaintenance: { enabled: false } }, {}).rung).toBe('dark');
   });
 });
