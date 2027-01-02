@@ -44,6 +44,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "Process-local memo of files already flushed, reached through SecretStore. It only skips a repeat fsync of unchanged content and holds no inbound-delivery or lifecycle logic."
     },
     {
+      "file": "src/core/appClient.ts",
+      "reason": "Reads the app's own version note (platform, version, build) from a pairing request, reached through the mobile pairing service. No imports, no I/O and no state; no check reads it, and it has no part in the certified delivery path."
+    },
+    {
       "file": "src/lifeline/pollDecision.ts",
       "reason": "Pure reading of the polling settings, reached through takeoverReadiness, whose report shape the shared types name. No imports, no I/O and no state; it has no part in the certified delivery path."
     },

@@ -103,6 +103,7 @@ import {
 } from '../core/MobilePeople.js';
 import { parseReaderKey } from '../core/ConversationReadMarkers.js';
 import { MEDIA_OFF_ACTION } from './mobileMediaOff.js';
+import { readAppClient, type AppClient } from '../core/appClient.js';
 
 export const MOBILE_REDEEM_PATH = '/mobile/pairing-codes/redeem';
 export const MOBILE_PING_PATH = '/mobile/pairing-codes/ping';
@@ -1058,7 +1059,7 @@ export class MobilePairingService {
    * The one approval funnel (spec §3.1). Synchronous from the read to the registry write, so two
    * answers never interleave. An approval names one device id, whose row is pending exactly once.
    */
-  approvePending(deviceId: string, via: ApprovedVia, opts: { approvedBy?: string } = {}): ApproveOutcome {
+  approvePending(deviceId: string, via: ApprovedVia, opts: { approvedBy?: string; approvedWith?: AppClient } = {}): ApproveOutcome {
     const outcome = this.approveOutcome(deviceId, via, opts);
     featureEvidence.record('mobilePairing', outcome === 'approved'
       ? { kind: 'fired', reason: 'approved without a code', context: { deviceId, approvedVia: via, ...(opts.approvedBy ? { approvedBy: opts.approvedBy } : {}) } }
@@ -1066,7 +1067,7 @@ export class MobilePairingService {
     return outcome;
   }
 
-  private approveOutcome(deviceId: string, via: ApprovedVia, opts: { approvedBy?: string }): ApproveOutcome {
+  private approveOutcome(deviceId: string, via: ApprovedVia, opts: { approvedBy?: string; approvedWith?: AppClient }): ApproveOutcome {
     if (!isPairingApproveEnabled(this.deps.config)) return 'off';
     const waiting = this.waitingPhones();
     const d = waiting.find((x) => x.id === deviceId);
@@ -1089,7 +1090,7 @@ export class MobilePairingService {
     try {
       // Ledger row first (the durable intent), registry second, as confirm does; nothing is consumed on failure.
       this.keyLedger?.recordActivation(d, via, approvedAt);
-      const after = this.devices.applyConfirm(deviceId, { ok: true, approvedVia: via, approvedAt, ...(opts.approvedBy ? { approvedBy: opts.approvedBy } : {}) });
+      const after = this.devices.applyConfirm(deviceId, { ok: true, approvedVia: via, approvedAt, ...(opts.approvedBy ? { approvedBy: opts.approvedBy } : {}), ...(via === 'owner-phone' && opts.approvedWith ? { approvedWith: opts.approvedWith } : {}) });
       if (after?.status !== 'active') return 'failed';
     } catch (err) {
       this.deps.reportDegradation?.('MobilePairing.registryWrite', err);
@@ -1482,12 +1483,14 @@ export function mountPublicMobilePairingRoutes(app: Application, svc: MobilePair
     }
     let created: ReturnType<DeviceRegistry['createPending']>;
     try {
+      const enrolledWith = readAppClient(body);
       created = svc.devices.createPending({ deviceName: cleanText(body.deviceName), label: r.label, publicKey, host: reqHost!, userId: r.person?.userId ?? null, role: r.person?.role ?? 'owner',
         ...(sameNetworkArrival ? { addressKind: 'same-network' as const, pinnedKeyHash: body.pinnedKeyHash as string } : {}),
         ...(approval === 'computer' ? { admission: 'at-computer' as const } : {}),
         ...(r.watchId ? { outcomeWatchId: r.watchId } : {}),
         // mac-qr-pairing §4: display-only, untrusted like deviceName; the Mac app says so, a key-bound code implies it.
-        ...(r.boundKey || body.deviceKind === 'computer' ? { deviceKind: 'computer' as const } : {}) });
+        ...(r.boundKey || body.deviceKind === 'computer' ? { deviceKind: 'computer' as const } : {}),
+        ...(enrolledWith ? { enrolledWith } : {}) });
     } catch (err) {
       svc.outcomes?.markOutcome(r.watchId, 'ended');
       svc.deps.reportDegradation?.('MobilePairing.registryWrite', err);
@@ -1780,7 +1783,7 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     const outcomes = svc.outcomes ? { pairingOutcomes: svc.outcomes.outcomes() } : {};
     if (req.query.scope !== 'pool' || !poolCtx) { res.json({ devices: local, ...outcomes }); return; }
     const pool = await fetchPoolDevices(poolCtx);
-    const peers = showBuild ? pool.rows : pool.rows.map(({ appBuild: _appBuild, ...row }) => row);
+    const peers = showBuild ? pool.rows : pool.rows.map(({ appBuild: _appBuild, enrolledWith: _enrolledWith, approvedWith: _approvedWith, ...row }) => row);
     const devices = [...local, ...peers].sort((a, b) => String(b.pairedAt).localeCompare(String(a.pairedAt)));
     res.json({ devices, pool: { failed: pool.failed }, ...outcomes });
   });
@@ -2887,6 +2890,8 @@ function publicDeviceView(d: DeviceRecord, machine: string | null, svc?: MobileP
     ...(isBrowserDevice(d) ? { client: 'browser', lastSeenAt: d.lastSeenAt ?? null, ...(svc && !svc.browserOn() ? { switchedOff: true } : {}) } : {}),
     ...(showFingerprint && d.fingerprint ? { fingerprint: d.fingerprint } : {}),
     ...(showBuild && status === 'active' && d.appBuild ? { appBuild: d.appBuild } : {}),
+    ...(showBuild && status === 'active' && d.enrolledWith ? { enrolledWith: d.enrolledWith } : {}),
+    ...(showBuild && status === 'active' && d.approvedWith ? { approvedWith: d.approvedWith } : {}),
     ...(d.approvedAt ? { approvedAt: d.approvedAt } : {}), ...(d.revokedAt ? { revokedAt: d.revokedAt } : {}),
     // The app enrolled on that machine's own computer: not an owner phone for another machine's first-phone rule.
     ...(d.localBinding ? { localInstall: true } : {}),
