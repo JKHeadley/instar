@@ -1273,7 +1273,7 @@ let _agentIdentityServer: import('../core/AgentIdentityAdoption.js').AgentIdenti
 let _interruptedMoveResumeReceiver: InterruptedMoveResumeReceiver | null = null;
 /** The autonomy manager, late-bound for the org-apply mesh handler (org-pack-and-join §Multi-machine). */
 let _orgAutonomy: import('../core/AutonomyProfileManager.js').AutonomyProfileManager | null = null;
-let _identityMeshSend: ((machineId: string, command: import('../core/MeshRpc.js').MeshCommand, timeoutMs: number) => Promise<{ ok: boolean; result?: unknown; reason?: string }>) | null = null;
+let _identityMeshSend: ((machineId: string, command: import('../core/MeshRpc.js').MeshCommand, timeoutMs: number) => Promise<{ ok: boolean; result?: unknown; reason?: string; status?: number; kind?: string }>) | null = null;
 let _identityPresencePull: (() => Promise<unknown>) | null = null;
 // session-pool-move-nudge — late-bound for the same reason: the drain wrapper and the verb's
 // handler are built before the puller and the mesh client. Null ⇒ replication off ⇒ strict no-op.
@@ -1629,6 +1629,7 @@ let _operatorNotice: ((text: string) => Promise<boolean | import('../messaging/N
 // (defined outside startServer) can delegate to it once startServer wires it.
 // Null until startServer constructs it; the Telegram /restart handler falls
 // back to the inline kill+respawn path when null (e.g. early in boot).
+let _restartOwnership: import('../core/SessionRefresh.js').RestartOwnership | undefined;
 let _sessionRefresh: import('../core/SessionRefresh.js').SessionRefresh | null = null;
 // Cross-machine convergence (Fix #3 observability): the WS1.3 OwnershipReconciler, hoisted so
 // the `/pool/reconciler` readout (status + per-topic explain) can reach it. Null until the
@@ -2655,7 +2656,9 @@ function wireTelegramCallbacks(
       console.warn(`[telegram /restart] SessionRefresh not yet wired; not restarted: sessionName=${sessionName} topicId=${topicId}`);
       return restartRefusalText(undefined);
     }
-    const result = await _sessionRefresh.refreshSession({ sessionName, reason: 'telegram-/restart' });
+    const result = await _sessionRefresh.restartCommand(sessionName, topicId);
+    if (result.ok && result.restartedOn) return `Session restarted on ${result.restartedOn}.`;
+    if (!result.ok && (result.code === 'restart_waiting' || result.code === 'restart_unconfirmed')) return result.message;
     if (!result.ok) {
       console.warn(`[telegram /restart] SessionRefresh refused sessionName=${sessionName} code=${result.code}`);
     }
@@ -27434,6 +27437,31 @@ export async function startServer(options: StartOptions): Promise<void> {
       _sessionRefresh = new SessionRefresh({
         deadTopicPlacement: {
           self: () => _meshSelfId,
+          peers: () => {
+            const mgr = coordinator?.managers?.identityManager;
+            if (!mgr) return [];
+            const self = _meshSelfId ?? (mgr.hasIdentity() ? mgr.loadIdentity().machineId : null);
+            return mgr.getActiveMachines().map(m => m.machineId).filter(id => id !== self);
+          },
+          send: (id, command, timeout) => _identityMeshSend?.(id, command, timeout) ?? Promise.resolve({ ok: false }),
+          ownership: () => _restartOwnership,
+          isStandingDown: (topic, name) => {
+            const reg = _standDownRegistryRef();
+            return !!reg && (reg.isEnforcing(reg.getByTopic(topic)) || reg.isEnforcing(reg.getBySession(name)));
+          },
+          // Direct commands precede appendToLog. Only this request can supersede a saved stop.
+          stopped: (topic, since, direct) => sharedOperatorStopSince(topic, new Date(since).toISOString())
+            || operatorStopTimes.lastStop(topic) >= since
+            || promiseStopHolds(topic, new Date(direct ? since : 0).toISOString()),
+          profileAt: topic => _topicProfileStore?.resolve(topic)?.updatedAt,
+          modelChoice: topic => {
+            const profile = _topicProfileStore?.resolve(topic);
+            return profile ? JSON.stringify([profile.framework, profile.model, profile.modelTier]) : undefined;
+          },
+          pullProfile: async (topic, sender) => {
+            _topicProfileCarrier?.onTopicAcquired(topic, sender);
+            await _topicProfileCarrier?.settle(topic, 16_000);
+          },
           activeOwner: key => {
             const record = _ownershipReadForDrain?.(key);
             return record?.status === 'active' ? record.ownerMachineId : null;
@@ -30300,6 +30328,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const poolBeat = (): void => {
             refreshPool();
             poolReadinessLog.tick();
+            void _sessionRefresh?.resumeWaiting({ ownership: true }).catch(err => console.warn('[SessionRefresh] ownership check failed', err));
             // agent-sessions-placed-by-load §1b: reconcile helpers placed on peers (no-op when off).
             void agentSessionPlacementMod.getActiveAgentSessionPlacement()?.tick().catch(() => { /* @silent-fallback-ok — a failed pass changes no entry; the next tick retries */ });
           };
@@ -32305,6 +32334,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 try { workingSetPullCoordinator?.onTopicAccepted(topic); } catch { /* @silent-fallback-ok — the carrier queues durably; a failed kick is retried by its own sweep */ }
               },
               onClaimed: (topic, episodeId, prevOwner) => {
+                void _sessionRefresh?.resumeWaiting({ claimed: Number(topic) }).catch(err => console.warn('[SessionRefresh] takeover restart failed', err));
                 console.log(pc.yellow(`  [StaleOwnerRelease] claimed topic ${topic} from ${prevOwner} (episode ${episodeId}) — resume rides the paced queue`));
                 try { void _inboundQueue?.onOwnershipTransition(String(topic)).catch((err) => console.error('[StaleOwnerRelease] queue resume failed:', err)); } catch (err) { console.error('[StaleOwnerRelease] queue resume failed:', err); }
               },
@@ -32455,6 +32485,12 @@ export async function startServer(options: StartOptions): Promise<void> {
                 : {}),
             });
           } catch { /* observability never endangers the observed */ }
+        };
+
+        _restartOwnership = {
+          registry: ownReg,
+          shared: !!durableOwnershipStore && _replicationOn && !!coherenceJournal,
+          emit: emitPlacement,
         };
 
         // ── Ownership Follows Live Work (docs/specs/ownership-follows-live-work.md) ──
@@ -33381,7 +33417,14 @@ export async function startServer(options: StartOptions): Promise<void> {
               const { applyRemoteCare } = await import('../monitoring/machineMaintenance/DrainRehearsal.js');
               return applyRemoteCare(cmd, sender);
             },
+            'refresh-live-topic': (cmd, sender) => cmd.type === 'refresh-live-topic'
+              ? _sessionRefresh?.restartObserved(cmd, sender) ?? { ok: false, code: 'restart_unconfirmed', message: 'The restart service is starting.' }
+              : undefined,
             'session-status': (cmd, _sender, env) => {
+              if (cmd.type === 'session-status' && cmd.restartTopic !== undefined) {
+                const status = _sessionRefresh?.restartStatus(cmd.restartTopic);
+                return status ? { restartStatus: { topic: status.topic, recordId: status.recordId } } : {};
+              }
               let inviteAdvert;
               if (cmd.type === 'session-status' && cmd.invitePins) {
                 try { inviteAdvert = outboundPins?.advertise(env.sender, cmd.invitePins); }
@@ -34142,13 +34185,14 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Project Momentum S10 (§5, §6): the turn-end nudge and the stopgap's owner routing use this client.
           (await import('../server/projectMomentumS10Handle.js')).setMomentumMeshSend((machineId, command) => _momentumMeshSend!(machineId, command));
           _momentumMeshSend = async (machineId, command) => { const url = (_resolvePeerUrls?.() ?? []).find((p) => p.machineId === machineId)?.url; if (!url) throw new Error('no-url'); const res = await meshClient.send({ machineId, url }, command as never, 0, { timeoutMs: 15_000 }); if (!res.ok) throw new Error(`mesh:${res.reason ?? res.status}`); return res.result; };
-          const peerUrl = (machineId: string): string | null => {
+          const peerRope = (machineId: string) => {
             const entry = meshIdMgr.getActiveMachines().find((m) => m.machineId === machineId)?.entry;
-            if (!entry) return null;
+            if (!entry) return undefined;
             // Mesh initialization is best-effort; the shared funnel preserves
             // legacy reachability when it degraded before resolver assignment.
-            return resolveMeshPeerUrl(meshResolver, machineId, entry.endpoints, entry.lastKnownUrl);
+            return resolveMeshPeerCandidates(meshResolver, machineId, entry.endpoints, entry.lastKnownUrl)[0];
           };
+          const peerUrl = (machineId: string): string | null => peerRope(machineId)?.url ?? null;
           // Project Momentum S11: the purpose review sends its router-only commands through this signed client.
           purposeReviewHub.setSend(async (machineId, cmd, o) => { const url = peerUrl(machineId); if (!url) return { ok: false, reason: 'no-peer-url' }; const r = await meshClient.send({ machineId, url }, cmd, 0, { timeoutMs: o?.timeoutMs ?? 15_000 }); return { ok: r.ok, result: r.result, reason: r.reason, status: r.status }; });
           ownerRecordWiring.startOwnerRecordSync({
@@ -34249,9 +34293,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             });
           }
           _identityMeshSend = async (machineId, command, timeoutMs) => {
-            const url = peerUrl(machineId);
-            if (!url) return { ok: false, reason: 'no-url' };
-            return meshClient.send({ machineId, url }, command, 0, { timeoutMs });
+            const rope = peerRope(machineId);
+            if (!rope?.url) return { ok: false, reason: 'no-url' };
+            return { ...await meshClient.send({ machineId, url: rope.url }, command, 0, { timeoutMs }), kind: rope.kind };
           };
           // The nightly backup copy on one other machine of this agent (backup-off-machine-copy). No other machine: nothing.
           {
@@ -37368,6 +37412,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // §5.3(e): a returning peer drains any pending topic-profile pulls
             // that were parked for-protocol or backed-off against it.
             selectivityGate.preferences?.peerReturned(machineId);
+            void _sessionRefresh?.resumeWaiting({ online: machineId }).catch(err => console.warn('[SessionRefresh] returning peer check failed', err));
             void _topicProfileCarrier?.onPeerOnline(machineId).then(() => _topicProfileCarrier?.copyAheadAfterReturn(machineId)).catch(() => {});
             // Read markers (mobile-unread-messages §3.3): a returning peer's catch-up resumes from its saved cursor.
             _conversationUnreadRef?.onPeerOnline(machineId);

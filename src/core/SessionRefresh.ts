@@ -31,9 +31,14 @@
  * { ok: false, code: 'not_telegram_bound' } (code kept for back-compat).
  */
 
+import { isCloudflareEdgeFailure } from '../server/poolPeerFetch.js';
+import { gotNoReply } from './MeshRpcClient.js';
 import type { CodexResumeMap } from './CodexResumeMap.js';
 import { placeCodexMove, settleCodexMove } from './codexResumeRollout.js';
 import fs from 'node:fs';
+import { BRING_BACK_EPOCH_MARGIN } from './appConversationPool.js';
+import { waitingRestartKey } from './WriteDomainRegistry.js';
+import type { SessionOwnershipRegistry, CasResult } from './SessionOwnershipRegistry.js';
 import { placeResumeTranscript, type PlacementOutcome } from './claudeResumeTranscript.js';
 import { copyFileCloningLarge } from './cloneLargeFile.js';
 import path from 'node:path';
@@ -124,8 +129,24 @@ export function ensureResumeTranscriptInConfigHome(uuid: string, targetConfigHom
   }
 }
 
+type Restart = Pick<RefreshOptions, 'sessionName' | 'followUpPrompt' | 'reason' | 'fresh'>;
+type PeerRestart = Extract<import('./MeshRpc.js').MeshCommand, { type: 'refresh-live-topic' }>;
+export interface RestartOwnership {
+  registry: SessionOwnershipRegistry;
+  shared: boolean;
+  emit(key: string, result: CasResult, reason: 'failover' | 'reconcile', previous?: string): void;
+}
+
+type PendingRestart = {
+  request: Restart;
+  since: number;
+  origin?: { chat: number; message: number };
+  missing: string[];
+  observedOwner?: string;
+};
+
 export interface SessionRefreshDeps {
-  /** Read live placement only when reviving a dead Telegram topic. */
+  /** Read placement for Telegram restarts and running ownership checks. */
   deadTopicPlacement?: {
     self(): string | null;
     activeOwner(key: string): string | null;
@@ -133,6 +154,15 @@ export interface SessionRefreshDeps {
     /** True while a takeover has suspended the pin; such a pin decides nothing until its machine returns. */
     pinSuspended?(key: string): boolean;
     displayName(id: string): string;
+    peers?(): string[];
+    send?(id: string, command: PeerRestart | { type: 'session-status'; restartTopic: number }, timeout: number):
+      Promise<{ ok: boolean; result?: unknown; reason?: string; status?: number; kind?: string }>;
+    ownership?(): RestartOwnership | undefined;
+    isStandingDown?(topic: number, name: string): boolean;
+    stopped?(topic: number, since: number, direct: boolean): boolean;
+    profileAt?(topic: number): string | undefined;
+    modelChoice?(topic: number): string | undefined;
+    pullProfile?(topic: number, sender: string): Promise<void>;
   };
   sessionManager: SessionManager;
   state: StateManager;
@@ -245,6 +275,7 @@ export type RefreshResult =
   | {
       ok: true;
       newSessionName: string;
+      restartedOn?: string;
       /** §4.3 — this refresh proceeded OVER busy work with the mitigation
        *  payload attached (reactive-after-grace or force). Lets the swap
        *  orchestration avoid double-recording (the proceeded row is written). */
@@ -280,6 +311,8 @@ export type RefreshResult =
 
 export type RefreshFailureCode =
   | 'topic_elsewhere'
+  | 'restart_waiting'
+  | 'restart_unconfirmed'
   | 'rate_limited'
   | 'session_not_found'
   | 'not_telegram_bound'
@@ -445,12 +478,322 @@ export class SessionRefresh {
     return topicId;
   }
 
-  private deadTopicRefusal(topicId: number): Extract<RefreshResult, { ok: false }> | null {
+  private unconfirmed(message: string): RefreshResult {
+    return { ok: false, code: 'restart_unconfirmed', message };
+  }
+
+  /** The status answer names a particular running state record, never a reusable terminal name. */
+  restartStatus(topic: number, checkingKill = false, requireUnique = false) {
+    const tg = this.deps.telegram;
+    if (!tg || !Number.isSafeInteger(topic)) return undefined;
+    const name = tg.restartBinding(topic);
+    const running = this.deps.state.listSessions({ status: 'running' });
+    if (running.some(s => s.telegramTopicId === topic && s.tmuxSession !== name)) return undefined;
+    if (!name) return { topic, recordId: null };
+    if (requireUnique && running.filter(s => s.tmuxSession === name
+        || tg.getTopicForSession(s.tmuxSession) === topic).length !== 1) return undefined;
+    if (!checkingKill && this.inFlight.has(name)) return undefined;
+    const record = running.find(s => s.tmuxSession === name);
+    if (!this.deps.sessionManager.isSessionAlive(name)) return record ? undefined : { topic, recordId: null };
+    if (!record || (record.telegramTopicId != null && record.telegramTopicId !== topic)
+        || (tg.getTopicForSession(name) ?? tg.resolveTopicForSessionFromDisk(name)) !== topic) return undefined;
+    return { topic, recordId: record.id, name };
+  }
+
+  async restartObserved(cmd: PeerRestart, sender: string): Promise<RefreshResult> {
+    const { topicId, recordId, profileAt, reason, followUpPrompt, fresh } = cmd;
+    const p = this.deps.deadTopicPlacement;
+    const since = this.clock();
+    if (!Number.isSafeInteger(topicId) || typeof recordId !== 'string' || !recordId
+        || (fresh !== undefined && typeof fresh !== 'boolean')
+        || (reason !== undefined && (typeof reason !== 'string' || reason.length > 1000))
+        || (followUpPrompt !== undefined && (typeof followUpPrompt !== 'string' || followUpPrompt.length > 500_000))
+        || (profileAt !== undefined && (typeof profileAt !== 'string' || !Number.isFinite(Date.parse(profileAt))))) {
+      return this.unconfirmed('Invalid restart request.');
+    }
+    const observed = this.restartStatus(topicId);
+    const allowed = () => !p?.stopped?.(topicId, since, false) && !this.deadTopicRefusal(topicId);
+    const valid = () => allowed() && this.restartStatus(topicId, true)?.recordId === recordId;
+    if (!observed?.name || observed.recordId !== recordId || !allowed()) return this.unconfirmed('The conversation changed before the restart.');
+    const ready = () => {
+      if (!profileAt) return true;
+      const current = p?.profileAt?.(topicId);
+      return !!current && (current > profileAt || (current === profileAt && cmd.modelChoice === p?.modelChoice?.(topicId)));
+    };
+    if (!ready()) {
+      await p?.pullProfile?.(topicId, sender);
+      if (!ready()) return this.unconfirmed('The new conversation settings have not arrived yet.');
+      if (!valid()) return this.unconfirmed('The conversation changed while its settings were arriving.');
+    }
+    return this.refreshSession({ sessionName: observed.name, fresh, reason, followUpPrompt, beforeKill: () => valid() && ready() });
+  }
+
+  private readonly waiting = new Map<number, PendingRestart>();
+  private waitingKey?: string;
+
+  // Mesh identity is wired after SessionRefresh. Read once when it becomes available.
+  private restoreWaiting(): void {
+    const self = this.deps.deadTopicPlacement?.self();
+    if (!self || this.waitingKey) return;
+    const key = waitingRestartKey(self);
+    const saved = this.deps.state.get?.<[number, PendingRestart][]>(key);
+    for (const [topic, entry] of saved ?? []) {
+      if (entry.origin) this.waiting.set(topic, entry);
+    }
+    this.waitingKey = key;
+  }
+
+  private remember(topic: number, entry?: PendingRestart): void {
+    if (entry?.origin || this.waiting.get(topic)?.origin) {
+      if (!this.waitingKey) throw new Error('Cannot save a restart before machine identity is ready.');
+      const saved = [...this.waiting].filter(([id, p]) => id !== topic && p.origin);
+      if (entry?.origin) saved.push([topic, entry]);
+      this.deps.state.set(this.waitingKey, saved);
+    }
+    if (entry) this.waiting.set(topic, entry);
+    else this.waiting.delete(topic);
+  }
+
+  private programReason(missing: string[]): string {
+    const name = this.deps.deadTopicPlacement?.displayName(missing[0]!) || 'Another computer';
+    return `${name} does not answer and may still be running this conversation. Pin it to this computer only if you know it is not running elsewhere.`;
+  }
+
+  private expired(topic: number, pending: PendingRestart): RefreshResult | null {
+    if (pending.origin || this.clock() - pending.since < 15 * 60_000) return null;
+    this.remember(topic);
+    const reason = this.programReason(pending.missing);
+    console.warn('[SessionRefresh] restart expired', topic, reason);
+    return this.unconfirmed(reason);
+  }
+
+  private claimRestart(topic: number): boolean {
+    const placement = this.deps.deadTopicPlacement!;
+    const machineId = placement.self();
+    const ownership = placement.ownership?.();
+    if (!ownership || !machineId) return false;
+    const { registry, emit } = ownership;
+    const sessionKey = String(topic);
+    const record = registry.read(sessionKey);
+    const previous = record?.ownerMachineId;
+    const ctx = { sessionKey, sender: machineId, nonce: `restart:${machineId}:${this.clock()}` };
+    // An interrupted attempt can leave a placing record. Placing it again is refused, claiming it is not.
+    if ((!record || record.status === 'released') && !registry.cas({ type: 'place', machineId }, ctx).ok) return false;
+    const result = registry.cas({ type: 'force-claim', machineId, epochMargin: BRING_BACK_EPOCH_MARGIN },
+      { ...ctx, nonce: ctx.nonce + ':claim' });
+    if (!result.ok) return false;
+    emit(sessionKey, result, 'failover', previous);
+    return true;
+  }
+
+  private async restartAnswers(topic: number, peers: string[]) {
+    const p = this.deps.deadTopicPlacement!;
+    return Promise.all(peers.map(async id => {
+      try {
+        const reply = await p.send?.(id, { type: 'session-status', restartTopic: topic }, 3000);
+        const plain = reply?.result as { machineId?: unknown; restartStatus?: { topic: number; recordId: unknown } } | null | undefined;
+        const other = plain?.machineId !== undefined && plain.machineId !== id;
+        const status = reply?.ok === true && !other ? plain?.restartStatus : undefined;
+        if (status?.topic === topic && (status.recordId === null || (typeof status.recordId === 'string' && status.recordId))) {
+          return { id, record: status.recordId };
+        }
+        // Only a computer that could not be asked, or whose older program ignores the question, is silent.
+        // A refusal and an answer that decides nothing stay unclear.
+        const silent = reply?.ok === true
+          ? !!plain && plain.machineId === id && !('restartStatus' in plain)
+          : !!reply && (reply.status === undefined ? reply.reason === 'no-url'
+            : !reply.reason && isCloudflareEdgeFailure(reply.kind, reply.status));
+        return { id, record: undefined, silent };
+      } catch (err) { /* @silent-fallback-ok — no reply counts as missing below, never as absent. */
+        return { id, record: undefined, silent: gotNoReply(err) };
+      }
+    }));
+  }
+
+  private async locate(topic: number, request: Restart, peers: string[], since: number, prior?: PendingRestart, takeover?: string): Promise<RefreshResult | null> {
+    const p = this.deps.deadTopicPlacement!;
+    const answers = await this.restartAnswers(topic, peers);
+    if (prior) {
+      const expired = this.expired(topic, prior);
+      if (expired) return expired;
+    }
+    const origin = this.deps.telegram?.ownerRestartMessage?.(topic);
+    if (this.deadBoundTopic(request.sessionName) !== topic || p.stopped?.(topic, since, !!(origin || prior?.origin))
+        || (!takeover && p.peers?.().some(id => !peers.includes(id)))) {
+      this.remember(topic);
+      return this.unconfirmed('The conversation changed while I was checking where it runs.');
+    }
+    const owners = answers.filter(a => a.record);
+    const owner = owners[0];
+    if (takeover && (!owner || p.activeOwner(String(topic)) !== takeover)) {
+      if (prior) this.remember(topic, { ...prior, missing: [takeover] });
+      return null;
+    }
+    if (owners.length) this.remember(topic);
+    if (owners.length > 1) return this.unconfirmed('More than one computer is running this conversation.');
+    if (owner?.record) {
+      let stillUnknown = false;
+      const refusal = this.deadTopicRefusal(topic, () => { stillUnknown = true; });
+      if (!takeover && (refusal || !stillUnknown)) return refusal ?? this.unconfirmed('Ownership changed during the restart.');
+      const name = p.displayName(owner.id) || 'another computer';
+      const { fresh, reason, followUpPrompt } = request;
+      try {
+        const reply = await p.send?.(owner.id, {
+          type: 'refresh-live-topic', topicId: topic, recordId: owner.record, profileAt: p.profileAt?.(topic),
+          modelChoice: p.modelChoice?.(topic),
+          fresh, reason, followUpPrompt,
+        }, 30_000);
+        const result = reply?.ok ? reply.result as RefreshResult | undefined : undefined;
+        if (result?.ok === true && result.topicId === topic && typeof result.newSessionName === 'string') {
+          this.recordRefresh(request.sessionName);
+          return { ok: true, topicId: topic, newSessionName: result.newSessionName, restartedOn: name };
+        }
+        if (result?.ok === false && typeof result.message === 'string') {
+          return { ...result, message: `This conversation runs on ${name}. ${result.message}` };
+        }
+      } catch { /* @silent-fallback-ok — an uncertain write must never be repeated or fall back to a local start. */ }
+      return this.unconfirmed(`This conversation runs on ${name}. I could not confirm its restart.`);
+    }
+    const missing = answers.filter(a => a.record === undefined).map(a => a.id);
+    if (!missing.length) return null;
+    if (origin && prior?.origin && prior.request.sessionName === request.sessionName
+        && prior.origin.chat === origin.chat && origin.message > prior.origin.message
+        && missing.every(id => prior.missing.includes(id))) return null;
+    const newer = origin && (!prior?.origin || origin.chat !== prior.origin.chat || origin.message > prior.origin.message);
+    const pending: PendingRestart = newer || !prior ? { since, missing, request, origin } : { ...prior, missing };
+    if (!prior || newer || prior.missing.join() !== missing.join()) this.remember(topic, pending);
+    if (!pending.origin) return { ok: false, code: 'restart_waiting',
+      message: this.programReason(missing) + ' The restart expires after 15 minutes.' };
+    const shared = p.ownership?.()?.shared;
+    const retry = "I can't reach the other computer. If it's off, send /restart again and I'll start this chat here.";
+    return { ok: false, code: 'restart_waiting', message: peers.length === 1 || !shared
+      ? retry + (shared ? '' : " If the chat is still running there, you may get two answers until I can close one of them.")
+      : "I can't reach the computer this chat may be running on. I'll restart it as soon as I know it isn't still running there." };
+  }
+
+  private readonly nextOwnerCheck = new Map<number, number>();
+
+  /** A running session can outlive its release. Only the pool beat repairs it. */
+  private async reconcileRunning(): Promise<void> {
+    const { telegram, state, deadTopicPlacement: p } = this.deps;
+    const machineId = p?.self();
+    const ownership = p?.ownership?.();
+    if (!telegram || !p?.peers || !p.isStandingDown || !machineId || !ownership?.shared || !p.peers().length) return;
+    const { registry } = ownership;
+    const now = this.clock();
+    for (const [topic, until] of this.nextOwnerCheck) {
+      if (until <= now) this.nextOwnerCheck.delete(topic);
+    }
+
+    for (const session of state.listSessions({ status: 'running' })) {
+      const { tmuxSession: name, id } = session;
+      const topic = session.telegramTopicId ?? telegram.getTopicForSession(name);
+      if (topic == null || !Number.isSafeInteger(topic) || this.nextOwnerCheck.has(topic)) continue;
+      const sessionKey = String(topic);
+      const before = registry.read(sessionKey);
+      // The landed nonce identifies our own unfinished place, even after server restart.
+      const base = `running-owner:${machineId}:${sessionKey}:${id}`;
+      // Released here last: a silent computer cannot block the return, an answer that it runs there still does.
+      const ours = before?.ownerMachineId === machineId && (before.status === 'released' || before.nonce === base + ':ours');
+      const nonce = ours ? base + ':ours' : base;
+      const retry = before?.status === 'placing' && before.ownerMachineId === machineId && before.nonce === nonce;
+      if (before && before.status !== 'released' && !retry) continue;
+
+      const eligible = () => {
+        const pin = p.hardPin(sessionKey);
+        if ((pin && pin !== machineId) || p.isStandingDown?.(topic, name) !== false) return false;
+        const live = this.restartStatus(topic, false, true);
+        return live?.name === name && !!live.recordId && live.recordId === id;
+      };
+      try {
+        if (!eligible()) continue;
+        const peers = p.peers();
+        if (!peers.length) return;
+        this.nextOwnerCheck.set(topic, this.clock() + 5 * 60_000);
+        const answers = await this.restartAnswers(topic, peers);
+        if (answers.some(a => a.record !== null && !(ours && a.silent))) continue;
+        const currentPeers = p.peers();
+        const current = p.ownership?.();
+        if (!current?.shared || current.registry !== registry || p.self() !== machineId
+            || !currentPeers.length || currentPeers.some(id => !peers.includes(id)) || !eligible()) continue;
+        const observed = registry.read(sessionKey);
+        if (observed?.status !== before?.status || observed?.ownershipEpoch !== before?.ownershipEpoch
+            || observed?.ownerMachineId !== before?.ownerMachineId || observed?.nonce !== before?.nonce) continue;
+
+        const ctx = { sessionKey, sender: machineId, nonce };
+        let expected = observed;
+        if (!retry) {
+          const placed = registry.cas({ type: 'place', machineId }, ctx);
+          if (!placed.ok) continue;
+          expected = placed.record;
+        }
+        const landed = registry.read(sessionKey);
+        if (landed?.status !== 'placing' || landed.ownerMachineId !== machineId
+            || landed.nonce !== nonce || landed.ownershipEpoch !== expected?.ownershipEpoch) continue;
+        const result = registry.cas({ type: 'claim', machineId }, { ...ctx, nonce: nonce + ':claim' });
+        if (result.ok) current.emit(sessionKey, result, 'reconcile', before?.ownerMachineId);
+      } catch (err) {
+        console.warn('[SessionRefresh] running ownership check failed', topic, err);
+      }
+    }
+  }
+
+  /** Re-enter the guards on takeover, peer return or the existing pool beat. */
+  async resumeWaiting(event: { claimed: number } | { online: string } | { ownership: true }): Promise<void> {
+    this.restoreWaiting();
+    for (const [topic, pending] of [...this.waiting]) {
+      const { sessionName } = pending.request;
+      if (this.inFlight.has(sessionName) || this.waiting.get(topic) !== pending || this.expired(topic, pending)) continue;
+      if ('claimed' in event && event.claimed !== topic) continue;
+      if ('online' in event && !pending.missing.includes(event.online)) continue;
+      const placement = this.deps.deadTopicPlacement;
+      if (this.deadBoundTopic(sessionName) !== topic || placement?.stopped?.(topic, pending.since, !!pending.origin)) {
+        this.remember(topic);
+        continue;
+      }
+      const owner = placement?.activeOwner(String(topic));
+      if ('ownership' in event && !pending.origin && (!owner || pending.observedOwner === owner)) continue;
+      if (owner && placement && owner !== placement.self()) {
+        // The lease holder may be a different computer. Only a live record there can be restarted.
+        this.inFlight.add(sessionName);
+        try {
+          if (!this.checkRateLimit(sessionName)) continue;
+          pending.observedOwner = owner;
+          const result = await this.locate(topic, pending.request, [owner], pending.since, pending, owner);
+          if (result && !result.ok) console.warn('[SessionRefresh] remote takeover restart refused', topic, result.code);
+        } finally {
+          this.inFlight.delete(sessionName);
+        }
+        continue;
+      }
+      const result = await this.respawnDeadBound(pending.request);
+      if (!result.ok && result.code !== 'restart_waiting') {
+        this.remember(topic);
+        console.warn('[SessionRefresh] pending restart refused', topic, result.code);
+      }
+    }
+    if ('ownership' in event) await this.reconcileRunning();
+  }
+
+  /** A typed restart of a missing process uses the same guarded path as the HTTP route, only on paired machines. */
+  async restartCommand(sessionName: string, topicId: number): Promise<RefreshResult> {
+    const request = { sessionName, reason: 'telegram-/restart' };
+    const result = await this.refreshSession(request);
+    if (!result.ok && result.code === 'session_not_found' && this.deps.deadTopicPlacement?.peers?.().length
+        && this.deadBoundTopic(sessionName) === topicId) return this.respawnDeadBound(request);
+    return result;
+  }
+
+  private deadTopicRefusal(topicId: number, unknown?: () => void): Extract<RefreshResult, { ok: false }> | null {
     const placement = this.deps.deadTopicPlacement;
     if (!placement) return null;
     const self = placement.self();
-    if (!self) return null;
+    if (!self) {
+      unknown?.();
+      return null;
+    }
     const key = String(topicId);
+    let pinnedHere = false;
     // An unavailable reader is no evidence either way. The other can still be conclusive.
     for (const source of ['activeOwner', 'hardPin'] as const) {
       let target: string | null;
@@ -462,6 +805,7 @@ export class SessionRefresh {
         continue;
       }
       if (source === 'activeOwner' && target === self) return null;
+      if (target === self) pinnedHere = true;
       if (!target || target === self) continue;
       let name = 'another machine';
       try {
@@ -470,6 +814,7 @@ export class SessionRefresh {
       const assignment = source === 'activeOwner' ? 'belongs to' : 'is pinned to';
       return { ok: false, code: 'topic_elsewhere', message: `This conversation ${assignment} ${name}. It was not restarted here. Restart it there, or move the conversation here first.` };
     }
+    if (!pinnedHere) unknown?.();
     return null;
   }
 
@@ -487,7 +832,8 @@ export class SessionRefresh {
     if (topicId === null) {
       return { ok: false, code: 'session_not_found', message: `No running or dead-but-mapped topic session found for tmux name "${sessionName}".${this.displayNameHint(sessionName)}` };
     }
-    const refusal = this.deadTopicRefusal(topicId);
+    let unknown = false;
+    const refusal = this.deadTopicRefusal(topicId, () => { unknown = true; });
     if (refusal) return refusal;
     if (this.inFlight.has(sessionName)) {
       return { ok: false, code: 'refresh_in_progress', message: `A refresh is already in progress for "${sessionName}".` };
@@ -502,14 +848,55 @@ export class SessionRefresh {
     }
     this.inFlight.add(sessionName);
     try {
+      const p = this.deps.deadTopicPlacement;
+      if (p?.peers) this.restoreWaiting();
+      let prior = this.waiting.get(topicId);
+      const origin = this.deps.telegram?.ownerRestartMessage?.(topicId);
+      if (prior && p?.stopped?.(topicId, prior.since, !!prior.origin)) {
+        this.remember(topicId);
+        if (!origin) return this.unconfirmed('This conversation was stopped.');
+        prior = undefined;
+      }
+      if (prior && !prior.origin) {
+        const expired = this.expired(topicId, prior);
+        if (expired && !origin) return expired;
+        if (origin && !expired) this.remember(topicId);
+        if (expired || origin) prior = undefined;
+      }
+      // A caller cannot borrow the owner's saved stop override or replace the queued prompt.
+      if (prior?.origin && !origin && prior.request !== opts) {
+        return { ok: false, code: 'restart_waiting', message: 'An owner restart is already waiting.' };
+      }
+      if (prior && prior.request.sessionName !== sessionName) {
+        this.remember(topicId);
+        return this.unconfirmed('The conversation has changed since the last restart request.');
+      }
+      const peers = unknown ? p?.peers?.() ?? [] : [];
+      if (prior || peers.length) {
+        const since = prior?.since ?? origin?.receivedAt ?? this.clock();
+        if (p?.stopped?.(topicId, since, !!(origin || prior?.origin))) {
+          this.remember(topicId);
+          return this.unconfirmed('This conversation was stopped.');
+        }
+        if (unknown && prior && !peers.length) return this.unconfirmed('I could not check the other computers.');
+        if (peers.length) {
+          const result = await this.locate(topicId, opts, peers, since, prior);
+          if (result) return result;
+        }
+      }
       // Re-check at the last moment: an inbound message may have respawned the
       // session since the eligibility check, and the respawner force-kills any
       // tmux session by that name before spawning — never kill a fresh one.
       if (this.deadBoundTopic(sessionName) !== topicId) {
         return { ok: false, code: 'session_not_found', message: `Session "${sessionName}" came back up (or its topic was remapped) before the respawn; nothing to do.` };
       }
-      const latest = this.deadTopicRefusal(topicId);
+      let stillUnknown = false;
+      const latest = this.deadTopicRefusal(topicId, () => { stillUnknown = true; });
       if (latest) return latest;
+      if (prior) this.remember(topicId);
+      if (peers.length && (!stillUnknown || !this.claimRestart(topicId))) {
+        return this.unconfirmed('Restart not confirmed. The conversation could not be claimed here.');
+      }
       this.recordRefresh(sessionName);
       if (fresh) {
         this.deps.topicResumeMap?.remove(topicId);
