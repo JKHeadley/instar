@@ -34,6 +34,7 @@ export interface WorkBoardPickupSettings { tickSeconds: number; freeCheckMinSeco
 export interface WorkBoardRequestCardSettings { enabled: boolean; duplicateHintHours: number; backfillMaxAgeDays: number; sweepPerTick: number; unrecordedWorkMinutes: number; floorRecentHours: number }
 export interface WorkBoardSettings {
   softOpenCards: number; maxAgentCardsPerDay: number; quietAfterHours: number; limits: WorkBoardLimits; pickup: WorkBoardPickupSettings;
+  quietParkLetters?: boolean;
   requestCards: WorkBoardRequestCardSettings;
   /** §2 "Note rate and the drain set". */
   maxNotesPerCardPerDay: number; noteCoalesceMinutes: number; noteDrainPerTick: number;
@@ -45,6 +46,7 @@ export interface WorkBoardSettings {
 export const JOURNAL_BUCKET_CAPACITY = 100;
 
 export const DEFAULT_WORK_BOARD_SETTINGS: WorkBoardSettings = Object.freeze({
+  quietParkLetters: false,
   softOpenCards: 30, maxAgentCardsPerDay: 200, quietAfterHours: 24,
   limits: Object.freeze({ recordBytes: 32768, title: 300, need: 4000, recommendation: 2000, doneItemText: 500, optionText: 200, noteText: 4000 }),
   pickup: Object.freeze({ tickSeconds: 60, freeCheckMinSeconds: 60, freeCheckMaxSeconds: 1800, maxSpendingAttempts: 3, surfaceAfterHours: 24, ownerCatchUpSeconds: 600 }),
@@ -66,6 +68,7 @@ export function resolveWorkBoardSettings(raw: unknown): WorkBoardSettings {
   let drain = pos(r.noteDrainPerTick, D.noteDrainPerTick);
   if (sweep + drain > JOURNAL_BUCKET_CAPACITY) { sweep = Math.min(sweep, JOURNAL_BUCKET_CAPACITY - 1); drain = Math.max(1, JOURNAL_BUCKET_CAPACITY - sweep); }
   return {
+    quietParkLetters: r.quietParkLetters === true,
     softOpenCards: pos(r.softOpenCards, D.softOpenCards), maxAgentCardsPerDay: pos(r.maxAgentCardsPerDay, D.maxAgentCardsPerDay), quietAfterHours: pos(r.quietAfterHours, D.quietAfterHours),
     limits: {
       recordBytes: pos(lim.recordBytes, D.limits.recordBytes), title: pos(lim.title, D.limits.title), need: pos(lim.need, D.limits.need),
@@ -154,6 +157,7 @@ export interface WorkBoardDeps {
   ownerPersonKey: () => string | null;
   /** Deterministic credential detector (the outbound guard); returns the matched kind or null. */
   detectCredential: (text: string) => string | null;
+  promiseDay?: (card: CardFold) => number;
   /** The agent's configured timezone day for the daily ceiling (YYYY-MM-DD), and when it resets. */
   dayOf: (ms: number) => { day: string; resetsAt: string };
   displayName: (personKey: string) => string;
@@ -163,6 +167,11 @@ export interface WorkBoardDeps {
 }
 
 export interface CardView {
+  promiseAhead?: boolean;
+  quietLine?: string;
+  quietParkId?: string;
+  quietChatLine?: string;
+  promiseLine?: string;
   joinedInto?: string;
   joinedCards?: string[];
   card: CardFold;
@@ -568,14 +577,47 @@ export class WorkBoardService {
     if (joinedInto) return { joinedInto, card: { ...v.card, archives: ['joined'], workable: false },
       status: 'archived', pickups: [], capacityWaitSurfaced: false, mayHaveBeenHandedOver: false };
     const joinedCards = children.get(cardId);
-    const active = v.pickups.filter((p) => p.status === 'pending' || p.status === 'parked');
+    const isQuietPark = (p: PickupState) => p.status === 'parked' && p.cause.repickup === true && /^decision:agent-churn/.test(p.closedReason ?? '');
+    const hasQuietPark = v.pickups.some(isQuietPark);
+    const silent = now - v.card.newestAgentRecordAt >= s.quietAfterHours * 3_600_000;
+    const promiseDay = (hasQuietPark || (v.card.workable && silent)) && v.card.refs.some(r => r.kind === 'commitment')
+      ? this.deps.promiseDay?.(v.card) ?? 0 : 0;
+    const promiseAhead = promiseDay > now;
+    // Keep the cause in order so an older work pickup cannot become live. Only its park
+    // leaves the read model. No retry, dispatch or change to the replicated history.
+    const pickups = hasQuietPark ? v.pickups.map((p): PickupState => {
+      if (!isQuietPark(p)) return p;
+      const records = this.recordsOf(cardId);
+      const park = records.find(r => r.id === p.parkId);
+      const latest = records.find(r => r.id === v.card.newestAgentRecordId);
+      return promiseAhead || (park && latest && foldOrder(latest, park) > 0) ? { ...p, status: 'void' } : p;
+    }) : v.pickups;
+    const active = pickups.filter((p) => p.status === 'pending' || p.status === 'parked');
     const parked = active.some((p) => p.status === 'parked');
-    // The churn brake's park on a quiet re-pickup is what derives `quiet` (agent-work-cards-default §3).
-    const quietParked = active.some((p) => p.status === 'parked' && p.cause.repickup === true && /^decision:agent-churn/.test(p.closedReason ?? ''));
-    const status = deriveStatus(v.card, { pendingOrParked: active.length > 0, parked, quietParked }, now, s.quietAfterHours);
+    const quietPark = active.find(isQuietPark);
+    const quietParked = !!quietPark;
+    const status = deriveStatus(v.card, { pendingOrParked: active.length > 0, parked, quietParked, promiseAhead }, now, s.quietAfterHours);
     const wait = active.map((p) => this.capacityWait.get(p.cause.id)).filter(Boolean) as Array<{ since: number }>;
     const capacityWaitSurfaced = wait.some((w) => now - w.since > s.pickup.surfaceAfterHours * 3_600_000);
-    return { ...(joinedCards && { joinedCards: [...joinedCards] }), card: v.card, status, pickups: v.pickups, capacityWaitSurfaced, mayHaveBeenHandedOver: this.uncertainHandOver(cardId) };
+    return { ...(joinedCards && { joinedCards: [...joinedCards] }), card: v.card, status, pickups, promiseAhead,
+      ...(quietPark?.parkId && { quietParkId: quietPark.parkId }),
+      // A higher-priority status can win while the controller still needs the park's chat line.
+      ...((quietParked || status === 'quiet') && this.quietLines(v.card)),
+      ...(silent && promiseAhead && status === 'with-agent' && { promiseLine: `Next update promised for ${this.boardDate(promiseDay)}.` }),
+      capacityWaitSurfaced, mayHaveBeenHandedOver: this.uncertainHandOver(cardId) };
+  }
+
+  private boardDate(ms: number): string {
+    const day = this.deps.dayOf(ms).day;
+    return new Date(day + 'T00:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', day: 'numeric', month: 'long' });
+  }
+
+  private quietLines(card: CardFold) {
+    const date = this.boardDate(card.newestAgentRecordAt);
+    const quietLine = `No progress has been written here since ${date}.`;
+    const title = card.redacted || card.unknown.length ? '' : card.title.replace(/[\r\n\t]+/g, ' ').trim();
+    const short = title.length > 120 ? `${title.slice(0, 120)}…` : title;
+    return { quietLine, quietChatLine: short ? `No progress has been written on "${short}" since ${date}.` : quietLine };
   }
 
   /** The ids of the transcript lines the board wrote for a card (a surface styles a line as a card event only when its id is here, §2). */
@@ -1611,7 +1653,9 @@ export class WorkBoardService {
       if (!v.card.createdAt || Date.parse(v.card.createdAt) < since) continue;
       if (isServerOwnedCard(v.card)) { serverOwnedCards++; continue; }
       cards++;
-      for (const p of v.pickups) {
+      // Use the same effective park state as Try again and the board.
+      const pickups = v.pickups.some(p => p.status === 'parked' && p.cause.repickup) ? this.view(id)!.pickups : v.pickups;
+      for (const p of pickups) {
         causes++;
         if (p.status === 'settled' || p.status === 'void') closed++;
         if (p.parkId) parks.push({ cardId: id, reason: p.closedReason ?? '', ended: p.status === 'parked' ? 'still parked' : p.retriesGranted > 0 ? "a person's Try again" : p.rearmed ? 'an ownership change' : 'closed' });
