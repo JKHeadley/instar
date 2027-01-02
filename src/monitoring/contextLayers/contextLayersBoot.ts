@@ -40,6 +40,8 @@ export interface ContextLayers {
   spend: LayerSpendLog;
   /** Attach the transcript-growth ticker once the capture pipeline exists (its status joins ours). */
   attachTicker(t: LayerTicker): void;
+  /** The transcript-growth ticker on this machine, or null when capture is not wired here. */
+  ticker(): LayerTicker | null;
   /** Attach U once the capture pipeline builds it (the route reads its counters). */
   attachUserCorpus(u: UserCorpus): void;
   /** Bring one topic's owner marks up to date; how many messages are still not read in. 0 before the corpus is attached. */
@@ -143,6 +145,7 @@ export function buildContextLayers(deps: {
   dashboardPin?: unknown;
   forceFileKey?: boolean;
   emitter?: LayerEmitter | null;
+  now?: () => number;
 }): ContextLayers {
   const counts: Record<ReplicationOutcome, number> = { emitted: 0, unconfirmed: 0, disabled: 0, oversize: 0, invalid: 0, dropped: 0, 'not-replicated': 0 };
   // Live secrets are read per write (a rotated token is redacted from the next write on).
@@ -165,8 +168,8 @@ export function buildContextLayers(deps: {
     },
   });
   const archive = new TranscriptArchive({ stateDir: deps.stateDir, liveSecrets });
-  const budget = new TopicLayerBudget();
-  const spend = new LayerSpendLog({ file: layerSpendFile(deps.stateDir) });
+  const budget = new TopicLayerBudget({ now: deps.now });
+  const spend = new LayerSpendLog({ file: layerSpendFile(deps.stateDir), now: deps.now });
   let ticker: LayerTicker | null = null;
   let userCorpus: UserCorpus | null = null;
   let anchorLedger: AnchorLedger | null = null;
@@ -213,6 +216,7 @@ export function buildContextLayers(deps: {
       return () => clearTimeout(timer);
     },
     attachTicker(t) { ticker = t; },
+    ticker: () => ticker,
     attachUserCorpus(u) { userCorpus = u; },
     refreshUserCorpus(topicId) { return userCorpus?.readIn(topicId) ?? 0; },
     userCorpus: () => userCorpus,
