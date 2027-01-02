@@ -46720,7 +46720,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       });
       return;
     }
-    if (hasDeadline && beaconEnabled !== true) {
+    // An explicit opt-out can carry internal pickup times. A soft deadline still alerts the person.
+    const internalDeadline = hasOptOutReason && !softDeadlineAt;
+    if (hasDeadline && beaconEnabled !== true && !internalDeadline) {
       res.status(400).json({ error: 'commitment deadlines require "beaconEnabled": true' });
       return;
     }
