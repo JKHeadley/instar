@@ -26,7 +26,8 @@ import { runTimer } from '../core/runTimer.js';
 import crypto from 'node:crypto';
 import type { LiveConfig } from '../config/LiveConfig.js';
 import type { AutoExpiryHold, ComponentHealth } from '../core/types.js';
-import type { OrderBlock } from '../orders/orderModel.js';
+import type { OrderBlock, DeliveryTiming } from '../orders/orderModel.js';
+import { recentDeliveries, measureDelivery } from '../orders/measureDelivery.js';
 import { DegradationReporter } from './DegradationReporter.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { AutoExpiryLedger } from '../core/AutoExpiryLedger.js';
@@ -74,6 +75,13 @@ const PROMISE_TIMES = ['checkInAt', 'nextUpdateDueAt', 'softDeadlineAt', 'hardDe
 type PromiseTimes = Partial<Record<(typeof PROMISE_TIMES)[number], string>>;
 
 export interface Commitment {
+  estimateMinutes?: number;
+  estimateKind?: 'work';
+  estimateAt?: string;
+  estimateInformed?: boolean;
+  lateEstimateCount?: number;
+  laterEstimates?: Array<{ minutes: number; at: string; informed: boolean }>;
+  timing?: DeliveryTiming;
   /** Unique identifier (CMT-xxx) */
   id: string;
   /** What the user asked for, in their words */
@@ -863,6 +871,8 @@ export class CommitmentTracker extends EventEmitter {
    * Record a new commitment. Returns the created commitment.
    */
   record(input: {
+    estimateMinutes?: number;
+    estimateInformed?: boolean;
     userRequest: string;
     agentResponse: string;
     type: CommitmentType;
@@ -946,7 +956,16 @@ export class CommitmentTracker extends EventEmitter {
     // was already well-formed when created).
     if (input.externalKey) {
       const existing = this.getActive().find((c) => c.externalKey === input.externalKey);
-      if (existing) return existing;
+      if (existing) {
+        const minutes = input.estimateMinutes;
+        if (minutes === undefined || existing.order ||
+            (this.config.originMachineId && existing.originMachineId && existing.originMachineId !== this.config.originMachineId)) return existing;
+        const later = { minutes, at: new Date().toISOString(), informed: input.estimateInformed === true };
+        return this.mutateSync(existing.id, row => ({ ...row,
+          lateEstimateCount: (row.lateEstimateCount ?? 0) + 1,
+          laterEstimates: [...(row.laterEstimates ?? []), later].slice(-20),
+        }));
+      }
     }
     // promise-review-and-priority §2.9 (the producer): the sentinel captured one
     // reply as two or three identical rows (live: CMT-113/114/115). Text equality
@@ -1054,13 +1073,15 @@ export class CommitmentTracker extends EventEmitter {
       }
     }
 
+    const createdAt = new Date().toISOString();
     const commitment: Commitment = {
       id,
       userRequest: input.userRequest,
       agentResponse: input.agentResponse,
       type,
       status: 'pending',
-      createdAt: new Date().toISOString(),
+      createdAt,
+      ...(input.estimateMinutes !== undefined ? { estimateMinutes: input.estimateMinutes, estimateKind: 'work' as const, estimateAt: createdAt, estimateInformed: input.estimateInformed === true } : {}),
       verificationCount: 0,
       violationCount: 0,
       topicId: input.topicId,
@@ -2909,7 +2930,26 @@ export class CommitmentTracker extends EventEmitter {
     }
   }
 
+  measureRecentDeliveries(now: number, machine: string): void {
+    const rows = this.getAll();
+    const pending = recentDeliveries(rows, now, machine);
+    if (!pending.length) return;
+    this.withSaveBatch(() => {
+      for (const { row, end, at, previous } of pending) {
+        const timing = measureDelivery(this.config.stateDir, machine, rows, row, at, previous);
+        this.mutateSync(row.id, current => {
+          if (!current.order) return { ...current, timing };
+          const history = current.order.history.map(e => e.eventId === end?.eventId ? { ...e, timing } : e);
+          return { ...current, order: { ...current.order, history } };
+        });
+      }
+    });
+  }
+
   private applyBlockerLifecycle(before: Commitment, candidate: Commitment): Commitment {
+    if (!candidate.order && before.status === 'delivered' && candidate.status !== 'delivered' && candidate.timing) {
+      candidate = { ...candidate, timing: undefined };
+    }
     if (!this.config.blockerLifecycleEnabled) return candidate;
     const now = Date.now();
     const from = before.blockedOn ?? 'none';

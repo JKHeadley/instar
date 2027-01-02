@@ -20,7 +20,7 @@ review-convergence: "2026-12-20T08:15:58.126Z"
 review-iterations: 5
 review-completed-at: "2026-12-20T08:15:58.126Z"
 review-report: "docs/specs/reports/projection-calibration-convergence.md"
-related-work-review-sha256: 4d3d181ef6b40acf6004733f55b27445db4edecbb384330988ec4365828f4fb8
+related-work-review-sha256: 7ef29cc54e6a16bbceccf338bda02b37ed43742db8d39307f2e798c55ed6f4ce
 cross-model-review: "codex-cli:gpt-6-astra"
 single-run-completable: true
 frontloaded-decisions: 19
@@ -32,6 +32,16 @@ approved-date: "2026-12-20"
 ---
 
 # Projection Calibration
+
+## Order and promise history available with follow-through
+
+The existing follow-through service provides `GET /projections/calibration` independently of the proposed projection ledger below. Its records do not feed that ledger or the fleet prior. No new switch, timer or delivery requirement applies.
+
+The first order notice or local order letter asks once for minutes of work. A progress letter can include `orderId` and `estimateMinutes`. Confirm and reschedule accept the same positive whole minutes from the assigned session. Only an explicit start records a worker start. A delivered or read notice or letter records a separate session receipt per assignment. A queue, a spawn request or a missing receipt supplies no start. The first estimate before delivery counts. Later submissions stay in the event history, and minutes on delivery or a closing letter are late and excluded from comparisons. Informed means a receipt recorded the history line before the estimate. It cannot establish that the worker read it.
+
+Calendar history covers deliveries in the last 30 days. It measures elapsed minutes from creation and signed distance from the original deadline. From ten cases it shows the median and the times that one case in four and one in ten reached. Waiting would count as work if this line compared calendar minutes with estimated work minutes, so it never does. An order kind says how urgent an order is and nothing about the sort of work, and the line says so. Conversation, order kind and available session labels describe the sample. Wider samples are labelled separately. The pass reuses merged orders. Between passes a cold read uses local records to avoid waiting on machines during a send. Snapshots expire after three minutes. A failed history read omits the line.
+
+Before estimating a promise, use `GET /projections/calibration?short=1` with the session id header. The same session and conversation can use that preview within the cached interval. `POST /commitments` returns the history and accepts `estimateMinutes`. A repeated open external key keeps the creation estimate and records later submissions separately. The promise group measures creation to delivery from the local commitment store, excluding orders. Missing estimates are never reconstructed.
 
 ## Problem statement
 
@@ -430,6 +440,16 @@ Review date for the standard: two weeks after stage 2 ships, on the maturation b
 - Unit: the fold ( geometric-mean denominator; overlapping person waits merged; net `unknown` with no linked card, with the Work Board off, and at or below zero; pipeline time never subtracted; kinds never mixed; a re-estimate chain scored once from its first estimate; a replaced milestone unscored and counted; earliest evidence wins when two machines wrote an actual; evidence dated between a chain's first estimate and a later re-estimate still counts; overdue computed in the estimate's own kind; a PIN-ended or unanswered question makes net `unknown`; the recent-rows window; cohort counts for closures before and after due; overdue rows listed and not in the medians; provenance, already-satisfied and bound-after-merge exclusion; person-made rows kept out of agent calibration; fallback order and `source`); the detector on both sides of each phrase boundary; the telemetry validator dropping unknown fields; the publication rule; importer run twice.
 - Integration: every route with the flag on and off; `POST /projections` returns the read, `stated` follows, a second `stated` is refused; a human-authorship marker with a literal excerpt is accepted, an agent-authored one and a non-literal excerpt refused; preflight returns the note in `notes[]`, the reply script sends without an acknowledgement, and no advisory or Attention item results; the breaker's report is not sent to the operator.
 - E2E: production init path, feature alive (200, not 503) with the flag on; the reconciler writes an actual for a PR merged while the server was stopped, with `merged_at` as its time; a `check-state` record written on one machine is read on another; wiring test that the reconciler's readers are real.
+
+## Delivery clocks for orders and promises
+
+GET /projections/calibration is an order read with a separate local promise summary. It does not modify the projection prior. The existing follow-through pass measures up to 24 local deliveries per run before checking the writer lease. It waits at least two minutes for ledger ingestion and stops after one day. The first measurement persists, including any unknown result. Older unmeasured cases stay unrecorded. Calendar minutes run from creation to delivery. Elapsed minutes run from the assigned worker's recorded start to delivery. The existing elapsed ratios retain their names and selection rules. A promise has no worker start here.
+
+Observed minutes approximate activity from local counted requests within the delivery window. Within each topic binding, adjacent timestamps up to five minutes apart form a stretch. Overlaps count once across sessions. The observed gap share is the median fraction of each calendar interval outside those stretches. A quiet build can contribute to that gap. Its cause remains unknown.
+
+An overlapping piece makes the full observation an upper bound. sharedWith counts those pieces. Shared observations stay outside the clean median and gap share. countedOnceMinutes clips activity at the latest of creation, recorded assignment receipt and the previous local order or one-time promise delivery in this conversation. Simultaneous deliveries use stable row order. The shorter window can still be measured when the full window exceeds the row limit. No usable stretch means unknown.
+
+The counted median describes many deliveries. One delivery can include activity on another open piece. For the first estimate before delivery, at most five counted minutes before the estimate means early. Later work estimates, unknown timing and estimates of unspecified kind stay separate. Missing activity is counted without a ratio. The history line uses the median of individual early work ratios within each displayed sample. It also names how many of them may overlap other work, including those whose overlap is not known. Medians require ten eligible cases. The promises summary calls revisions laterEstimates.
 
 ## Frontloaded Decisions
 
