@@ -1,3 +1,4 @@
+import { applyDefaults, getMigrationDefaults, withNewAgentFeatures } from '../../src/config/ConfigDefaults.js';
 import { describe, expect, it, vi } from 'vitest';
 import { generateKeyPairSync as genTestKeyPair } from 'node:crypto';
 const TEST_SIGNING_KEY = genTestKeyPair('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
@@ -224,7 +225,7 @@ describe('generation is checked at the injection boundary', () => {
     expect(t.sendKeys).not.toHaveBeenCalled();
   });
 
-  it('the sender rollout switch is live and defaults off; when on, missing proof wiring fails visibly before any relay', async () => {
+  it('the sender rollout switch can be turned off live; when on, missing proof wiring fails visibly before any relay', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'generation-rollout-'));
     const store = new MessageStore(dir); await store.initialize();
     let enabled = false;
@@ -354,5 +355,18 @@ describe('generation is checked at the injection boundary', () => {
       await router.send({ agent: 'echo', session: 'sender', machine: 'self' }, { agent: 'echo', session: 'echo-worker', machine: 'local' }, 'info', 'low', 'fixture', 'body');
       expect(t.sendKeys).not.toHaveBeenCalled();
     } finally { await store.destroy(); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/message-generation-delivery.test.ts' }); }
+  });
+
+  it('requires session proof on install and update while preserving legacy senders', () => {
+    const fresh: any = withNewAgentFeatures({});
+    expect(fresh.multiMachine?.messageSessionGeneration).toEqual({ enabled: true });
+    const defaults = getMigrationDefaults('managed-project');
+    const existing: any = { multiMachine: { messageSessionGeneration: {} } };
+    applyDefaults(existing, defaults);
+    expect(existing.multiMachine.messageSessionGeneration).toEqual({ enabled: true });
+    expect(applyDefaults(existing, defaults).patched).toBe(false);
+    const disabled: any = { multiMachine: { messageSessionGeneration: { enabled: false } } };
+    applyDefaults(disabled, defaults);
+    expect(disabled.multiMachine.messageSessionGeneration).toEqual({ enabled: false });
   });
 });
