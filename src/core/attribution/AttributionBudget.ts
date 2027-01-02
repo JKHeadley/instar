@@ -1,7 +1,7 @@
 /**
  * Judge budgets and the counters behind /attribution/status. Spec section 4: per use and persisted,
  * so a restart does not reset them. Write gate 200 a day and send record 300 a day are kept apart so
- * sends cannot starve the write gate; the audit's 40 a run is held by the audit itself. A failed save
+ * sends cannot starve the write gate; the audit's 30 a run is held by the audit itself. A failed save
  * loses a little counting, never a check.
  */
 import fs from 'node:fs';
@@ -21,13 +21,11 @@ export interface AttributionCounters {
   refused: number;
   wouldRefuse: number;
   prefilterSkipped: number;
-  sampleJudged: number;
-  sampleMisses: number;
 }
 
 const EMPTY_COUNTERS: AttributionCounters = {
   checks: 0, judgeCalls: 0, judgeErrors: 0, unchecked: 0, overBudget: 0, hookTimeouts: 0,
-  refused: 0, wouldRefuse: 0, prefilterSkipped: 0, sampleJudged: 0, sampleMisses: 0,
+  refused: 0, wouldRefuse: 0, prefilterSkipped: 0,
 };
 
 interface BudgetFile { date: string; used: Record<BudgetUse, number>; counters: AttributionCounters }
@@ -83,10 +81,14 @@ export class AttributionBudget {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Partial<BudgetFile>;
       if (typeof parsed.date !== 'string' || !parsed.used) return fresh;
+      const counters = { ...EMPTY_COUNTERS };
+      for (const key of Object.keys(counters) as (keyof AttributionCounters)[]) {
+        counters[key] = parsed.counters?.[key] ?? 0;
+      }
       return {
         date: parsed.date,
         used: { write: Number(parsed.used.write) || 0, send: Number(parsed.used.send) || 0 },
-        counters: { ...EMPTY_COUNTERS, ...parsed.counters },
+        counters,
       };
     } catch {
       return fresh;

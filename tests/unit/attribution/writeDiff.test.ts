@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { isInScope, listScopeFiles, realpathLoose, withoutManagedRegion } from '../../../src/core/attribution/attributionScope.js';
+import { isInScope, realpathLoose, withoutManagedRegion } from '../../../src/core/attribution/attributionScope.js';
 import { changedBlocks, changedLines, planApplyPatch, planWrites } from '../../../src/core/attribution/writeDiff.js';
 import { CLAUDE_MD_CORE_END, CLAUDE_MD_CORE_START_PREFIX } from '../../../src/scaffold/claudeMdLayout.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
@@ -114,14 +114,6 @@ describe('scope', () => {
   it('attribution.paths extends the scope, confined under the agent home', () => {
     expect(isInScope(path.join(project, 'lanes', 'a.md'), opts(['lanes/']))).toBe(true);
     expect(isInScope('/etc/passwd', opts(['/etc/passwd']))).toBe(false);
-  });
-
-  it('lists notes for the audit', () => {
-    fs.writeFileSync(path.join(project, '.instar', 'MEMORY.md'), 'x');
-    fs.writeFileSync(path.join(project, '.instar', 'agent-memory', 'a.md'), 'x');
-    fs.writeFileSync(path.join(project, '.instar', 'agent-memory', 'skip.json'), '{}');
-    const files = listScopeFiles(opts()).map((file) => path.basename(file)).sort();
-    expect(files).toEqual(['MEMORY.md', 'a.md']);
   });
 
   it('realpathLoose resolves a path that does not exist yet', () => {
