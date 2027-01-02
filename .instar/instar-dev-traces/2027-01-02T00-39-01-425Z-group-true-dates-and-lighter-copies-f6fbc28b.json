@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-true-dates-and-lighter-copies",
+  "sessionId": "a2690c91-f04e-4a6c-a759-43c00959e9fd",
+  "timestamp": "2027-01-02T00:39:01.425Z",
+  "artifactPath": "upgrades/side-effects/group-true-dates-and-lighter-copies.md",
+  "artifactSha256": "9bab9eba090866e7aabcf3ef551a996efbf4165b5d80036862ec9e373b7db0e9",
+  "coveredFiles": [
+    "scripts/pre-push-rule-tests.mjs",
+    "src/monitoring/MaturationBoard.ts",
+    "tests/integration/pre-push-rule-tests-merged.test.ts",
+    "tests/unit/maturation-board.test.ts",
+    "tests/unit/pre-push-rule-tests.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two corrections. One moves the first day of a window on a board for reading. One leaves three folders of old records out of the temporary copy a developer check makes. Nobody gets a message and no setting is added.",
+  "eli16Path": "upgrades/side-effects/true-dates-and-lighter-copies.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-true-dates-and-lighter-copies.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "47af6d56b1faebb19c7e2d286288252a3b7b0a5ae65d9ed34d737f51e86c4634",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T00:39:01.882Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The board is drawn when somebody opens it, and the check runs when a developer pushes."
+  }
+}

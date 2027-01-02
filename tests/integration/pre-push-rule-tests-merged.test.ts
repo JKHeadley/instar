@@ -19,6 +19,7 @@ const dirs: string[] = [];
 afterAll(() => { for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/pre-push-rule-tests-merged.test.ts' }); });
 
 const RULE = 'tests/unit/rule.test.ts';
+const PAPERS = ['upgrades/side-effects/a.md', '.instar/instar-dev-decisions/b.json', '.instar/instar-dev-traces/c.json'];
 const ruleList = (files: string[]) => JSON.stringify({ version: 1, tests: files.map((file) => ({ file, why: 'test' })) });
 
 function setup(opts: { enrollOnMain: boolean; branchEditsReadme?: string; mainEditsReadme?: string; nodeModulesInParent?: boolean }) {
@@ -37,6 +38,10 @@ function setup(opts: { enrollOnMain: boolean; branchEditsReadme?: string; mainEd
   g('config', 'user.email', 't@example.com'); g('config', 'user.name', 't'); g('config', 'commit.gpgsign', 'false');
   fs.writeFileSync(path.join(repo, 'README.md'), 'base\n');
   fs.writeFileSync(path.join(repo, 'vitest.push.config.ts'), 'export default {};\n');
+  for (const file of PAPERS.concat('upgrades/next/note.md')) {
+    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    fs.writeFileSync(path.join(repo, file), 'x\n');
+  }
   g('add', '-A'); g('commit', '-q', '-m', 'base');
   const forkPoint = g('rev-parse', 'HEAD');
   // main moves on: the rule is enrolled after the branch was cut.
@@ -57,7 +62,7 @@ function setup(opts: { enrollOnMain: boolean; branchEditsReadme?: string; mainEd
   writeStandInScript(path.join(bin, 'npx'), `#!/bin/sh\nexec node '${bin}/npx.cjs' "$@"\n`);
   fs.writeFileSync(path.join(bin, 'npx.cjs'), `const fs = require('node:fs'); const path = require('node:path');
 const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), args, hasRule: fs.existsSync(${JSON.stringify(RULE)}), hasVitest: fs.existsSync('node_modules/.bin/vitest'), noBuild: process.env.INSTAR_RULE_TESTS_NO_BUILD }) + '\\n');
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), args, hasRule: fs.existsSync(${JSON.stringify(RULE)}), hasVitest: fs.existsSync('node_modules/.bin/vitest'), papers: ${JSON.stringify(PAPERS)}.filter((f) => fs.existsSync(f)), note: fs.existsSync('upgrades/next/note.md'), changed: require('node:child_process').execFileSync('git', ['status', '--porcelain'], { encoding: 'utf-8' }), noBuild: process.env.INSTAR_RULE_TESTS_NO_BUILD }) + '\\n');
 const flag = args.find((a) => a.startsWith('--outputFile.json=')) || '';
 const out = flag.slice(flag.indexOf('=') + 1);
 const mode = process.env.FAKE_MODE;
@@ -65,12 +70,12 @@ if (mode === 'pass') process.exit(0);
 if (mode === 'fail' && out) fs.writeFileSync(out, JSON.stringify({ testResults: [{ name: path.join(process.cwd(), ${JSON.stringify(RULE)}), status: 'failed', assertionResults: [{ status: 'failed' }] }] }));
 process.exit(1);
 `);
-  const run = (mode: string, env: Record<string, string> = {}, input = '') => {
+  const run = (mode: string, env: Record<string, string> = {}, input = '', cwd = repo) => {
     const base: NodeJS.ProcessEnv = { ...process.env };
     // An outer skip switch (e.g. a push made with it set) must not decide these tests.
     delete base.INSTAR_PRE_PUSH_RULES_SKIP;
     return spawnSync('node', [RUNNER], {
-      cwd: repo, encoding: 'utf-8', input,
+      cwd, encoding: 'utf-8', input,
       env: { ...base, PATH: `${bin}${path.delimiter}${process.env.PATH}`, FAKE_MODE: mode, ...env },
     });
   };
@@ -94,6 +99,37 @@ describe('pre-push rule tests run main\'s list on the merged tree (CMT-2925)', {
     expect(r.stdout).toMatch(/merged with origin\/main/);
     expect(call.noBuild).toBe('1'); // no dist build inside the throwaway checkout
     expect(t.worktrees()).toBe(1); // the temporary checkout and its registration are gone
+  });
+
+  it('leaves the papers of old changes out of the throwaway checkout, and nothing else', () => {
+    const t = setup({ enrollOnMain: true });
+    const config = t.g('config', '--local', '--list');
+    const r = t.run('pass');
+    expect(r.status, r.stderr).toBe(0);
+    const [call] = t.calls();
+    expect(call.papers).toEqual([]);
+    expect(call.note).toBe(true); // release notes beside them are still there
+    expect(call.changed).not.toMatch(/^.?D/m); // git does not report the left-out files as deleted
+    expect(PAPERS.every((f) => fs.existsSync(path.join(t.repo, f)))).toBe(true); // the author's own copy is untouched
+    expect(t.g('config', '--local', '--list')).toBe(config); // and so is the shared git configuration
+  });
+
+  it('a push from a linked worktree leaves the author\'s index alone (git hands the hook GIT_DIR)', () => {
+    const t = setup({ enrollOnMain: true });
+    const linked = path.join(t.repo, 'linked');
+    t.g('worktree', 'add', '-q', '--detach', linked, 'feature');
+    const g = (...args: string[]) => execFileSync('git', args, { cwd: linked, encoding: 'utf-8' }).trim();
+    fs.writeFileSync(path.join(linked, 'staged.txt'), 'not committed yet\n');
+    g('add', 'staged.txt');
+    const gitDir = g('rev-parse', '--absolute-git-dir');
+    const before = g('ls-files', '-s', '-t');
+    const r = t.run('pass', { GIT_DIR: gitDir }, '', linked);
+    expect(r.status, r.stderr).toBe(0);
+    expect(t.calls()[0].hasRule).toBe(true);
+    expect(t.calls()[0].papers).toEqual([]);
+    expect(g('ls-files', '-s', '-t')).toBe(before);
+    expect(fs.existsSync(path.join(gitDir, 'info', 'sparse-checkout'))).toBe(false);
+    expect(t.worktrees()).toBe(2); // the repository and the author's linked worktree, nothing of the check
   });
 
   it('finds the test runner in a parent folder, as agent worktrees do, and links it into the merged checkout', () => {
