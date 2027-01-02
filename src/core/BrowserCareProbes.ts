@@ -5,7 +5,7 @@
  * the per-tab check runs the installed `chrome-unsaved.sh` helper, and that folder
  * holds a source rule that it cannot run any command but its fixed readings.
  */
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -50,18 +50,70 @@ export function downloadFolder(userDataDir: string, home: string = os.homedir())
   return path.join(home, 'Downloads');
 }
 
-/** True when a `.crdownload` in that folder changed in the last `freshMs`; null when unreadable. */
-export function makeDownloadCheck(freshMs: number, now: () => number = Date.now, home: string = os.homedir()) {
+// A system permission prompt can suspend even a stat indefinitely. Keep both
+// operations out of the server and its filesystem worker pool.
+const downloadReader = `
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const folder = process.argv[1];
+  const cutoff = Number(process.argv[2]);
+  let names;
+  try { names = fs.readdirSync(folder); }
+  catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+    names = [];
+  }
+  const active = names.some(name => name.endsWith('.crdownload') &&
+    fs.statSync(path.join(folder, name)).mtimeMs > cutoff);
+  process.stdout.write(active ? '1' : '0');
+`;
+
+function startDownloadReader(folder: string, cutoff: number) {
+  return spawn(process.execPath, ['-e', downloadReader, '--', folder, String(cutoff)], {
+    stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
+  });
+}
+
+// A process held by the OS may survive SIGKILL, so a folder that timed out is asked again only after an
+// hour. Never giving up on it matters too: a busy server can miss the limit although the folder is healthy.
+const ASK_AGAIN_MS = 60 * 60_000;
+const timedOutFolders = new Map<string, number>();
+
+/** True when a .crdownload changed in the last freshMs, null when unreadable. */
+export function makeDownloadCheck(
+  freshMs: number, now: () => number = Date.now, home: string = os.homedir(),
+  timeoutMs = 5_000, start = startDownloadReader,
+) {
   return async (userDataDir: string): Promise<boolean | null> => {
     const folder = downloadFolder(userDataDir, home);
-    let names: string[];
-    try { names = fs.readdirSync(folder); }
-    catch (err) { return (err as NodeJS.ErrnoException).code === 'ENOENT' ? false : null; } // @silent-fallback-ok — null is reported as unreadable and keeps the browser
-    for (const name of names) {
-      if (!name.endsWith('.crdownload')) continue;
-      try { if (now() - fs.statSync(path.join(folder, name)).mtimeMs < freshMs) return true; }
-      catch { return null; } // @silent-fallback-ok — null is reported as unreadable and keeps the browser
+    if (now() - (timedOutFolders.get(folder) ?? -Infinity) < ASK_AGAIN_MS) return null;
+    let child: ReturnType<typeof startDownloadReader>;
+    try { child = start(folder, now() - freshMs); }
+    catch { return null; } // @silent-fallback-ok — a failed launch keeps the browser open
+
+    if (!child.stdout) {
+      child.on('error', () => { /* @silent-fallback-ok — failed spawn has no output pipe */ });
+      child.unref();
+      return null;
     }
-    return false;
+    return new Promise<boolean | null>((resolve) => {
+      let output = '';
+      const finish = (result: boolean | null) => {
+        clearTimeout(timer);
+        child.stdout.destroy();
+        resolve(result);
+      };
+      const timer = setTimeout(() => {
+        timedOutFolders.set(folder, now());
+        finish(null);
+        try { child.kill('SIGKILL'); }
+        catch { /* @silent-fallback-ok — already unreferenced, and not asked again for an hour */ }
+      }, timeoutMs);
+      child.unref();
+      child.on('error', () => finish(null));
+      child.stdout.on('error', () => finish(null));
+      child.stdout.on('data', (chunk: Buffer) => { if (output.length <= 1) output += chunk.toString(); });
+      child.once('close', (code) => finish(code === 0 && (output === '0' || output === '1') ? output === '1' : null));
+    });
   };
 }
