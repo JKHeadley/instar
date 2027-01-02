@@ -80,6 +80,7 @@ import { ManifestIntegrity } from '../security/ManifestIntegrity.js';
 import { buildHttpHookSettings } from '../data/http-hook-templates.js';
 import {
   MEMORY_NOTE_LINE,
+  MEMORY_INDEX_CHECK,
   MEMORY_REVIEW,
   generateAgentMd,
   generateUserMd,
@@ -2676,6 +2677,8 @@ Does the entry say something concrete and actionable, or is it a vague platitude
 
 Count total words. If MEMORY.md exceeds 5000 words, it's becoming a burden on context rather than an aid. Identify the bottom 20% by usefulness and propose removing them.
 
+${MEMORY_INDEX_CHECK}
+
 ### 5. Organization
 
 Are entries grouped by topic? Is the structure navigable? Reorganize if needed.
@@ -3511,7 +3514,7 @@ echo "- Unexpected interactions or failure modes"
 echo "- Process improvements or capability gaps"
 echo ""
 echo "If you find genuine learnings:"
-echo "1. Update .instar/MEMORY.md with the insight (append to the file)"
+echo "1. Add the insight at the end of .instar/MEMORY.md, below the line that begins with Auto-generated from SemanticMemory if there is one. Never write above that line: the next export replaces everything there."
 echo "2. Be specific: include what was learned, why it matters, and how it should guide future work"
 echo "3. Signal completion: curl -s -X POST -H \\"Authorization: Bearer \\$INSTAR_AUTH_TOKEN\\" -H \\"X-Instar-AgentId: \\$INSTAR_AGENT_ID\\" http://localhost:\${INSTAR_PORT:-${port}}/reflection/record -H 'Content-Type: application/json' -d '{\\"type\\":\\"quick\\"}'"
 echo ""
@@ -3581,7 +3584,7 @@ curl -s -X POST -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $AGENT_ID
 Then mark the relevant learnings as applied:
 curl -s -X PATCH -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $AGENT_ID" http://localhost:$PORT/evolution/learnings/LRN-XXX/apply -H 'Content-Type: application/json' -d '{"appliedTo":"EVO-XXX"}'
 
-Also update MEMORY.md with any patterns worth preserving long-term.
+Add patterns worth preserving long-term at the end of .instar/MEMORY.md, below the line that begins with Auto-generated from SemanticMemory if there is one. Never write above that line: the next export replaces everything there.
 
 If no actionable patterns found, exit silently.`,
       },

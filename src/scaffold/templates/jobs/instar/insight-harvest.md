@@ -31,6 +31,6 @@ curl -s -X POST -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $AGENT_ID
 Then mark the relevant learnings as applied:
 curl -s -X PATCH -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: $AGENT_ID" http://localhost:$PORT/evolution/learnings/LRN-XXX/apply -H 'Content-Type: application/json' -d '{"appliedTo":"EVO-XXX"}'
 
-Also update MEMORY.md with any patterns worth preserving long-term.
+Add patterns worth preserving long-term at the end of .instar/MEMORY.md, below the line that begins with Auto-generated from SemanticMemory if there is one. Never write above that line: the next export replaces everything there.
 
 If no actionable patterns found, exit silently.
