@@ -1740,7 +1740,7 @@ let _metricsMomentum: (() => import('../core/ProjectMomentumUnion.js').MomentumU
 let _projectAppCustom: import('../server/ProjectAppCustomSource.js').ProjectAppCustomSource | null = null;
 let _projectAppSandbox: import('../server/ProjectAppSandbox.js').ProjectAppSandbox | null = null;
 /** Late-bound seams the Work Board reads from parts built after it (the shared ledger) or in AgentServer (the team owner). */
-const _workBoardLate: { letters?: import('../messaging/MessageRouter.js').MessageRouter; letterToSession?: (conversationKey: string, subject: string, text: string) => Promise<string | null>; ledgerNote: ((cardId: string, causeId: string) => void) | null; ownerPersonKey: (() => string | null) | null; displayName: ((personKey: string) => string) | null } = { ledgerNote: null, ownerPersonKey: null, displayName: null };
+const _workBoardLate: { letters?: import('../messaging/MessageRouter.js').MessageRouter; letterToSession?: (conversationKey: string, subject: string, text: string, threadId?: string) => Promise<string | null>; ledgerNote: ((cardId: string, causeId: string) => void) | null; ownerPersonKey: (() => string | null) | null; displayName: ((personKey: string) => string) | null } = { ledgerNote: null, ownerPersonKey: null, displayName: null };
 /** The last reason a message-free start refused, per conversation (words for the create answer). */
 const _appStartRefusals = new Map<string, import('../core/appInboundDispatch.js').AppStartRefusal>();
 let _appSessionStarter: ((conversationKey: string, resolved: import('../core/appInboundDispatch.js').AppProfile, opts?: import('../core/appInboundDispatch.js').AppStartOptions) => Promise<import('../core/appInboundDispatch.js').AppProfile | null>) | null = null;
@@ -11991,7 +11991,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const wbSelf: string = cjOwnMachineId;
           try {
             const wbStore = await import('../core/WorkCardStore.js');
-            const { WorkBoardRuntime, recordingSessionName, RecordingSessionElsewhere } = await import('../core/WorkBoardRuntime.js');
+            const { WorkBoardRuntime, recordingSessionName, RecordingSessionElsewhere, recordingOwnerKey, recordingLetterOptions } = await import('../core/WorkBoardRuntime.js');
             const { detectOutboundCredential } = await import('../messaging/outbound-credential-guard.js');
             const { derivedEventId } = await import('../core/appConversationText.js');
             const { createAppFollowUpInjector } = await import('../core/appInboundDispatch.js');
@@ -12014,18 +12014,28 @@ export async function startServer(options: StartOptions): Promise<void> {
               });
               if (here) return { live: true, session: here };
               if (here === undefined) return { live: null };
-              const id = /^telegram:(-?\d+)$/.exec(conversationKey)?.[1] ?? conversationRegistry.appAliasFor(conversationKey);
+              const ownerKey = recordingOwnerKey(conversationKey);
               let owner: string | null;
-              try { owner = id == null ? null : sessionOwnershipRegistry?.ownerOf(String(id)) ?? null; }
+              try { owner = ownerKey === null ? null : sessionOwnershipRegistry?.ownerOf(ownerKey) ?? null; }
               catch { return { live: 'asking' }; } // @silent-fallback-ok: early in the start the record of owners does not exist yet; the next look has it
               if (!owner || owner === wbSelf) return { live: false };
               return { ...recordingElsewhere.look(conversationKey, owner), machine: owner };
             };
-            _workBoardLate.letterToSession = async (conversationKey, subject, text) => {
+            _workBoardLate.letterToSession = async (conversationKey, subject, text, threadId) => {
+              // Recover local acceptance if the server stopped before the board receipt landed.
+              if (threadId && _workBoardLate.letters) {
+                const prior = await _workBoardLate.letters.getThread(threadId);
+                const last = prior?.thread.messageIds.at(-1);
+                if (last) {
+                  const envelope = await _workBoardLate.letters.getMessage(last);
+                  if (!envelope) return null;
+                  if (!['failed', 'expired', 'dead-lettered'].includes(envelope.delivery.phase)) return last;
+                }
+              }
               const to = findRecordingSession(conversationKey);
               if (!to.session || !_workBoardLate.letters) return null;
               const sent = await _workBoardLate.letters.send({ agent: config.projectName, session: 'instar-server', machine: wbSelf },
-                { agent: config.projectName, session: to.session, machine: to.machine ?? 'local' }, 'handoff', 'medium', subject, text);
+                { agent: config.projectName, session: to.session, machine: to.machine ?? 'local' }, 'handoff', 'medium', subject, text, recordingLetterOptions(threadId));
               return sent.phase === 'failed' ? null : sent.messageId;
             };
             const wbRuntime = new WorkBoardRuntime({
@@ -12136,6 +12146,12 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // the running sessions; Slack cannot be told here yet (null ⇒ treated as live: no second worker on a guess).
                 // A conversation that another paired machine owns is looked up there.
                 recordingSessionLive: (conversationKey) => findRecordingSession(conversationKey).live,
+                quietRouterReady: () => !!_workBoardLate.letters,
+                supervisorConversation: () => {
+                  if (!_workBoardLate.letters) return null; // The router starts after the supervisor lookup is installed.
+                  const topic = _cosTopicId();
+                  return topic === null ? null : 'telegram:' + topic;
+                },
                 letterToRecordingSession: _workBoardLate.letterToSession,
                 letterState: async (messageId) => {
                   const letter = await _workBoardLate.letters?.getMessage(messageId);

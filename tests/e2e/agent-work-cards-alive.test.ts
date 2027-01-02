@@ -58,7 +58,7 @@ afterAll(() => { for (const d of tmpDirs) SafeFsExecutor.safeRmSync(d, { recursi
 
 interface Rig { runtime: WorkBoardRuntime; journal: CoherenceJournal; tracker: CommitmentTracker; noteEvents: Map<string, Array<{ eventId: string; text: string; at: string }>>; telegramRows: Map<string, TelegramRow> }
 
-function mkRig(stateDir: string, telegramRows: Map<string, TelegramRow>, noteEvents: Rig['noteEvents'], attachGate = true): Rig {
+function mkRig(stateDir: string, telegramRows: Map<string, TelegramRow>, noteEvents: Rig['noteEvents'], attachGate = true, quietRecipients?: string[], router = { ready: true, lines: [] as string[] }): Rig {
   const reg = new ReplicatedKindRegistry(); reg.register(WORK_CARD_KIND_REGISTRATION);
   const journal = new CoherenceJournal({ stateDir, machineId: 'm1', flushIntervalMs: 1_000_000 } as never);
   journal.open(); journal.setReplicatedKindRegistry(reg);
@@ -67,7 +67,7 @@ function mkRig(stateDir: string, telegramRows: Map<string, TelegramRow>, noteEve
   const streams = new ReplicatedPeerStreamReader({ stateDir, registry: reg, selfMachineId: 'm1', autoRebuild: false });
   const conversations = new Set<string>();
   const runtime = new WorkBoardRuntime({
-    machineId: 'm1', enabled: () => true, rawSettings: () => ({}), saveSettings: () => true,
+    machineId: 'm1', enabled: () => true, rawSettings: () => ({ quietParkLetters: !!quietRecipients }), saveSettings: () => true,
     emit: (k, b) => { const r = emitter.emit(WORK_BOARD_STORE_KEY, k, b); journal.flush(); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}), ...(r.hlc ? { hlc: r.hlc } : {}) }; },
     awaitDurable: async () => { journal.flush(); },
     loadUnion: () => {
@@ -78,11 +78,16 @@ function mkRig(stateDir: string, telegramRows: Map<string, TelegramRow>, noteEve
     },
     journalBytes: () => 0,
     conversation: {
-      create: (_id, key) => { conversations.add(key); }, exists: (key) => conversations.has(key), appendSystemLine: () => {}, remove: (key) => { conversations.delete(key); },
+      create: (_id, key) => { conversations.add(key); }, exists: (key) => conversations.has(key), appendSystemLine: (...line: unknown[]) => { router.lines.push(line.join(' ')); }, remove: (key) => { conversations.delete(key); },
       serves: () => true, aliasFor: () => 7, hasLiveSession: () => false, dispatchSystem: async () => ({ outcome: 'spawned' }), injectLive: () => false, attachment: () => null, lastPersonMessageAt: () => null,
       appendNoteEvent: (ck, eventId, text) => { const l = noteEvents.get(ck) ?? []; l.push({ eventId, text, at: new Date().toISOString() }); noteEvents.set(ck, l); return 'appended'; },
       noteEvent: (ck, id) => { const e = noteEvents.get(ck)?.find((x) => x.eventId === id); return e ? { text: e.text, at: e.at } : null; },
       noteEventIds: (ck) => (noteEvents.get(ck) ?? []).map((e) => ({ eventId: e.eventId, at: e.at })),
+      ...(quietRecipients && {
+        quietRouterReady: () => router.ready,
+        supervisorConversation: () => router.ready ? 'telegram:6' : null,
+        letterToRecordingSession: async (key: string) => { quietRecipients.push(key); return 'accepted'; },
+      }),
       recordingSessionLive: () => true,
     },
     relayReady: () => true, capacityProbe: () => ({ ok: true }), ownerPersonKey: () => 'owner', displayName: () => 'Justin', timezone: () => 'America/Los_Angeles',
@@ -211,25 +216,45 @@ describe('Agent work cards E2E (feature is alive)', () => {
         expect(rig.runtime.svc.cardForRef('commitment', `m1:${rewrite.body.id}`)).toBe(ownerCard);
         // The holder's first pass wrote the team's enabled-at once.
         expect(rig.runtime.svc.enabledAt('owner')).not.toBeNull();
+        // A card without a project arrives parked in the journal. The next boot must
+        // reach only the supervisor, even across repeated ticks of the live server.
+        const trail = rig.runtime.svc.createCard({ kind: 'person', personKey: 'owner', proof: 'pin', isOwner: true },
+          { title: 'Trail signs', need: 'List the signs', outward: false, doneWhen: [{ id: 'd', text: 'Listed' }] });
+        if (!trail.ok) throw Error(trail.error);
+        const quiet = rig.runtime.svc.quietRepickup(trail.cardId);
+        if (!quiet.ok) throw Error(quiet.error);
+        expect(rig.runtime.svc.writeSystem('dispatched', trail.cardId,
+          { for: quiet.recordId, outcome: 'parked', reason: 'decision:agent-churn' }).ok).toBe(true);
         const enabledAt = rig.runtime.svc.enabledAt('owner')!.at;
         await server.stop();
         closeRig();
         // A second boot over the same journal: the same cards, the same enabled-at, no new backfill.
-        const rig2 = mkRig(stateDir, telegramRows, noteEvents);
+        const recipients: string[] = [];
+        const router = { ready: false, lines: [] as string[] };
+        const rig2 = mkRig(stateDir, telegramRows, noteEvents, true, recipients, router);
         try {
           expect(rig2.journal.status).toBe('active');
           rig2.runtime.start();
           const server2 = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), workBoard: () => rig2.runtime, workBoardLate: late, commitmentTracker: rig2.tracker });
           await server2.start();
           try {
+            // Until letters can be sent, the quiet card waits instead of writing into its chat.
+            await rig2.runtime.controller.tick();
+            expect(recipients).toEqual([]);
+            expect(router.lines.filter((line) => line.includes('No progress'))).toEqual([]);
+            router.ready = true;
             await rig2.runtime.controller.tick();
             expect(rig2.runtime.svc.cardForRef('commitment', `m1:${rewrite.body.id}`)).toBe(ownerCard);
-            expect(rig2.runtime.svc.cardIds().sort()).toEqual([ownerCard, memberCard, internal.cardId, duplicate.cardId].sort());
+            expect(rig2.runtime.svc.cardIds().sort()).toEqual([ownerCard, memberCard, internal.cardId, duplicate.cardId, trail.cardId].sort());
             expect(rig2.runtime.svc.enabledAt('owner')!.at).toBe(enabledAt);
             expect(rig2.runtime.gate!.needsCard()).toEqual([]);
             const oldLink = await request(server2.getApp()).get('/work-board/cards/' + duplicate.cardId).set(auth()).expect(200);
             expect(oldLink.body.card.joinedInto).toBe(ownerCard);
             const b2 = await request(server2.getApp()).get('/work-board').set(auth());
+            expect(recipients).toEqual(['telegram:6']);
+            expect(router.lines.filter((line) => line.includes('No progress'))).toEqual([]);
+            const parked = await request(server2.getApp()).get('/work-board/cards/' + trail.cardId).set(auth()).expect(200);
+            expect(parked.body.card).toMatchObject({ status: 'quiet', needLine: expect.stringContaining('No progress') });
             expect(b2.body.notStartedCards.count).toBe(1);
           } finally { await server2.stop(); }
         } finally { try { rig2.runtime.stop(); } finally { rig2.journal.close(); } }
