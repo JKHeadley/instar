@@ -25,16 +25,21 @@ const CHUNK_BYTES = 1024 * 1024;
 const MAX_SCAN_BYTES = 32 * 1024 * 1024;
 /** Entries this much older than the delivery end the scan (clock and write skew). */
 const EARLIER_MARGIN_MS = 2 * 60_000;
+/** A long text is pasted in pieces: the mark between two of them, as the file holds it, can stand inside a number. */
+const PIECE_MARK_RE = /\\n<\/pasted_content id=\\"[0-9a-f]+\\">(?:\\n)+(?:<pasted_content id=\\"[0-9a-f]+\\">\\n)?/g;
+const PIECE_MARK_MAX_BYTES = 200;
 const TIMESTAMP_RE = /"timestamp":"(\d{4}-\d\d-\d\dT[\d:.]+Z)"/g;
 
 /**
- * true: `needle` is in the transcript. false: the file was written after `sinceMs`
+ * true: the head of message `messageId` is in the transcript. The bare number is no proof: it
+ * also stands in a list of messages that the session itself asked for. false: the file was written after `sinceMs`
  * and the scan reached entries older than `sinceMs` (or the start of the file)
  * without finding it. null: cannot tell (no file, unreadable, nothing written since
  * delivery, or the tail since delivery is larger than the scan bound).
  */
-export function transcriptHolds(transcriptPath: string, needle: string, sinceMs: number): boolean | null {
-  if (!needle || !Number.isFinite(sinceMs)) return null;
+export function transcriptHolds(transcriptPath: string, messageId: string, sinceMs: number): boolean | null {
+  if (!messageId || !Number.isFinite(sinceMs)) return null;
+  const needle = `| id: ${messageId}`; // as MessageFormatter writes every head
   let fd: number | null = null;
   try {
     const st = fs.statSync(transcriptPath);
@@ -43,7 +48,7 @@ export function transcriptHolds(transcriptPath: string, needle: string, sinceMs:
     if (st.mtimeMs < sinceMs) return null;
     const size = st.size;
     fd = fs.openSync(transcriptPath, 'r');
-    const overlap = Buffer.byteLength(needle);
+    const overlap = Buffer.byteLength(needle) + PIECE_MARK_MAX_BYTES;
     let end = size;
     let scanned = 0;
     while (end > 0) {
@@ -54,7 +59,7 @@ export function transcriptHolds(transcriptPath: string, needle: string, sinceMs:
       const buf = Buffer.alloc(readEnd - start);
       fs.readSync(fd, buf, 0, buf.length, start);
       const text = buf.toString('utf8');
-      if (text.includes(needle)) return true;
+      if (text.includes(needle) || text.replace(PIECE_MARK_RE, '').includes(needle)) return true;
       scanned += end - start;
       let earliest = Infinity;
       for (const m of text.matchAll(TIMESTAMP_RE)) {

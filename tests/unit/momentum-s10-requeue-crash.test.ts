@@ -52,7 +52,7 @@ describe('S10: a crash between the respawn and the owner re-queue', () => {
 
     // Two idle cleared reads one read-spacing apart: the reservation is released, and nothing is re-queued again.
     await rt.guardPass();
-    vi.advanceTimersByTime(3 * 60_000);
+    await vi.advanceTimersByTimeAsync(3 * 60_000); // the timer starts a pass of its own: let it finish
     await rt.guardPass();
     expect(requeued).toHaveLength(2);
     expect(rt.ledger.held(KEY)).toBeNull();

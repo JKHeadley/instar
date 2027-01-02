@@ -46,6 +46,44 @@ afterEach(async () => {
   delete (document.documentElement as unknown as Record<string, unknown>).requestFullscreen;
 });
 
+it('a reader can retry a refused copy without losing spaces or opening a comment', async () => {
+  const writeText = vi.fn(async (_value: string) => undefined).mockRejectedValueOnce(new Error('denied'));
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  vi.doMock('../../dashboard/console/browser-device.js', () => ({
+    readAllRecords: async () => [{ deviceId: 'test-browser', host: location.host, status: 'active', privateKey: 'fixture' }],
+    createClock: () => ({ now: () => 1, observeDateHeader() {} }),
+  }));
+  try {
+    await open(false, { blocks: [{ kind: 'para', start: 0, end: 9, runs: [{ text: 'A leafy B' }] }] });
+  } finally {
+    vi.doUnmock('../../dashboard/console/browser-device.js');
+  }
+  const range = document.createRange();
+  const node = document.createTreeWalker(document.getElementById('doc-body')!, NodeFilter.SHOW_TEXT).nextNode()!;
+  range.setStart(node, 1);
+  range.setEnd(node, 8);
+  range.getBoundingClientRect = () => new DOMRect(10, 200, 80, 20);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  document.dispatchEvent(new Event('selectionchange'));
+  const controls = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.selection-menu button'));
+  await vi.waitFor(() => expect(controls().map(b => b.textContent)).toEqual(['Copy']));
+  expect(writeText).not.toHaveBeenCalled();
+  const copy = controls()[0];
+  copy.click();
+  await vi.waitFor(() => expect(copy.textContent).toBe('Copy failed'));
+  expect(selection.toString()).toBe(' leafy ');
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c' }));
+  expect(document.querySelector('.sheet')).toBeNull();
+  copy.click();
+  await vi.waitFor(() => expect(copy.textContent).toBe('Copied'));
+  expect(writeText.mock.calls).toEqual([[' leafy '], [' leafy ']]);
+  selection.removeAllRanges();
+  document.dispatchEvent(new Event('selectionchange'));
+  await vi.waitFor(() => expect(controls()).toHaveLength(0));
+});
+
 describe('the document page and the full screen', () => {
   it('one tap fills the screen with the whole page, the next one goes back', async () => {
     const b = browser(true);
