@@ -15,6 +15,7 @@ import { featureEvidence } from '../../monitoring/FeatureEvidenceLog.js';
 import type { TopicMemory } from '../../memory/TopicMemory.js';
 import type { PoolPeerTarget, RopeResultRecorder } from '../../server/poolPeerFetch.js';
 import type { ThreadLog } from '../../threadline/ThreadLog.js';
+import { TopicOperatorStore } from '../../users/TopicOperatorStore.js';
 import type { UserManager } from '../../users/UserManager.js';
 import type { AppConversationStore } from '../AppConversationStore.js';
 import { boundedHead } from '../boundedInput.js';
@@ -26,7 +27,7 @@ import { AttributionAudit, type AuditReport, type AuditSlice, AUDIT_BUDGET, type
 import { AttributionBudget, type BudgetUse } from './AttributionBudget.js';
 import { AttributionJudge } from './AttributionJudge.js';
 import { AttributionLedger, type AttributionSurface, type LedgerRow } from './AttributionLedger.js';
-import { AttributionService, type CheckContext, type CheckResult, type ClaimFinding } from './AttributionService.js';
+import { AttributionService, canRetryFinding, type CheckContext, type CheckResult, type ClaimFinding } from './AttributionService.js';
 import { isInScope, listScopeFiles, realpathLoose, withoutManagedRegion, type ScopeOptions } from './attributionScope.js';
 import { ChannelReaders } from './channelReaders.js';
 import type { SourceChannel } from './marker.js';
@@ -229,6 +230,10 @@ export class AttributionRuntime {
       judge: (surface) => this.judgeForSurface(surface),
       resolve: (ref) => this.resolveWithPinnedAuthorship(ref),
       identity: this.identity.map,
+      verifiedTopicUid: (topicId) => {
+        const operator = new TopicOperatorStore(path.join(stateDir, 'state')).getOperator(topicId);
+        return operator?.platform === 'telegram' ? operator.uid : null;
+      },
       ledger: this.ledger,
       knownRef: (ref) => this.pins.has(ref) || this.ledger.hasRef(ref),
       pin: (ref, row, authorship) => this.pins.pin(ref, row, authorship),
@@ -363,7 +368,7 @@ export class AttributionRuntime {
     this.budget.count('checks');
     const result = await this.service.check(text, context);
     const missed = result.verdict === 'unchecked' && (result.findings.length === 0 ||
-      result.findings.some(f => f.verdict === 'unchecked' && f.strength !== 'imported'));
+      result.findings.some(f => f.verdict === 'unchecked' && canRetryFinding(f)));
     if (missed) {
       this.budget.count('unchecked');
       this.reportDegradationOnce('A check ran with no model or over budget', 'Claims were written or sent unchecked. The daily audit will re-check them.');
