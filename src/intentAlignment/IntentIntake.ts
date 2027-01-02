@@ -30,6 +30,7 @@ export interface IntakeSeams {
   isConfined: (conversationKey: string) => boolean;
   /** The account part of a source key per provider (bot / workspace / agent). */
   accountOf?: (provider: Provider) => string;
+  repeatMode?: () => ReceiptRecord['repeatCheck'];
   /** Schedule work off the delivery path (default setImmediate). */
   defer?: (fn: () => void) => void;
   /** Jev-first shadow on "does this message make a request?" (the incumbent decides). */
@@ -197,6 +198,7 @@ export class IntentIntake {
     this.s.onKeyCreated?.(sourceKey);
     const rec: ReceiptRecord = {
       t: 'receipt', sourceKey, provider: row.provider, conversationKey: row.conversationKey, nativeId: row.nativeId, at: row.at,
+      repeatCheck: row.backfill ? undefined : this.s.repeatMode?.(),
       aliases: [], identity: v.person ? 'verified' : v.reason === 'unproven-provenance' ? 'pending' : 'unproven',
       ...(v.person ? {} : { identityReason: v.reason }),
       requester: v.person?.personKey ?? null, role: v.person ? (v.person.isOwner ? 'owner' : 'member') : null,
@@ -257,7 +259,7 @@ export class IntentIntake {
   }
 
   /** What we wrote after a message with an attachment and after its parts, oldest first: within the wait, and not past the person's next attachment, unless only then we answered. */
-  private answersTo(rc: ReceiptRecord, fold: ReturnType<IntentStore['fold']>): ReplyRecord[] {
+  answersTo(rc: ReceiptRecord, fold: ReturnType<IntentStore['fold']>): ReplyRecord[] {
     const here = fold.receipts.filter((r) => r.conversationKey === rc.conversationKey && r.requester === rc.requester);
     const ours = fold.replies.filter((r) => r.conversationKey === rc.conversationKey).sort((a, b) => (a.at < b.at ? -1 : 1));
     const found = new Set<ReplyRecord>();
