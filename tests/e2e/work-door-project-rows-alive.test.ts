@@ -108,6 +108,17 @@ describe('project rows — production wiring', () => {
     ]));
   });
 
+  it('a project whose restarts stopped, without recent work, names the stop and asks nothing of the owner', async () => {
+    const loop = loopWithOneProject();
+    const overview = loop.projectsOverview.bind(loop);
+    const at = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    loop.projectsOverview = () => overview()?.map(p => p.conversationKey === CK
+      ? { ...p, parked: true, breakerTripped: true, lastCheckAt: at, lastProgressAt: at, lastEvidenceChangeAt: at } : p) ?? null;
+    const app = await boot(loop);
+    const read = await request(app).get('/work/projects').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'wdpr-e2e').expect(200);
+    expect(read.body.projects.find((p: { key: string }) => p.key === CK)).toMatchObject({ state: 'stopped-retrying', stateWords: 'I stopped retrying' });
+  });
+
   it('is alive: the row fields, Ask for an update, and the phone routes are mounted', async () => {
     const app = await boot(loopWithOneProject());
     const bearer = (r: request.Test) => r.set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'wdpr-e2e');

@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-stopped-retrying-label-drops-needs-a-look",
+  "sessionId": "4c0578b2-1409-4da4-9cc0-3ec30b755cf4",
+  "timestamp": "2027-01-02T13:02:12.365Z",
+  "artifactPath": "upgrades/side-effects/group-stopped-retrying-label-drops-needs-a-look.md",
+  "artifactSha256": "f578ca75735471ea35930217e1a163c621ae18bad3345346eefe48085aa69833",
+  "coveredFiles": [
+    "src/core/projectStateWords.ts",
+    "src/server/CapabilityIndex.ts",
+    "tests/e2e/work-door-project-rows-alive.test.ts",
+    "tests/unit/work-projects-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One constant display string and one capability description change, with no schema, route, setting, or authority change, and the edit reverts cleanly in one commit.",
+  "eli16Path": "upgrades/side-effects/stopped-retrying-label-drops-needs-a-look.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stopped-retrying-label-drops-needs-a-look.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9ab654e78548986bae8f6fcc53e9cf4bdb4bcacbbc981190271e457185a1c506",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2027-01-02T13:02:12.708Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
