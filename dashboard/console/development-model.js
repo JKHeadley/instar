@@ -208,7 +208,9 @@ export function buildShipping({ watcher, verify, release } = {}, now = Date.now(
     // warning-path: pageHead
     state: 'ok', headline, tone: wl && wl.stopped && tone !== 'bad' ? 'attn' : tone, tiles, rows, moving, watcher: wl, release: releaseLine(release, now),
     // warning-path: pageHead
-    partial: !w || !v, armedPrs, stopped: Boolean(wl && wl.stopped), rollbackLatches: (w && w.gate && Array.isArray(w.gate.rollback)) ? w.gate.rollback : [],
+    partial: !w || !v, approvalsUnread: ws === 'failed',
+    // Off, or running on another computer (409), is an answer. Only a read that failed leaves the page incomplete.
+    unread: ws === 'failed' || (vs === 'failed' && vStatus !== 409) || sourceState(release) === 'failed', armedPrs, stopped: Boolean(wl && wl.stopped), rollbackLatches: (w && w.gate && Array.isArray(w.gate.rollback)) ? w.gate.rollback : [],
     // warning-path: pageHead
     line: !w ? 'Shipping: can’t tell' : `Shipping: ${wl && wl.stopped ? 'auto-merge stopped, ' : ''}${moving === 0 ? 'nothing on the way' : `${moving} on the way`}${needs ? `, ${needs} need${needs === 1 ? 's' : ''} you` : ''}${stuck ? `, ${needs ? '' : ''}${stuck} stuck` : ''}`,
     repoKnown: Boolean(repo),
@@ -749,12 +751,15 @@ export function developmentHeadline({ shipping, feedback, pace } = {}) {
   // warning-path: pageHead
   if (needs.length) return { text: needs.length === 1 ? 'One pull request needs your approval on GitHub.' : `${needs.length} pull requests need your approval on GitHub.`, tone: 'attn', sub: shipping.line };
   if (feedback && feedback.state === 'cant-tell') return { text: 'Can’t tell whether anything needs you.', tone: 'muted', sub: feedback.headline };
+  // Only the merge watcher knows whether a pull request waits for approval.
+  if (shipping && shipping.approvalsUnread) return { text: 'Can’t tell whether anything needs you.', tone: 'muted', sub: shipping.headline };
   const stuck = shipping && shipping.rows ? shipping.rows.filter((r) => r.group === 'stuck').length : 0;
   // warning-path: pageHead
   if (stuck) return { text: `${plural(stuck, 'pull request')} ${stuck === 1 ? 'is' : 'are'} stuck.`, tone: 'bad', sub: shipping.headline };
   const lines = [shipping && shipping.line, feedback && feedback.line, pace && pace.line].filter(Boolean);
   const allOff = (!shipping || shipping.state === 'off') && (!feedback || feedback.state === 'off');
   if (allOff) return { text: 'Development tools aren’t set up on this machine.', tone: 'muted', sub: 'Shipping and the feedback factory run on a machine with the Instar source checkout.' };
+  if (shipping && shipping.unread) return { text: 'Nothing I could read needs you.', tone: 'muted', sub: ['Part of Shipping did not answer', ...lines].join(' · ') };
   return { text: 'Nothing here needs you.', tone: 'ok', sub: lines.join(' · ') };
 }
 

@@ -485,6 +485,22 @@ describe('the combined headline', () => {
     const offAll = developmentHeadline({ shipping: buildShipping({ watcher: off(), verify: off(), release: off() }, NOW), feedback: buildFeedback({ readiness: off(), triageSummary: off(), triageProposal: off(), execute: off(), queue: off(), drain: off() }, NOW) });
     expect(offAll.text).toBe('Development tools aren’t set up on this machine.');
   });
+
+  it('a part of Shipping that did not answer never reads as an all-clear; off or another computer is an answer', () => {
+    const calm = buildFeedback(feedbackOk({ queue: ok({ items: [] }) }), NOW);
+    const empty = ok(watcher({ snapshot: { at: minsAgo(1), entries: [] }, episodes: [], armed: [] }));
+    const quiet = { watcher: empty, verify: ok(verify({ queue: [] })), release: ok(release()) };
+    const head = (over: Record<string, unknown>) => developmentHeadline({ shipping: buildShipping({ ...quiet, ...over }, NOW), feedback: calm });
+    for (const over of [{ verify: fail('the server answered 404', 404) }, { release: fail('the server answered 404', 404) }]) {
+      const h = head(over);
+      expect(h).toMatchObject({ text: 'Nothing I could read needs you.', tone: 'muted' });
+      expect(h.sub).toMatch(/^Part of Shipping did not answer · /);
+    }
+    expect(head({ watcher: fail() })).toMatchObject({ text: 'Can’t tell whether anything needs you.', tone: 'muted', sub: expect.stringContaining('the server answered 500') });
+    for (const over of [{}, { verify: off() }, { release: off() }, { watcher: off() }, { verify: { ok: false, status: 409, reason: 'the server answered 409', data: { holderMachineId: 'other' } } }]) {
+      expect(head(over)).toMatchObject({ text: 'Nothing here needs you.', tone: 'ok' });
+    }
+  });
 });
 
 describe('while auto-merging is stopped', () => {
