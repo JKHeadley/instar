@@ -16,7 +16,7 @@ import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { realGitHubBackupSurface } from '../../src/recommended/githubBackup.js';
 
-const LOCAL = ['config.json', 'config.json.bak', 'machine/signing-key.pem', 'secrets/store.enc', 'state/.manifest-key', 'identity.json', 'memory.db'];
+const LOCAL = ['config.json', 'config.json.bak', 'machine/signing-key.pem', 'secrets/store.enc', 'state/.manifest-key', 'identity.json', 'memory.db', 'state/chat-copies/m_two.5.json'];
 /** Every form a copy of the settings file has been given. */
 const COPIES = [
   'config.json.bak', 'config.json.bak-20260102', 'config.json.before-made-up', 'config.before-1234.json', 'config-backup-made-up.json', 'config.backup-made-up.json', 'config.bak.json', 'config.json~',
@@ -237,7 +237,7 @@ describe('the state copy and its own ignore rules', () => {
     nothingSent();
   });
 
-  it('sends a clean backup and refuses a later history containing a removed decision log', () => {
+  it.each([['decision log', daily], ['page of a chat from another machine', 'state/chat-copies/m_two.5.json']])('sends a clean backup and refuses a later history containing a removed %s', (_name, daily) => {
     new GitStateManager(dir).init();
     git(dir, 'remote', 'add', 'origin', other);
     put(daily, JSON.stringify({ _contentFull: { replayParts: marker } }));

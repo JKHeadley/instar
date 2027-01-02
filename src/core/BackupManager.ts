@@ -53,6 +53,9 @@ const BLOCKED_PATH_PREFIXES = new Set([
   // never-served deny, the gitignore entries and the sync classifier.
   ...KEY_MATERIAL_BACKUP_PREFIXES,
   '.instar/secrets/',
+  // Pages of chats that belong to other machines: each machine reads them again.
+  'state/chat-copies/',
+  '.instar/state/chat-copies/',
   // Chrome profiles hold session cookies and the Linux driver's state names live processes on one
   // machine; a restored auto-install file would also start a root install on another machine.
   'state/playwright-profiles/',

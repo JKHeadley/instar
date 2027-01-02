@@ -241,6 +241,13 @@ describe('BackupManager', () => {
       expect(snapshot.files.some((file) => file.includes('subscription-relogin'))).toBe(false);
     });
 
+    it('never backs up the pages of chats that belong to other machines, also when the whole state folder is named', () => {
+      fs.mkdirSync(path.join(stateDir, 'state', 'chat-copies'), { recursive: true });
+      fs.writeFileSync(path.join(stateDir, 'state', 'chat-copies', 'm_two.5.json'), '{}');
+      const snapshot = new BackupManager(stateDir, { includeFiles: ['AGENT.md', 'state/', 'state/chat-copies/m_two.5.json'] }).createSnapshot('manual');
+      expect(snapshot.files.some((file) => file.includes('chat-copies'))).toBe(false);
+    });
+
     it('DEFAULT_CONFIG.includeFiles contains no entries under .instar/secrets/', () => {
       // Defense in depth: even if a bug adds a secrets-path entry to the
       // defaults, this test catches it before any agent snapshots secrets.

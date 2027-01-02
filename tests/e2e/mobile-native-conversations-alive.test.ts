@@ -22,6 +22,7 @@ import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { ConversationReadMarkerStore } from '../../src/core/ConversationReadMarkers.js';
+import { MultiMachineCoordinator } from '../../src/core/MultiMachineCoordinator.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS } from '../../src/core/ChiefOfStaffLoop.js';
 import { buildTreePut, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
@@ -43,7 +44,7 @@ afterAll(async () => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/mobile-native-conversations-alive.test.ts' });
 });
 
-async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLoop?: object, live = false, peerUrl?: string) {
+async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLoop?: object, live = false, peerUrl?: string, prepare?: (stateDir: string) => MultiMachineCoordinator) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'native-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -72,6 +73,7 @@ async function boot(developmentAgent: boolean, telegram?: object, chiefOfStaffLo
   const readMarkers = new ConversationReadMarkerStore({ stateDir });
   readMarkers.markCatchUpSettled();
   const server = new AgentServer({ config, sessionManager, telegram: telegram as never, state: new StateManager(stateDir), initiativeTracker: tracker, tunnel, workBoard: () => null, chiefOfStaffLoop: chiefOfStaffLoop as never, ...(live ? { liveConfig: new LiveConfig(stateDir), readMarkers } : {}),
+    ...(prepare ? { coordinator: prepare(stateDir), meshSelfId: 'm_first' } : {}),
     ...(peerUrl ? { resolvePeerUrls: () => [{ machineId: 'm_second', url: peerUrl, kind: 'lan' as const }] } : {}) });
   servers.push(server);
   return { server, stateDir, spawned, tracker };
@@ -445,6 +447,36 @@ describe('native app conversations — production wiring', () => {
       expect(ids(late)).toEqual([77]);
       expect(late).toMatchObject({ listCoverageComplete: false, pool: { failed: [{ machineId: 'm_second' }] } });
     } finally { await new Promise<void>((resolve) => { peer.close(() => resolve()); peer.closeAllConnections(); }); }
+  });
+
+  it('after a restart lists and opens a chat of a silent machine from this disk, and keeps no copies where it may not lead', async () => {
+    const at = Date.now() - 60_000;
+    const file = (stateDir: string, what: string) => path.join(stateDir, 'state', 'chat-copies', `m_second.${what}.json`);
+    const start = (multiMachine: object) => {
+      let home = '';
+      const booted = boot(true, { getAllTopicMappings: () => [], getTopicHistory: () => [], on: () => undefined }, undefined, false, 'http://127.0.0.1:1', (stateDir) => {
+        home = stateDir;
+        fs.mkdirSync(path.dirname(file(stateDir, '77')), { recursive: true });
+        fs.writeFileSync(file(stateDir, 'list'), JSON.stringify({ at, value: { more: false, rows: [{ id: 77, platform: 'telegram', title: 'Garden plan', lastActivity: new Date(at).toISOString(), lastPreview: null, machine: 'm_second' }] } }));
+        fs.writeFileSync(file(stateDir, '77'), JSON.stringify({ at, value: { via: 'signed', page: { messages: [{ messageId: 1, text: 'The beds are dug.', fromUser: false, timestamp: new Date(at).toISOString() }] } } }));
+        return new MultiMachineCoordinator(new StateManager(stateDir), { stateDir, multiMachine } as never);
+      });
+      return booted.then((b) => ({ ...b, home }));
+    };
+    const { server, home } = await start({});
+    const read = async (p: string) => (await request(server.getApp()).get(p).set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'native-e2e').expect(200)).body;
+    const list = await read('/mobile/conversations?scope=pool');
+    expect(list.conversations).toEqual([expect.objectContaining({ id: 77, title: 'Garden plan', machine: 'm_second' })]);
+    expect(list.pool.failed).toMatchObject([{ machineId: 'm_second' }]);
+    const chat = await read('/telegram/topics/77/messages?scope=pool');
+    expect(chat.messages).toEqual([expect.objectContaining({ text: 'The beds are dug.', machine: 'm_second' })]);
+    expect(chat.pool.failed).toMatchObject([{ machineId: 'm_second' }]);
+    expect(fs.existsSync(file(home, '77'))).toBe(true);
+    // The role counts, not whether it reads Telegram just now.
+    for (const never of [{ telegramPolling: false }, { telegramPolling: true, leaseSelfHeal: { leaseRole: 'observe-only' } }]) {
+      const other = await start(never);
+      expect(fs.readdirSync(path.join(other.home, 'state', 'chat-copies'))).toEqual([]);
+    }
   });
 
   it('is off on a fleet agent: the routes answer 503', async () => {

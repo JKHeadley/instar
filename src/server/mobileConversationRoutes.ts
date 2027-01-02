@@ -336,6 +336,22 @@ async function askPeer<T>(
 }
 
 type PoolPeer = NonNullable<ReturnType<NonNullable<PoolReadCtx['resolvePeerUrls']>>>[number];
+/** The first list page of another machine as it is kept on this disk: no reader's unread marks, rights are decided when it is shown. */
+export interface PeerListCopy { rows: ConversationListRow[]; more: boolean; empty?: true }
+export async function readPeerListForCopy(ctx: PoolReadCtx, p: PoolPeer): Promise<PeerAnswer<PeerListCopy>> {
+  const pathFor = '/mobile/conversations?limit=50';
+  if (peersFor(ctx, pathFor).refused.some((r) => r.machineId === p.machineId)) return { kind: 'failed', reason: 'peer-url-refused', silent: false };
+  return askPeer(ctx, p, pathFor, MAX_POOL_LIST_BYTES, BACKGROUND_LIMIT_MS, (body, machineId) => ({
+    rows: (Array.isArray(body.conversations) ? body.conversations : []).slice(0, 50).flatMap((raw) => {
+      const row = sanitizePeerConversation(raw, machineId);
+      if (!row) return [];
+      const { hasUnread: _h, unreadCount: _c, unreadMore: _m, readUpTo: _r, newestUnread: _n, asksAt: _a, ...rest } = row;
+      return [rest];
+    }),
+    more: typeof body.nextCursor === 'string',
+    ...(Array.isArray(body.conversations) && body.conversations.length === 0 && typeof body.nextCursor !== 'string' && body.listCoverageComplete === true ? { empty: true as const } : {}),
+  }));
+}
 const MAX_POOL_PEERS = 16;
 /** The peers a read may ask, and those it may not send this machine's token to. */
 function peersFor(ctx: PoolReadCtx, pathFor: string): { known: PoolPeer[]; asked: PoolPeer[]; refused: PoolPeer[] } {
@@ -379,8 +395,8 @@ async function firstPeerPages<T>(
   ctx: PoolReadCtx, pages: ConversationPeerPages<T>, key: string, pathFor: string, maxBytes: number, take: (body: Record<string, unknown>, machineId: string) => T, settled: Settled,
 ): Promise<PeerReads<T> & { waiting: WaitingMachine[] }> {
   const { known, asked, refused } = peersFor(ctx, pathFor);
-  pages.retain(known.map((p) => p.machineId));
-  for (const p of refused) pages.forget(p.machineId);
+  pages.retain(known.map((p) => p.machineId), true);
+  for (const p of refused) { pages.drop(p.machineId); pages.forget(p.machineId); }
   const parts: PeerPart<T>[] = [
     ...refused.map((p) => ({ machineId: p.machineId, state: 'failed' as const, reason: 'peer-url-refused', page: null })),
     ...await Promise.all(asked.map((p) => pages.read(p.machineId, key, async (limitMs) => {
@@ -419,7 +435,9 @@ function waitingOut(peers: PeerReads<unknown>, first: WaitingMachine[] | undefin
 }
 
 /** A peer's first list page as it was checked; what it said about unread rows after it is only good while fresh. */
-interface PeerListPage { rows: ConversationListRow[]; agentRows: ReadonlyMap<string, string | null>; more: boolean; complete: boolean; beyond: boolean; projectionIncomplete: boolean;
+interface PeerListPage { machineId: string; rows: ConversationListRow[]; agentRows: ReadonlyMap<string, string | null>; more: boolean; complete: boolean; beyond: boolean; projectionIncomplete: boolean;
+  /** The tickets with which it was asked for, also where another reader of the same list began the request. */
+  asked?: { known: number; copy: number | undefined };
   /** The machine's whole log, when it could read it through: who wrote in which Telegram chat. */
   history: ReturnType<typeof readTopicHistory>;
   /** It says nothing at all about its log: a version from before the question. One that cannot read its log says null. */
@@ -428,6 +446,8 @@ interface PeerListPage { rows: ConversationListRow[]; agentRows: ReadonlyMap<str
 export interface MobileConversationRouteDeps {
   working?: (key: string) => Promise<Working>;
   workingPeer?: (key: string) => string | null;
+  /** The first list page of each other machine on this disk; absent on a machine that never leads. */
+  chatCopies?: import('./conversationPageCopies.js').ConversationPageCopies | null;
   historyAcquisition?: import('./historyAcquisitionRoutes.js').HistoryAcquisitionChat;
   config: InstarConfig;
   /** SEC-164 §4.5: posts the fixed removed-key notice into the conversation. Absent ⇒ no notice. */
@@ -933,6 +953,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       if (a.kind === 'page') return a.value;
       if (a.kind === 'failed' && a.silent) return 'silent';
       peerKnownRows.forget(machineId); // it answered, and not with rows: what is remembered of it is void
+      deps.chatCopies?.remove(machineId, 'list');
       return a.kind === 'failed' ? 'refused' : 'nothing';
     };
     const facts = peerChats.look(asked.map((p) => p.machineId), [...(checked?.values() ?? [])].sort()[0] ?? null, ask, deps.topicsKeptOpen ?? (async () => null));
@@ -1351,7 +1372,11 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const mayRemember = (id: number): boolean => (mapped?.has(id) || readThrough(id))
       && deviceMayUse(deps.pairing, req, `telegram:${id}`);
     const knownReader = knownReaderOf(req);
-    const ticket = peerKnownRows.ticket();
+    const ticket = peerKnownRows.ticket(), copyTicket = deps.chatCopies?.ticket();
+    const asked = { known: ticket, copy: copyTicket };
+    /** The machine refused, held nothing or left since this page was asked for. A page without rows has nothing to take back. */
+    const isVoid = (p: Pick<PeerListPage, 'machineId' | 'rows' | 'asked'>): boolean => p.rows.length > 0 && p.asked !== undefined
+      && (peerKnownRows.isVoid(p.machineId, p.asked.known) || (p.asked.copy !== undefined && deps.chatCopies?.isVoid(p.machineId, 'list', p.asked.copy) === true));
     const take = (body: Record<string, unknown>, machineId: string): PeerListPage => {
       const raw = Array.isArray(body.conversations) ? body.conversations : null;
       const sanitized = (raw ?? []).slice(0, limit).map((r) => sanitizePeerConversation(r, machineId));
@@ -1376,8 +1401,10 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         seen.add(key);
       });
       if (poolReadFinished && observations.length) history?.remember(observations.splice(0));
-      if (raw && knownReader !== null) peerKnownRows.learn(machineId, knownReader, cursor, { rows, more: more || raw.length > limit }, ticket);
-      return { rows, more, agentRows, history: written, olderVersion: body.telegramHistory === undefined, complete: projected && body.listCoverageComplete === true && raw !== null
+      // The owner asked for the whole list and it is empty. A list for somebody else says nothing about the others' chats.
+      if (ownerRead && cursor === null && raw?.length === 0 && !more && body.listCoverageComplete === true) deps.chatCopies?.remove(machineId, 'list', copyTicket);
+      if (raw && knownReader !== null && !isVoid({ machineId, rows, asked })) peerKnownRows.learn(machineId, knownReader, cursor, { rows, more: more || raw.length > limit }, ticket);
+      return { machineId, asked, rows, more, agentRows, history: written, olderVersion: body.telegramHistory === undefined, complete: projected && body.listCoverageComplete === true && raw !== null
         && raw.length === rows.length && (body.nextCursor === null || more),
       beyond: projected && body.unreadBeyondPage === true, projectionIncomplete: !projected && body.unreadBeyondPage === true };
     };
@@ -1386,6 +1413,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       if (a.kind === 'page' || (a.kind === 'failed' && a.silent)) return;
       peerKnownRows.forget(machineId);
       peerListPages.drop(machineId);
+      deps.chatCopies?.remove(machineId, 'list');
     };
     // Only the first page does without a silent machine; a later page or a long one waits for every machine.
     const first = deps.pool && cursor === null && limit <= 50 && knownReader !== null ? await firstPeerPages(deps.pool, peerListPages, `${knownReader}\n${q}`, q, MAX_POOL_LIST_BYTES, take, settled) : null;
@@ -1395,17 +1423,34 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     poolReadFinished = true;
     if (observations.length) history?.remember(observations.splice(0));
     peerKnownRows.retain(peers.known);
-    peerListPages.retain(peers.known);
-    for (const id of peers.barred) { peerKnownRows.forget(id); peerListPages.forget(id); }
+    const members = deps.pool?.resolvePeerUrls?.().map((p) => p.machineId) ?? [];
+    peerKnownRows.retain(members); // one that left while the others answered
+    peerListPages.retain(peers.known, true);
+    for (const id of peers.barred) { peerKnownRows.forget(id); peerListPages.forget(id); deps.chatCopies?.remove(id, 'list'); }
+    // A newer word came while this read was on its way: these rows are not shown, and the machine counts as not heard.
+    for (const { machineId } of peers.results.filter(isVoid)) {
+      peers.silent.push(machineId);
+      peers.answered.delete(machineId);
+      peers.allAnswered = false;
+      first?.waiting.push({ machineId, state: 'answering', rowsAt: null });
+    }
+    peers.results = peers.results.filter((p) => !isVoid(p));
     // A machine that gave no answer is shown from its last known rows. The read stays incomplete.
     const standIns: PeerListPage[] = [];
+    /** After a restart here nothing is remembered: then the copy on this disk. */
+    const copiedRows = (id: string): { rows: ConversationListRow[]; more: boolean; at: number } | null => {
+      const copy = deps.chatCopies?.get<PeerListCopy>(id, 'list');
+      const rows = copy?.value.rows.filter((r) => !shown.has(conversationSortKey(r)) && isAfterListCursor(r, parseListCursor(cursor))) ?? [];
+      return copy && rows.length > 0 ? { rows, more: false, at: copy.at } : null;
+    };
     const rowsAt = new Map<string, number>();
     if (peers.silent.length > 0) {
       for (const id of peers.silent) {
-        const known = knownReader === null ? null : peerKnownRows.after(id, knownReader, cursor, shown);
+        const last = knownReader === null ? null : peerKnownRows.after(id, knownReader, cursor, shown);
+        const known = knownReader === null || !members.includes(id) ? null : last && last.at > (deps.chatCopies?.goneAt(id, 'list') ?? 0) ? last : copiedRows(id);
         if (known) {
           rowsAt.set(id, known.at);
-          standIns.push({ rows: known.rows, more: known.more, agentRows: new Map(), history: null, olderVersion: false, complete: false, beyond: false, projectionIncomplete: false });
+          standIns.push({ machineId: id, rows: known.rows, more: known.more, agentRows: new Map(), history: null, olderVersion: false, complete: false, beyond: false, projectionIncomplete: false });
         } else if (!peers.failed.some((f) => f.machineId === id)) {
           // An app that takes an empty `failed` as complete must not drop a machine's rows: a late machine is missing only while its rows are.
           peers.failed.push({ machineId: id, reason: 'deadline' });

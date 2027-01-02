@@ -1,4 +1,5 @@
 import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { openChatCopies } from './conversationPageCopies.js';
 import { PR_DESCRIPTION_SPLIT_MAX_BODY_BYTES } from '../core/trustJourney/prDescriptionTuning.js';
 import { performance } from 'node:perf_hooks';
 import { timedTick, spanMiddleware } from '../core/eventLoopSpans.js';
@@ -7257,6 +7258,7 @@ export class AgentServer {
     this.performanceExpiry = setInterval(expireReports, 3600000);
     this.performanceExpiry.unref();
     const routeCtx: import('./routes.js').RouteContext = {
+      chatCopies: openChatCopies(path.join(options.config.stateDir, 'state', 'chat-copies'), options.coordinator?.isLeaseObserveOnly === false),
       needsChiefOfStaffHeaders: (origin) => ({ [needsOriginHeader]: needsOriginTokens[origin] }),
       currentPolling: options.currentPolling,
       requestStartSnapshot: () => ({ timeOriginMs: performance.timeOrigin, entries: requestStarts.toArray() }),
@@ -8862,6 +8864,7 @@ export class AgentServer {
         mediaEnabled: isMobileMediaEnabled(options.config),
         machineId: () => this.appConversations?.deps.machineId() ?? 'local',
         sentinel: options.sentinel ?? null,
+        chatCopies: routeCtx.chatCopies,
         // `?scope=pool` on the list and browse reads (§4.8): the same peer fan-out other pool reads use.
         pool: routeCtx,
         originDisplay: () => currentAgentDisplay({ liveConfig: routeCtx.liveConfig, config: options.config as unknown as Record<string, unknown> }),
