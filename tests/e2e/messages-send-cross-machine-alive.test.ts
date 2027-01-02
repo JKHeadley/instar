@@ -16,6 +16,8 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { withNewAgentFeatures } from '../../src/config/ConfigDefaults.js';
+import { readPeerMessageGeneration } from '../../src/messaging/peerMessageTarget.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { MultiMachineCoordinator } from '../../src/core/MultiMachineCoordinator.js';
 import { MachineIdentityManager, generateMachineId, generateSigningKeyPair, generateEncryptionKeyPair } from '../../src/core/MachineIdentity.js';
@@ -70,6 +72,7 @@ function machineEnv(name: string, role: 'awake' | 'standby') {
     monitoring: {},
     updates: {},
   } as unknown as InstarConfig;
+  withNewAgentFeatures(config);
   return { stateDir, mgr, machineId, identity, signingKeys, config };
 }
 
@@ -93,6 +96,7 @@ describe('E2E: cross-machine /messages/send is alive', () => {
     const tmux = {
       getForegroundProcess: () => 'bash',
       isSessionAlive: () => true,
+      currentSessionGeneration: () => 'live',
       hasActiveHumanInput: () => false,
       sendKeys: (s: string) => { injected.push(s); return true; },
       getOutputLineCount: () => 100,
@@ -108,6 +112,15 @@ describe('E2E: cross-machine /messages/send is alive', () => {
         sessions: [{ name: 'topic-1', tmuxSession: 'echo-topic-1', id: 'live', status: 'running', startedAt: new Date(0).toISOString() }],
         prefix: 'echo', sessionNameForTopic: () => null, isStandingDown: () => false, asOf,
       }),
+      generationBindingEnabled: () => env.config.multiMachine?.messageSessionGeneration?.enabled === true,
+      peerSessionGeneration: (machineId, target, timeoutMs) => {
+        const url = coord.managers.identityManager.getMachineUrl(machineId);
+        return readPeerMessageGeneration({
+          peer: url ? { machineId, url } : null, target, timeoutMs, selfMachine: env.machineId,
+          signingKeyPem: env.signingKeys.privateKey,
+          peerPublicKeyPem: coord.managers.identityManager.getSigningPublicKeyPem(machineId) ?? null,
+        });
+      },
       // §D.3 as server.ts wires it: the relay queue's addresses for a peer, read at call time.
       peerAddresses: (id: string) => { const u = coord.managers.identityManager.getMachineUrl(id); return u ? [u] : []; },
     }, {
@@ -203,10 +216,27 @@ describe('E2E: cross-machine /messages/send is alive', () => {
     await until(async () => (await storeA.get(String(body.messageId)))?.delivery.phase === 'received');
     expect((await storeA.get(String(body.messageId)))!.delivery.phase).toBe('received');
     expect(await storeB.exists(String(body.messageId))).toBe(true);
+    expect((await storeB.get(String(body.messageId)))?.message.to).toMatchObject({
+      sessionGenerationRequired: true, sessionId: 'live',
+    });
+  });
+
+  it('missing session proof returns a visible failure and leaves no copy on the peer', async () => {
+    const res = await send(envB.machineId, 'absent-worker');
+    expect(res.status).toBe(502);
+    const failed = await res.json() as { messageId: string };
+    expect(failed).toMatchObject({ delivered: false, phase: 'failed', notice: expect.stringContaining('not sent') });
+    const read = await fetch(`${baseA}/messages/${failed.messageId}`, { headers: { Authorization: `Bearer ${envA.config.authToken}` } });
+    expect(await read.json()).toMatchObject({ delivery: {
+      phase: 'failed', failureReason: expect.stringContaining('no receiving session generation was proved'),
+    } });
+    expect(await storeB.exists(failed.messageId)).toBe(false);
   });
 
   it('a send to a machine nobody knows answers 502 with a notice, not a silent 201', async () => {
-    const res = await send('m_unknown_machine_zz');
+    const binding = envA.config.multiMachine?.messageSessionGeneration;
+    if (binding) binding.enabled = false;
+    const res = await send('m_unknown_machine_zz').finally(() => { if (binding) binding.enabled = true; });
     const body = await res.json() as Record<string, unknown>;
     expect(res.status).toBe(502);
     expect(body.delivered).toBe(false);

@@ -25,12 +25,16 @@ import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { withNewAgentFeatures } from '../../src/config/ConfigDefaults.js';
+import { resolveStateSyncStores } from '../../src/core/devAgentGate.js';
+import { ClassReviewStore } from '../../src/monitoring/ClassReviewStore.js';
+import { classReviewRemoteReader, classReviewToOriginRecord } from '../../src/core/ClassReviewReplicatedStore.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { ConflictStore } from '../../src/core/ConflictStore.js';
 import { RollbackUnmerge, DroppedOriginRegistry } from '../../src/core/RollbackUnmerge.js';
 import { ReplicatedStoreReader } from '../../src/core/ReplicatedStoreReader.js';
-import { ReplicatedKindRegistry, type StoreFieldSchema } from '../../src/core/ReplicatedRecordEnvelope.js';
+import { ReplicatedKindRegistry, shouldEmitToPeer, type StoreFieldSchema } from '../../src/core/ReplicatedRecordEnvelope.js';
 import { SnapshotCache } from '../../src/core/StoreSnapshot.js';
 import type { OriginRecord } from '../../src/core/UnionReader.js';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
@@ -70,6 +74,7 @@ describe('replicated-store union/conflict/rollback E2E lifecycle (feature is ali
   let tmpDir: string;
   const AUTH = 'test-e2e-state-sync';
 
+  let reviewStores: ReturnType<typeof resolveStateSyncStores>;
   let enabledServer: AgentServer;
   let enabledApp: express.Express;
   let conflictStore: ConflictStore;
@@ -87,7 +92,9 @@ describe('replicated-store union/conflict/rollback E2E lifecycle (feature is ali
     // a synthetic 'pref' store registered (the foundation ships the registry empty;
     // the E2E proves the path by registering a test kind, the Step-3 precedent).
     const enabledStateDir = mkStateDir(tmpDir, 'enabled');
-    const enabledConfig = baseConfig(enabledStateDir, tmpDir, AUTH);
+    const enabledConfig = withNewAgentFeatures(baseConfig(enabledStateDir, tmpDir, AUTH));
+    enabledConfig.monitoring.correctionClassReview = { enabled: true, dryRun: true };
+    reviewStores = resolveStateSyncStores(enabledConfig as unknown as Parameters<typeof resolveStateSyncStores>[0]);
     const registry = new ReplicatedKindRegistry();
     registry.register({ kind: 'pref-record', store: 'pref', schema: passSchema });
     conflictStore = new ConflictStore({ stateDir: enabledStateDir, now: () => new Date() });
@@ -148,6 +155,28 @@ describe('replicated-store union/conflict/rollback E2E lifecycle (feature is ali
   });
 
   const auth = () => ({ Authorization: `Bearer ${AUTH}` });
+
+  it('serves a paired review as advisory through the default store selection', async () => {
+    const stores = reviewStores;
+    expect(stores?.classReview).toEqual({ enabled: true, dryRun: false });
+    const peerInfo = { machineId: 'other', stateSyncReceive: { classReview: true } };
+    expect(shouldEmitToPeer(stores, 'classReview', peerInfo).emit).toBe(true);
+    expect(shouldEmitToPeer(stores, 'classReview', { machineId: 'other' }).emit).toBe(false);
+    const peer = new ClassReviewStore({ dbPath: ':memory:', machineId: 'other' });
+    peer.ensureShell({ dedupeKey: 'sample', correctionId: 'leaf', origin: 'agent-self' });
+    const copy = classReviewToOriginRecord(peer.get('sample')!, 'other');
+    const reader = classReviewRemoteReader({
+      loadOriginRecords: (store, key) => store === 'classReview' && key === 'sample' ? [copy] : [],
+      listRecordKeys: () => ['sample'],
+      loadAllOriginRecords: () => new Map([['sample', [copy]]]),
+    });
+    if (stores?.classReview?.enabled) enabledServer.setClassReviewRemoteReader(reader);
+    try {
+      const read = await request(enabledApp).get('/class-reviews/sample').set(auth());
+      expect(read.status).toBe(200);
+      expect(read.body).toMatchObject({ dedupeKey: 'sample', lifecycleAuthority: 'remote-advisory' });
+    } finally { enabledServer.setClassReviewRemoteReader(null); }
+  });
 
   it('(a) ENABLED: a union-detected conflict is open + readable + resolvable over HTTP', async () => {
     // Author the conflict by reading through the union (machine A vs B concurrent).
