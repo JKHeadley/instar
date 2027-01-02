@@ -190,16 +190,25 @@ describe('conversations and the merged agent rows', () => {
 });
 
 describe('the page', () => {
+  it('never borrows a peer name when the network identity of the serving computer is missing', () => {
+    const peerRow = { machineId: 'remote', nickname: 'Orchid' };
+    for (const machines of [[peerRow], [peerRow, { machineId: 'local', nickname: 'local' }]]) {
+      const page = buildAgentsPage({ ...quiet(), health: health({ state: 'not-provisioned' }),
+        poolRes: ok({ selfMachineId: 'local', machines }) }, NOW);
+      expect(page.headline).toBe('I have no agent-network identity on the computer serving this dashboard yet.');
+      expect(page.relay.word).toBe('No agent-network identity on the computer serving this dashboard yet');
+    }
+  });
   it('withheld by this machine\'s pairing policy reads calm and true: no fault pill, no pairing invitation, no promise about a preferred machine', () => {
     const q = quiet();
     const closed = { ...q, health: health({ state: 'withheld-by-policy', recoverable: true }), pairingRes: pairings([]), peersRes: ok({ peers: [], count: 0, staleCount: 0, darkCount: 0 }), convRes: conv([]) };
-    const page = buildAgentsPage(closed, NOW);
+    const page = buildAgentsPage({ ...closed, poolRes: ok({ selfMachineId: 'local', machines: [{ machineId: 'local', nickname: 'Spruce' }] }) }, NOW);
     expect(page.headline).toBe('The agent network is closed on purpose for now.');
     expect(page.tone).toBe('muted');
     expect(page.connectClosed).toBe(true);
     expect(page.sub).toBe('Connecting another agent waits until it reopens.');
     expect(page.facts.find((f) => f.label === 'my connection')).toEqual({ n: 'closed', label: 'my connection', tone: null });
-    expect(page.relay.word).toBe('Closed on purpose by this machine’s pairing policy. It reopens by itself when the policy allows it');
+    expect(page.relay.word).toBe('Closed on purpose by the pairing policy on Spruce. It reopens by itself when the policy allows it');
     expect(page.relay.word).not.toMatch(/preferred machine/);
     // Any other lost connection keeps its warning and its invitation.
     const down = buildAgentsPage({ ...closed, health: health({ state: 'disconnected', recoverable: true, since: minsAgo(2) }) }, NOW);
@@ -212,7 +221,7 @@ describe('the page', () => {
       const page = buildAgentsPage({ ...quiet(), pairingRes: off('verified pairing not enabled'), invitesRes: invites({ knownPeers: [] }),
         peersRes: ok({ peers: [peer({ peerFp: fp, peerName: label, stale: true, pendingCount: 1, oldestPendingAgeMs: 28 * 86400_000 })] }),
         convRes: conv([{ ...ownConv, peerFingerprint: fp }]), threadsRes: ok({ threads: [] }) }, NOW);
-      expect(page.headline).toBe('The agent network is off on this machine.');
+      expect(page.headline).toBe(`The agent network is off on ${(pool.data as { machines: { nickname: string }[] }).machines[0].nickname}.`);
       expect(page.agents[0].main).toBe('Unnamed agent');
       expect(page.agents[0].tone).toBe('unknown');
       expect(page.facts).toEqual([]);

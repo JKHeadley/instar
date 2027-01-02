@@ -302,11 +302,39 @@ describe('safety checks', () => {
     expect(buildGuards(ok({ machineId: 'm1', guards: [], pool: { machines: [], failed: [{ machineId: 'm3', reason: 'unauthorized' }] } })).failed[0].sub).toBe('Can’t tell: it refused the request');
   });
 
-  it('single machine: no machine chips; failures are can’t tell', () => {
-    const g = buildGuards(ok({ machineId: 'm1', nickname: null, guards: [gap] }));
+  it('single machine: no machine chips; failures are can’t tell', async () => {
+    const guards = ok({ machineId: 'm1', nickname: null, guards: [gap] });
+    const g = buildGuards(guards);
     expect(g.multi).toBe(false);
     expect(g.look[0].sub).toBe('off, nothing guards it');
-    expect(g.look[0].where).toBe('this machine');
+    const { buildAgentsPage } = await import('../../dashboard/console/agents-model.js');
+    const page = buildAgentsPage({
+      health: ok({ relay: { state: 'not-provisioned' } }),
+      pairingRes: { ok: false, status: 503, data: { error: 'verified pairing not enabled' } },
+      invitesRes: ok({}), peersRes: ok({ peers: [] }), convRes: ok({ conversations: [] }),
+      threadsRes: ok({ threads: [] }), poolRes: ok({ enabled: false, machines: [] }),
+    });
+    expect(page.headline).toBe('The agent network is off on the computer serving this dashboard.');
+    const dom = new JSDOM('<div></div>', { url: 'http://localhost/' });
+    const doc = dom.window.document;
+    try {
+      vi.stubGlobal('window', dom.window);
+      vi.stubGlobal('document', doc);
+      vi.stubGlobal('location', dom.window.location);
+      vi.stubGlobal('requestAnimationFrame', (fn: () => void) => fn());
+      const { renderAllowed } = await import('../../dashboard/console/allowed.js');
+      await renderAllowed(doc.querySelector('div')!, {
+        get: async (path: string) => path === '/guards?scope=pool' ? guards : fail('404'),
+      });
+      doc.querySelector<HTMLButtonElement>('#sec-guards-look button.row')?.click();
+      expect(doc.querySelector('.sheet .btn-primary')?.textContent).toBe('Accept this risk on the computer serving this dashboard');
+      doc.querySelector<HTMLButtonElement>('.sheet-close')?.click();
+    } finally {
+      vi.unstubAllGlobals();
+      dom.window.close();
+    }
+    const hidden = buildGuards(ok({ machineId: 'local', nickname: 'local', guards: [gap], pool: { failed: [{ machineId: 'away' }] } }));
+    expect(hidden.look[0].where).toBe('the computer serving this dashboard');
     expect(buildGuards(fail('the server answered 500')).reason).toContain('500');
     expect(buildGuards(ok({ summary: {} })).ok).toBe(false);
   });

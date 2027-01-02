@@ -42,6 +42,8 @@ Secondary changes:
 
 **Where you can set it up.** On an agent that uses Telegram, a browser can be set up from the dashboard of the machine that handles Telegram (that is where the approval message comes from). If the agent's web address later moves to another machine, the browser keeps its old key and is simply set up once more there; the old one is retired automatically.
 
+If the dashboard cannot verify a message, it says the signature “couldn’t be checked.” That wording leaves open which computer handled the check.
+
 **A browser's signature is always labelled as a browser's.** A phone's key sits in a chip the agent can't touch. A browser's key can't be copied out either, but the dashboard pages themselves are served by the agent's own machine, so a program running as the agent could, in principle, change those pages and make an open browser sign something. That can't be fully closed while the key lives in the dashboard, so it is made visible instead: every message a browser signs is shown as "signed from a browser" (💻), taken from the agent's permanent, signed record of how that key was approved, so nobody — you, Echo or another agent — treats it as the stronger proof. (An older copy of instar on another machine shows such messages as "couldn't check", never as a phone's. The iPhone app isn't changed here and still shows its usual signed mark until it is updated.)
 
 **A browser can't pretend to be a phone.** It has its own short list, it can only remove itself, and even if the agent were rolled back to an older version, a browser key simply stops working rather than being mistaken for a phone.

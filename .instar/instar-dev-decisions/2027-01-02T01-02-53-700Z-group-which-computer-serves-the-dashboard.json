@@ -1,0 +1,157 @@
+{
+  "ts": "2027-01-02T01:02:53.700Z",
+  "slug": "group-which-computer-serves-the-dashboard",
+  "headCommit": "ab73e1599ac63ac82cb8006b6cb0cd0957a0abef",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 78,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/accounts-model.js",
+      "dashboard/console/accounts.js",
+      "dashboard/console/agents-model.js",
+      "dashboard/console/allowed-model.js",
+      "dashboard/console/allowed.js",
+      "dashboard/console/auto-repair-model.js",
+      "dashboard/console/chats-model.js"
+    ],
+    "addedLines": 43,
+    "deletedLines": 35
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5427778b34306525ec6342e7abcc14a710ae38e029f46e8fd36192aff7558b5c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Only the labels and their regression cases change. The controls perform the same actions on the same records.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T01-02-26-022Z-group-which-computer-serves-the-dashboard-ff9d3e02.json",
+      "hash": "57da84ac46d37ddcc2f121847bc822364f2e4326",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-which-computer-serves-the-dashboard.md",
+      "hash": "ebe8f62877d960fb2112fb699b26a8bbdc23ad05",
+      "stagedHash": "ebe8f62877d960fb2112fb699b26a8bbdc23ad05"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 84
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 104
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 159
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 113
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 131
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 163
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 71
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 212
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 5470
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1887
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/accounts-model.js",
+        "added": 9,
+        "deleted": 7,
+        "baseBlob": "292659183c580024c4cdc1d218ed2f3aea35d063",
+        "stagedBlob": "a913e89bbf792ee5a94f202f34b6d0f5be26c17a"
+      },
+      {
+        "path": "dashboard/console/accounts.js",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "d99078963dd5bf9361e007b23a9c367388474fa6",
+        "stagedBlob": "bfeb4d206dcfb369a41df84d4403731293311297"
+      },
+      {
+        "path": "dashboard/console/agents-model.js",
+        "added": 8,
+        "deleted": 7,
+        "baseBlob": "6805ac740ea408763448a6ecd05e321ecbf7c013",
+        "stagedBlob": "29b8f83bdac075ba31c2d0dd08cb60fda57894ff"
+      },
+      {
+        "path": "dashboard/console/allowed-model.js",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "9f46e02c38280d4ebe9498802078bb0f31e23a3b",
+        "stagedBlob": "0be5f206d0ed7eba0fab7a353c80ecdf36fb04f8"
+      },
+      {
+        "path": "dashboard/console/allowed.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "72ffa1db883c6c09ea9539086bb8e0ad1490a488",
+        "stagedBlob": "1be65e48d7eb475224d2000b6b98b4532bc5a96b"
+      },
+      {
+        "path": "dashboard/console/auto-repair-model.js",
+        "added": 10,
+        "deleted": 10,
+        "baseBlob": "0623a01f52ba390db4a54a90f0f47403c262899c",
+        "stagedBlob": "8b3f514dbfdc3dba413a64665b99bcea5ded9a90"
+      },
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 10,
+        "deleted": 5,
+        "baseBlob": "2b43c03f79b1ed938256e5527e9ccc3314425fa4",
+        "stagedBlob": "da4079e2053635099f63cfd8d78766f29d195024"
+      }
+    ]
+  }
+}
