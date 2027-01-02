@@ -10,7 +10,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
-import { WorkBoardRuntime, type WorkBoardRuntimeSeams } from '../../src/core/WorkBoardRuntime.js';
+import { WorkBoardRuntime, RecordingSessionElsewhere, recordingOwnerKey, recordingLetterOptions, type WorkBoardRuntimeSeams } from '../../src/core/WorkBoardRuntime.js';
 import { workCardRecordStoreSchema, WORK_CARD_RECORD_KIND, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import type { WorkPrincipal } from '../../src/core/WorkBoardService.js';
 import type { DeliverOutcome } from '../../src/core/WorkBoardPickupController.js';
@@ -298,5 +298,100 @@ describe('lines and signals', () => {
     expect(m.journal.filter((e) => e.data.outcome === 'rearmed')).toHaveLength(0);
     expect(m.briefs).toHaveLength(3);
     expect(again.svc.view(c.cardId)!.status).toBe('parked');
+  });
+});
+
+describe('quiet cards at server startup', () => {
+  it('finds a remote app session by its shared key and keeps numeric Telegram ownership', async () => {
+    const app = 'abcedfab-aaaa-4bbb-8ccc-ddddeeeeffff';
+    const owners = new Map([['app:' + app, 'east'], ['7', 'west']]);
+    const peer = new RecordingSessionElsewhere(async id => id === 'east'
+      ? [{ conversationRef: 'app:' + app, tmuxSession: 'garden' }] : [], () => 0);
+    const owner = owners.get(recordingOwnerKey(app)!);
+    expect(owner).toBe('east');
+    expect(peer.look(app, owner!)).toEqual({ live: 'asking' });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(peer.look(app, owner!)).toEqual({ live: true, session: 'garden' });
+    expect(owners.get(recordingOwnerKey('telegram:7')!)).toBe('west');
+    expect(recordingOwnerKey('app:' + app)).toBe('app:' + app);
+    expect(recordingOwnerKey('slack:orchard')).toBeNull();
+  });
+
+  it('marks only a quiet park letter as a report so it cannot start a session', () => {
+    expect(recordingLetterOptions('quiet-card-garden')).toEqual({ threadId: 'quiet-card-garden', report: true });
+    expect(recordingLetterOptions()).toBeUndefined();
+  });
+
+  async function restart(enabled = true, projectKey = 'telegram:7') {
+    const m = machine('m_garden');
+    const seams = (m.rt as unknown as { seams: WorkBoardRuntimeSeams }).seams;
+    seams.rawSettings = () => ({ quietAfterHours: 1, quietParkLetters: enabled });
+    const card = m.rt.svc.createCard(OWNER, { ...CARD, projectKey });
+    if (!card.ok) throw Error(card.error);
+    await settle(m);
+    world.clock += 2 * 3_600_000;
+    await settle(m);
+    m.rt.stop();
+    world.clock += 2 * 3_600_000;
+    let ready = false;
+    const letters: string[] = [];
+    const rt = new WorkBoardRuntime({ ...seams, conversation: {
+      ...seams.conversation,
+      quietRouterReady: () => ready,
+      supervisorConversation: () => ready ? 'telegram:8' : null,
+      recordingSessionLive: () => true,
+      letterToRecordingSession: async key => { letters.push(key); return 'accepted'; },
+    } });
+    const tick = async () => { await rt.controller.tick(); await new Promise(resolve => setImmediate(resolve)); };
+    rt.start();
+    rt.controller.stop();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(rt.svc.view(card.cardId)?.quietParkId).toBeTruthy();
+    const lines = () => m.conversations.get(card.conversationKey)!.filter(line => line.includes('No progress'));
+    return { tick, letters, lines, connect: () => { ready = true; }, progress: () => rt.svc.notePointer(card.cardId, ['garden-note']) };
+  }
+
+  it('holds the first chat line until the project or supervisor can receive the letter', async () => {
+    for (const [project, target] of [['telegram:7', 'telegram:7'], ['general', 'telegram:8']]) {
+      const m = await restart(true, project);
+      expect(m.lines()).toEqual([]);
+      expect(m.letters).toEqual([]);
+      m.connect();
+      await m.tick();
+      await m.tick();
+      expect(m.letters).toEqual([target]);
+      expect(m.lines()).toEqual([]);
+    }
+  });
+
+  it('writes one dated line after ten minutes without a router and skips a late letter', async () => {
+    const m = await restart();
+    world.clock += 9 * 60_000;
+    await m.tick();
+    expect(m.lines()).toEqual([]);
+    world.clock += 60_000;
+    await m.tick();
+    await m.tick();
+    m.connect();
+    await m.tick();
+    expect(m.lines()).toEqual([expect.stringContaining('since ')]);
+    expect(m.letters).toEqual([]);
+  });
+
+  it('drops a deferred line when progress clears the park during startup', async () => {
+    const m = await restart();
+    expect(m.progress().ok).toBe(true);
+    world.clock += 11 * 60_000;
+    await m.tick();
+    expect(m.lines()).toEqual([]);
+    expect(m.letters).toEqual([]);
+  });
+
+  it('writes the line immediately at startup when private letters are off', async () => {
+    const m = await restart(false);
+    expect(m.lines()).toHaveLength(1);
+    m.connect();
+    await m.tick();
+    expect(m.letters).toEqual([]);
   });
 });
