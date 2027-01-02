@@ -57,7 +57,7 @@ function setup() {
     svc.devices.applyConfirm(created.device.id, { ok: true });
     return { dev, id: created.device.id };
   };
-  return { app, owner: pair(), pair, patched };
+  return { app, owner: pair(), pair, patched, items };
 }
 
 let tick = 0;
@@ -71,7 +71,7 @@ function signed(app: express.Express, phone: { dev: ReturnType<typeof makeDevice
 
 describe('Done and Ignore on a Needs-you item, through the device pipeline', () => {
   const id = 'telegram-ingress:x:2026-11-06';
-  it('an owner phone settles a real item through the dashboard route; a second tap says it is gone', async () => {
+  it('an owner phone settles a real item through the dashboard route; a second tap asks for a refresh', async () => {
     const c = setup();
     const r = await signed(c.app, c.owner, 'POST', `/mobile/attention/${id}/choice`, { choice: 'done' });
     expect(r.status).toBe(200);
@@ -79,7 +79,23 @@ describe('Done and Ignore on a Needs-you item, through the device pipeline', () 
     expect(c.patched).toEqual([{ path: `/attention/${encodeURIComponent(id)}`, body: { status: 'DONE', resolution: 'Marked done from the owner\'s phone.' } }]);
     const again = await signed(c.app, c.owner, 'POST', `/mobile/attention/${id}/choice`, { choice: 'done' });
     expect(again.status).toBe(404);
-    expect(again.body.message).toBe('This is already gone. Pull to refresh.');
+    expect(again.body.message).toBe('This isn\'t in the list I can reach right now, so this tap changed nothing. Pull to refresh: if it still shows, tap again.');
+  });
+  it('does not say an item is gone when only the other computer has it', async () => {
+    const local = setup();
+    const other = setup();
+    const remoteId = 'other-item';
+    other.items.add(remoteId);
+    const route = '/mobile/attention/' + remoteId + '/choice';
+    const missed = await signed(local.app, local.owner, 'POST', route, { choice: 'done' });
+    expect(missed.status).toBe(404);
+    expect(missed.body).toMatchObject({ ok: false, error: 'not-found' });
+    expect(missed.body.message).not.toMatch(/gone/i);
+    expect(missed.body.message).toContain('tap again');
+    expect(other.items.has(remoteId)).toBe(true);
+    const retry = await signed(other.app, other.owner, 'POST', route, { choice: 'done' });
+    expect(retry.status).toBe(200);
+    expect(other.items.has(remoteId)).toBe(false);
   });
   it('an MSP phone, an unsigned request, and a phone on the raw PATCH are refused', async () => {
     const c = setup();

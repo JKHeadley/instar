@@ -43,7 +43,7 @@ describe('Done and Ignore for a Needs-you item', () => {
   });
   it('words what the route answered, never a raw code', () => {
     expect(choiceAnswer('done', { status: 200, body: {} }).body).toMatchObject({ ok: true, message: 'Marked done.' });
-    expect(choiceAnswer('done', { status: 404, body: {} })).toMatchObject({ status: 404, body: { error: 'not-found', message: 'This is already gone. Pull to refresh.' } });
+    expect(choiceAnswer('done', { status: 404, body: {} })).toMatchObject({ status: 404, body: { error: 'not-found', message: 'This isn\'t in the list I can reach right now, so this tap changed nothing. Pull to refresh: if it still shows, tap again.' } });
     expect(choiceAnswer('done', { status: 409, body: {} }).body.message).toContain('can\'t change it right now');
     expect(choiceAnswer('done', { status: 0, body: null }).body.message).toContain('couldn\'t be reached');
     expect(choiceAnswer('done', { status: 500, body: null }).body.message).toContain('answered 500');

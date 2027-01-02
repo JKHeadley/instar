@@ -3439,8 +3439,12 @@ export function migrateConfigStateSyncStoresDevGate(config: Record<string, unkno
   return changed;
 }
 
+function stripRetiredRemoteAck(content: string): string {
+  return content.replace(/^- \*\*Durable cross-machine ack \(WS4\.1, ships DARK behind [^\n]*\/attention\/ATT-ID\/remote-ack[^\n]*\n?/gm, '');
+}
+
 /**
- * The multiMachine.seamlessness coherence flags (WS3 / WS4.1 / WS4.3) re-gated
+ * The multiMachine.seamlessness coherence flags (WS3 / WS4.3) re-gated
  * to the developmentAgent gate on 2026-06-13 (operator directive topic 13481).
  * Each was a hardcoded `false` in ConfigDefaults; now OMITTED so
  * resolveDevAgentGate decides (live-on-dev / dark-fleet) — mirroring ws44PoolLinks.
@@ -3458,7 +3462,6 @@ export function migrateConfigStateSyncStoresDevGate(config: Record<string, unkno
  */
 const SEAMLESSNESS_DEV_GATED_FLAGS = [
   'ws3OneVoice',
-  'ws41DurableAck',
   'ws43RoleGuard',
   'ws43JournalLease',
 ] as const;
@@ -3467,9 +3470,8 @@ const SEAMLESSNESS_DEV_GATED_FLAGS = [
  * Strip default-shaped literal `false` for the seamlessness coherence flags so
  * the developmentAgent gate resolves them (live on dev, dark on fleet) — exactly the
  * ws44PoolLinks / ws44PoolCache invariant, applied to ws3OneVoice /
- * ws41DurableAck / ws43RoleGuard / ws43JournalLease (operator directive 2026-06-13,
- * topic 13481; ws13Reconcile removed by U4.1 — an explicit `false` is now the
- * operator's durable rollback lever and survives migration). An existing agent
+ * ws43RoleGuard / ws43JournalLease. An explicit false for ws13Reconcile
+ * survives migration as the rollback choice. An existing agent
  * that ran the old ConfigDefaults carries an explicit
  * `false` per flag, which (being explicit) would keep resolveDevAgentGate DARK even on
  * a dev agent. Rules per flag:
@@ -18458,20 +18460,12 @@ ${PRIVATE_VIEWS_SENTENCE}
       result.upgraded.push('CLAUDE.md: added Attention Queue pool-scope bullet (WS4.1)');
     }
 
-    // WS4.1 follow-up (CMT-1416) — durable cross-machine /ack awareness. A
-    // deployed agent whose CLAUDE.md already carries the Attention Queue section
-    // gets the remote-ack bullet inserted after the Resolve line. Content-sniff
-    // on 'remote-ack' (route-qualified) keeps it idempotent.
-    if (content.includes('**Attention Queue**') && !content.includes('remote-ack')) {
-      const ackBullet = `- **Durable cross-machine ack (WS4.1, ships DARK behind \`multiMachine.seamlessness.ws41DurableAck\`):** when you (or the operator via the dashboard) acknowledge a POOLED attention item whose OWNER is a DIFFERENT machine, resolve it durably so the intent survives a briefly-offline owner instead of evaporating: \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/attention/ATT-ID/remote-ack -H 'Content-Type: application/json' -d '{"machineId":"<owning machine id>","status":"resolved","topicId":N}'\`. If the owner is reachable the ack lands immediately; if it is dark the intent is persisted (bound to the authenticated operator) and re-delivered when the owner returns. The owner REVALIDATES at apply time — a stale resolve against an item that has SINCE escalated to HIGH/URGENT is rejected (current state wins), never silently applied. Pending durable acks: \`GET /attention/_remote-ack/pending\`. When the flag is off the route 503s and a single-machine agent is a strict no-op.\n`;
-      const ackAnchor = /^- Resolve:[^\n]*\/attention[^\n]*$/m;
-      if (ackAnchor.test(content)) {
-        content = content.replace(ackAnchor, (m) => `${m}\n${ackBullet.trimEnd()}`);
-      } else {
-        content = content.replace(/\*\*Attention Queue\*\*[^\n]*\n/, (m) => `${m}${ackBullet}`);
-      }
+    // Retire both generated versions of the instruction, preserving custom notes.
+    const withoutRemoteAck = stripRetiredRemoteAck(content);
+    if (withoutRemoteAck !== content) {
+      content = withoutRemoteAck;
       patched = true;
-      result.upgraded.push('CLAUDE.md: added Attention Queue durable cross-machine remote-ack bullet (WS4.1 follow-up, CMT-1416)');
+      result.upgraded.push('CLAUDE.md: removed the retired cross-machine attention command');
     }
 
     // Attention hub filter (operator report 2026-10-23: the Attention topic was
@@ -20557,6 +20551,12 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         mirrored++;
       }
 
+      const withoutRemoteAck = stripRetiredRemoteAck(appended);
+      if (withoutRemoteAck !== appended) {
+        appended = withoutRemoteAck;
+        mirrored++;
+      }
+
       const refreshedAttentionShadow = refreshOriginBrowserAttentionAwareness(appended);
       if (refreshedAttentionShadow !== appended) {
         appended = refreshedAttentionShadow;
@@ -22292,7 +22292,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       result.skipped.push('config.json: multiMachine.stateSync.* memory-store dev-gates already correct (omitted or operator-set)');
     }
 
-    // The 5 multiMachine.seamlessness coherence flags (WS3 / WS1.3 / WS4.1 / WS4.3)
+    // The remaining multiMachine.seamlessness coherence flags (WS3 / WS4.3)
     // re-gated to the developmentAgent gate (2026-06-13 operator directive topic
     // 13481): strip a default-shaped literal `false` per flag so the gate resolves
     // them live-on-dev / dark-fleet — same omitted-gate invariant as ws44PoolLinks.
@@ -22300,7 +22300,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     // ws43JournalLease:false so the consumer's coherent dryRun default applies.
     if (migrateConfigSeamlessnessDevGate(config)) {
       patched = true;
-      result.upgraded.push('config.json: stripped default-shaped multiMachine.seamlessness.{ws3OneVoice,ws13Reconcile,ws41DurableAck,ws43RoleGuard,ws43JournalLease}=false (and paired ws43JournalLeaseDryRun:true) so the developmentAgent gate resolves them (live-on-dev, dark fleet)');
+      result.upgraded.push('config.json: stripped default-shaped multiMachine.seamlessness.{ws3OneVoice,ws43RoleGuard,ws43JournalLease}=false (and paired ws43JournalLeaseDryRun:true) so the developmentAgent gate resolves them (live-on-dev, dark fleet)');
     } else {
       result.skipped.push('config.json: multiMachine.seamlessness coherence-flag dev-gates already correct (omitted or operator-set)');
     }

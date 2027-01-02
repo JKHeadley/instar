@@ -35,13 +35,13 @@ answer you about the same conversation, or each could assume the other will and
 neither speaks. Fix: exactly one machine speaks for each conversation, the same rule
 my promise-reminders already follow.
 
-**4. One pane of glass, some panes missing.** The dashboard now shows sessions and
-safety systems across all machines — but attention items (things needing your
-decision) are still per-machine, scheduled jobs have no cross-machine view, links to
-private pages break if the content lives on the other machine, and an idle machine
-looks identical to a broken one. Fix: merge those views the same way sessions were
-merged, make links work regardless of which machine holds the content, and say
-"online — nothing running" out loud.
+**4. Attention across computers.** You can see several computers’ notices together.
+Mark a notice Done on the computer that raised it. If the phone says it could
+not reach that computer, try again when the computer is back. The other computers
+do not save the tap for later.
+
+Scheduled jobs, links to private pages and the difference between an idle
+computer and an unreachable one also need to be clear across computers.
 
 **5. The account cushion doesn't travel.** The laptop holds your 5-account
 subscription pool; the Mini has one login and no fallback at a quota wall. Fix, in two

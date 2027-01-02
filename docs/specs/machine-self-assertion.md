@@ -321,10 +321,10 @@ OVERRIDES the suspend (so an operator who never taps cannot permanently strand r
 Re-surface follows the single-edited-item discipline with widening backoff (24h; priority
 escalates after 72h), NOT a re-post stream.
 
-**Ack locus (round-2 F4, resolved):** ONE operator dashboard ack, propagated to the
-suspending peers as a signed operator-authenticated ack over the WS4.1 remote-ack route
-(named, not an unnamed cross-machine write); each peer's suspend lifts when the propagated
-ack lands. The accepting-peer ledger + must-ack is the ATTACK-VISIBILITY BACKSTOP (the
+**Acknowledgement (round-2 F4):** The WS4.1 remote-ack route was retired, so
+this design needs its own authenticated way to deliver one dashboard acknowledgement
+to each suspending peer. Each peer lifts its suspension only after it receives that
+acknowledgement. The accepting-peer ledger + must-ack is the ATTACK-VISIBILITY BACKSTOP (the
 claimant notice is only the benign-case dedupe — in a takeover the "claimant" is the
 attacker's script and posts nothing), and the must-ack re-surface rides the HIGH
 non-coalescing lane.
@@ -546,8 +546,7 @@ Each machine-local surface carries a standalone closed-taxonomy marker (Amendmen
   merged read or replication path exists.
 - machine-local-justification: physical-credential-locality impossible-because="each-peer-records-ITS-OWN-accept-refuse-decisions-as-first-hand-evidence-a-shared-ledger-would-make-one-machine-decision-authoritative-over-another-trust-anchor" permanence=permanent
   — **Identity-change ledger + issued-refusal counter (§4.1(4)/§4.3):** machine-local per
-  peer; the pool view is proxied-on-read (`GET /identity-changes?scope=pool`) and the
-  operator ack propagates via the WS4.1 signed remote-ack route.
+  peer; the pool view is proxied-on-read (`GET /identity-changes?scope=pool`).
 
 Rotation notice: single raiser — the claimant posts the one episode item; accepting peers
 never post (prevents N-notices / zero-notices).
@@ -747,8 +746,7 @@ never post (prevents N-notices / zero-notices).
 - **FD*** — Frontloaded Decision N in the section above.
 - **P19** — the constitution's "No Unbounded Loops" standard (brakes: max-attempts, backoff,
   breaker). **P20** — "Verify the State, Not Its Symbol."
-- **WS4.1 remote-ack / WS4.4** — multi-machine-seamlessness spec increments (the signed
-  operator-ack route; pool-stable reads).
+- **WS4.4** — pool-stable reads in the multi-machine seamlessness specification.
 - **Amendment 3** — the 2026-08-22 narrowing of the machine-local-justification taxonomy.
 - **TUF / DID** — The Update Framework / Decentralized Identifiers; §4.5's epoch+tombstone+
   offline-recovery-key rotation mirrors their root-key rotation model.
