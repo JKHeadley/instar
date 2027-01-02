@@ -1,0 +1,109 @@
+{
+  "ts": "2027-01-02T11:18:37.927Z",
+  "slug": "group-keep-answering-during-download-checks",
+  "headCommit": "ab73e1599ac63ac82cb8006b6cb0cd0957a0abef",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 74,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/BrowserCareProbes.ts"
+    ],
+    "addedLines": 63,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "409a54c13e9fad80e3875726f38c10b831d0dffe95c6923e13394306f33b27a5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The existing macOS check changes how it reads a folder. It adds no setting, persistent record or new right to close a browser.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2027-01-02T11-18-11-378Z-group-keep-answering-during-download-checks-2f96f3ec.json",
+      "hash": "bc452722083bad0d05c231ecc06c13b7230403ab",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-keep-answering-during-download-checks.md",
+      "hash": "35139a0200b5c543ada558c296671ab3c04b1b7d",
+      "stagedHash": "35139a0200b5c543ada558c296671ab3c04b1b7d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 99
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 133
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 142
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 107
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 227
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 185
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 103
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 140
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 162
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1039
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/BrowserCareProbes.ts",
+        "added": 63,
+        "deleted": 11,
+        "baseBlob": "112b9d6c63504a38f7541c57d1eeae47c1e1f0cf",
+        "stagedBlob": "f5f0b5d7923f11e1b6d99d45b50a1286dd6b66ad"
+      }
+    ]
+  }
+}

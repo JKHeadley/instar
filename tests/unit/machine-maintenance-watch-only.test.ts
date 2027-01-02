@@ -175,10 +175,34 @@ describe('machine maintenance acts only through the restart actuator', () => {
 
 describe('the two reads kept outside the maintenance folder cannot act either', () => {
   const read = (f: string) => fs.readFileSync(path.resolve(f), 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-  const probes = read('src/core/BrowserCareProbes.ts');
+  const probesSource = read('src/core/BrowserCareProbes.ts');
+  // One exception, pinned to its exact text: a system permission prompt can hold a folder read for ever, so the
+  // downloads are read by a child of the server's own program, and only that child is ended when its time is over.
+  // Its whole program is pinned too, so it can take up no other module.
+  const READER_START = "return spawn(process.execPath, ['-e', downloadReader, '--', folder, String(cutoff)], {";
+  const READER_END = "try { child.kill('SIGKILL'); }";
+  const READER_TEXT = [
+    'const downloadReader = `',
+    '  const fs = require(\'node:fs\');',
+    '  const path = require(\'node:path\');',
+    '  const folder = process.argv[1];',
+    '  const cutoff = Number(process.argv[2]);',
+    '  let names;',
+    '  try { names = fs.readdirSync(folder); }',
+    '  catch (err) {',
+    '    if (err.code !== \'ENOENT\') throw err;',
+    '    names = [];',
+    '  }',
+    '  const active = names.some(name => name.endsWith(\'.crdownload\') &&',
+    '    fs.statSync(path.join(folder, name)).mtimeMs > cutoff);',
+    '  process.stdout.write(active ? \'1\' : \'0\');',
+    '`;',
+  ].join('\n');
+  const probes = probesSource.replace(READER_START, '').replace(READER_END, '').replace(READER_TEXT, '');
   const lock = read('src/core/MachineLockStateReader.ts');
 
   it('hold no restart command and no way to signal or end a process', () => {
+    expect([READER_START, READER_END, READER_TEXT].map((pinned) => probesSource.split(pinned).length)).toEqual([2, 2, 2]);
     for (const [f, src] of [['BrowserCareProbes.ts', probes], ['MachineLockStateReader.ts', lock]]) {
       expect(src, f).not.toMatch(/\b(shutdown|reboot|sudo|systemctl|launchctl|osascript)\b/);
       expect(src, f).not.toMatch(/process\.kill|\.kill\(|killSession|send-keys|sendKeys|sendInput|\bspawn\(|(?<![.\w])exec\(|execSync|spawnSync|\bfetch\(|\brequire\(/);

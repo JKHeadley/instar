@@ -265,6 +265,33 @@ describe('machine maintenance lifecycle', () => {
     expect(generateClaudeMd('p', 'a', 4042, false)).toContain('/machine-maintenance');
   });
 
+  it('keeps an expired browser when the download reader cannot start', async () => {
+    const userDataDir = path.join(dir, '.instar', 'state', 'playwright-profiles', 'sample');
+    let now = Date.now();
+    let attempts = 0;
+    const sweep = new BrowserCareSweep({
+      agentName: 'e2e', agentHome: dir, operatorChromeDir: path.join(dir, 'personal'),
+      ledgerDir: path.join(dir, 'state', 'browser-instances'), logPath: path.join(dir, 'logs', 'browser-care.jsonl'),
+      settings: () => normalizeBrowserCare({}, true),
+      now: () => now,
+      listChrome: async () => [{ pid: 42, startTime: 'first', userDataDir }],
+      tmuxSessions: async () => [], inputIdleMs: async () => 60 * 60_000, signInRepairOpen: () => false,
+      downloadActive: makeDownloadCheck(DOWNLOAD_FRESH_MS, () => now, dir, 50, () => {
+        attempts++;
+        throw new Error('reader unavailable');
+      }),
+      checkTabs: async () => ['no'],
+      askToQuit: () => { throw new Error('must keep this browser'); },
+    });
+    setActiveBrowserCare(sweep);
+    await sweep.sweep();
+    now = Date.parse(sweep.status().instances[0].leaseUntil) + 1;
+    await sweep.sweep();
+    const res = await request(server.getApp()).get('/machine-maintenance').set(auth).expect(200);
+    expect(res.body.browserCare.instances[0]).toMatchObject({ verdict: 'keep', reason: 'download-unreadable' });
+    expect(attempts).toBe(1);
+  });
+
   it('browser care and the lock reading are alive on the production wiring, and act on nothing', async () => {
     // As commands/server.ts wires it, with this temp dir as the agent home: the REAL process-table,
     // tmux and input readers run, so nothing on this machine is owned and nothing can be picked.
