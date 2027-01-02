@@ -1,22 +1,22 @@
 /**
  * AttributionAudit — the daily report. Spec section 5.
  *
- * It reads in-scope notes and writes NOTHING to any note: fixing one is a session's job, so every
- * correction passes the write gate like any other edit, and a wrong model pick can never appear as
- * a verified citation. A block's hash covers its heading and neighbouring lines, so a changed heading
- * re-checks the lines under it, and is stored only after a successful judgment, so a failure is
- * re-checked. One machine runs it at a time through the lease.
+ * It writes NOTHING to any note: fixing one is a session's job, so every correction passes the
+ * write gate like any other edit, and a wrong model pick can never appear as a verified citation.
+ * When named files are given, a block's hash covers its heading and neighbouring lines, so a
+ * changed heading re-checks the lines under it, and is stored only after a successful judgment, so
+ * a failure is re-checked. One machine runs it at a time through the lease.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { SafeFsExecutor } from '../SafeFsExecutor.js';
 import { neverReachedItsTarget, type AttributionLedger } from './AttributionLedger.js';
-import type { CheckContext, CheckResult, ClaimFinding } from './AttributionService.js';
+import { canRetryFinding, type CheckContext, type CheckResult, type ClaimFinding } from './AttributionService.js';
 import { withoutManagedRegion } from './attributionScope.js';
 import { mightCreditSomeone } from './prefilter.js';
 
-export const AUDIT_BUDGET = { newBlocks: 20, sampled: 10, retries: 10 } as const;
+export const AUDIT_BUDGET = { newBlocks: 20, retries: 10 } as const;
 export type AuditSlice = keyof typeof AUDIT_BUDGET;
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -38,7 +38,6 @@ export interface AuditState {
   readbackCursor: string;
   /** Memory-route and peer-message rows newer than this are not in a report yet. */
   reportCursor: string;
-  sampleCursor: number;
   consecutiveFailures: number;
   breakerUntil: number;
   nextRunAt: number;
@@ -66,14 +65,12 @@ export interface AuditReport {
   notWritten: ReportItem[];
   lineageChanges: ReportItem[];
   backlog: { size: number; oldestAgeHours: number | null };
-  filter: { sampled: number; misses: number; estimatedMissRate: number | null };
   calls: Record<AuditSlice, number>;
 }
 
 export interface AuditDeps {
   stateDir: string;
   machine: string;
-  listFiles: () => string[];
   check: (text: string, context: CheckContext, slice: AuditSlice) => Promise<CheckResult>;
   firstCommitHolding?: (file: string, line: string) => Promise<string | null>;
   ledger: AttributionLedger;
@@ -84,7 +81,6 @@ export interface AuditDeps {
   report: (detail: { reason: string; impact: string }) => void;
   /** Applied to any note or message text this writes to its own files. */
   scrub?: (text: string) => string;
-  counters?: { sample: (miss: boolean) => void };
   suggest?: (item: ReportItem) => Promise<unknown[]>;
   now?: () => number;
   /** Judge calls spent this run on a slice. A check can take several, and the budget counts calls. */
@@ -96,7 +92,7 @@ export interface AuditDeps {
 }
 
 const FRESH_STATE: AuditState = {
-  blocks: {}, retries: {}, uncheckedCursor: '', readbackCursor: '', reportCursor: '', sampleCursor: 0,
+  blocks: {}, retries: {}, uncheckedCursor: '', readbackCursor: '', reportCursor: '',
   consecutiveFailures: 0, breakerUntil: 0, nextRunAt: 0, lastRunAt: null,
 };
 
@@ -141,6 +137,7 @@ export class AttributionAudit {
   private readonly stateFile: string;
   private readonly reportFile: string;
   private state: AuditState;
+  private clearWalkHistory = false;
   private timer: ReturnType<typeof setInterval> | null = null;
   private running: Promise<AuditReport | null> | null = null;
 
@@ -199,11 +196,21 @@ export class AttributionAudit {
 
   private async runOnce(onlyFiles?: string[]): Promise<AuditReport | null> {
     const now = this.now();
-    const calls: Record<AuditSlice, number> = { newBlocks: 0, sampled: 0, retries: 0 };
+    const calls: Record<AuditSlice, number> = { newBlocks: 0, retries: 0 };
     const items: Array<ReportItem & { finding: ClaimFinding }> = [];
     let attempted = 0;
     let succeeded = 0;
     const previous = this.readReport();
+    if (this.clearWalkHistory) {
+      // Clear old hashes before an explicit request can skip a previously scanned block.
+      this.state.blocks = {};
+      if (previous) {
+        for (const group of ['unsourced', 'falseCitations', 'notFoundOnLiveMachines', 'cannotCheckNow'] as const) {
+          previous[group] = (previous[group] ?? []).filter(({ file }) =>
+            !file || file === 'memory-route' || file === 'threadline');
+        }
+      }
+    }
     await this.deps.beforeRun?.().catch(() => {});
     const used = (slice: AuditSlice) => this.deps.callsUsed?.(slice) ?? calls[slice];
 
@@ -228,7 +235,7 @@ export class AttributionAudit {
     };
 
     const handled = (key: string, block: { file?: string; text: string; surface: string }, result: CheckResult) => {
-      const unsure = result.findings.filter((f) => f.strength !== 'imported' &&
+      const unsure = result.findings.filter((f) => canRetryFinding(f) &&
         (f.outcome === 'unreachable' || f.outcome === 'unverifiable' || f.verdict === 'unchecked'));
       if (unsure.length) {
         scheduleRetry(key, { file: block.file, text: block.text, surface: block.surface, failedMachines: [...new Set(unsure.flatMap((f) => f.failed ?? []))] });
@@ -239,42 +246,33 @@ export class AttributionAudit {
 
     const notWritten = this.readBack(now);
 
-    const files = onlyFiles ?? this.deps.listFiles();
-    const blocks = this.readBlocks(files);
-    const current = new Set(blocks.map((block) => block.hash));
-    const unseen = blocks.filter((block) => this.state.blocks[`${block.file}#${block.hash}`] === undefined);
-    const people = this.deps.knownPeople();
-    const passes = unseen.filter((block) => mightCreditSomeone(block.text, people));
-    const skipped = unseen.filter((block) => !mightCreditSomeone(block.text, people));
+    if (onlyFiles?.length) {
+      const blocks = this.readBlocks(onlyFiles);
+      const unseen = blocks.filter((block) => this.state.blocks[`${block.file}#${block.hash}`] === undefined);
+      const people = this.deps.knownPeople();
+      const passes = unseen.filter((block) => mightCreditSomeone(block.text, people));
 
-    // Memory first, then the blocks waiting longest. Every block starts in the same run, so the
-    // file's age stands in for the oldest-unchecked order.
-    const age = (file: string) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
-    const isMemory = (file: string) => /MEMORY\.md$|agent-memory|\/memory\//.test(file);
-    passes.sort((a, b) => Number(isMemory(b.file)) - Number(isMemory(a.file)) || age(a.file) - age(b.file));
+      // Memory first, then the blocks waiting longest. Every block starts in the same run, so the
+      // file's age stands in for the oldest-unchecked order.
+      const age = (file: string) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
+      const isMemory = (file: string) => /MEMORY\.md$|agent-memory|\/memory\//.test(file);
+      passes.sort((a, b) => Number(isMemory(b.file)) - Number(isMemory(a.file)) || age(a.file) - age(b.file));
 
-    for (const block of passes) {
-      const key = `${block.file}#${block.hash}`;
-      const rowTime = await this.deps.firstCommitHolding?.(block.file, block.firstLine) ?? undefined;
-      const result = await judge(block.text, { surface: 'audit', path: block.file, firstSeen: rowTime ?? null, ...(rowTime ? { rowTime } : {}) }, 'newBlocks', block.file);
-      if (result === null) break;
-      if (result.verdict === 'unchecked' && result.findings.length === 0) continue;
-      this.state.blocks[key] = new Date(now).toISOString();
-      handled(key, { file: block.file, text: block.text, surface: 'audit' }, result);
-    }
-
-    // A rotating sample of what the filter skipped: this is what makes its miss rate measurable.
-    if (skipped.length) {
-      for (let taken = 0; taken < Math.min(AUDIT_BUDGET.sampled, skipped.length); taken += 1) {
-        const block = skipped[(this.state.sampleCursor + taken) % skipped.length];
+      for (const block of passes) {
         const key = `${block.file}#${block.hash}`;
-        const result = await judge(block.text, { surface: 'audit', path: block.file, firstSeen: null }, 'sampled', block.file);
+        const rowTime = await this.deps.firstCommitHolding?.(block.file, block.firstLine) ?? undefined;
+        const result = await judge(block.text, { surface: 'audit', path: block.file, firstSeen: rowTime ?? null, ...(rowTime ? { rowTime } : {}) }, 'newBlocks', block.file);
         if (result === null) break;
         if (result.verdict === 'unchecked' && result.findings.length === 0) continue;
         this.state.blocks[key] = new Date(now).toISOString();
-        this.deps.counters?.sample(result.findings.length > 0);
+        // Named-file retries carry 'audit-named' so the drop of old daily-walk ('audit') retries spares them.
+        handled(key, { file: block.file, text: block.text, surface: 'audit-named' }, result);
       }
-      this.state.sampleCursor = (this.state.sampleCursor + AUDIT_BUDGET.sampled) % Math.max(skipped.length, 1);
+    }
+
+    // Stored retries from the removed note walk are dropped once so it does not live on through them.
+    for (const [key, retry] of Object.entries(this.state.retries)) {
+      if (retry.surface === 'audit') delete this.state.retries[key];
     }
 
     // Retries: uncertain outcomes regardless of hash, at once when a machine that was down returns.
@@ -290,21 +288,12 @@ export class AttributionAudit {
       handled(key, { file: retry.file, text: retry.text, surface: retry.surface }, result);
     }
 
-    // Unchecked rows from any surface hold their text, so messages and memory submissions are
-    // re-judged too, oldest first within the budget.
-    const unchecked = this.deps.ledger.rows().filter((row) => row.verdict === 'unchecked' && row.context && row.ts > this.state.uncheckedCursor);
-    for (const row of unchecked) {
+    // Recheck unchecked rows from messages, memory saves and note saves, oldest first within the budget.
+    for (const row of this.uncheckedRows()) {
       const result = await judge(row.context!.text, { surface: 'audit', path: row.path, firstSeen: null, recentConversation: row.context!.recentConversation }, 'retries', row.path);
       if (result === null) break;
       if (result.verdict === 'unchecked' && result.findings.length === 0) break;
       this.state.uncheckedCursor = row.ts;
-    }
-
-    // A block no longer in a file needs no hash. A partial run over named files keeps the rest.
-    if (!onlyFiles) {
-      for (const key of Object.keys(this.state.blocks)) {
-        if (!current.has(key.slice(key.lastIndexOf('#') + 1))) delete this.state.blocks[key];
-      }
     }
 
     const failedRun = attempted > 0 && succeeded === 0;
@@ -312,16 +301,22 @@ export class AttributionAudit {
 
     // Memory routes and peer messages warn rather than refuse, so the report is where they surface.
     const fromRoutes = this.routeFindings();
-    const report = this.buildReport([...items, ...fromRoutes], notWritten, previous, unseen.length - calls.newBlocks - calls.sampled, calls, now);
+    const report = this.buildReport([...items, ...fromRoutes], notWritten, previous, calls, now);
     for (const item of report.unsourced.slice(0, 3)) {
       if (this.deps.suggest && used('retries') < AUDIT_BUDGET.retries) {
         item.suggestions = await this.deps.suggest(item).catch(() => []);
       }
     }
-    report.calls = { newBlocks: used('newBlocks'), sampled: used('sampled'), retries: used('retries') };
+    report.calls = { newBlocks: used('newBlocks'), retries: used('retries') };
     this.writeJson(this.reportFile, report);
     this.saveState();
+    this.clearWalkHistory = false;
     return report;
+  }
+
+  private uncheckedRows() {
+    return this.deps.ledger.rows().filter((row) => row.surface !== 'audit' &&
+      row.verdict === 'unchecked' && row.context && row.ts > this.state.uncheckedCursor);
   }
 
   private routeFindings(): Array<ReportItem & { finding: ClaimFinding }> {
@@ -382,7 +377,7 @@ export class AttributionAudit {
     }
   }
 
-  private buildReport(items: Array<ReportItem & { finding: ClaimFinding }>, notWritten: ReportItem[], previous: AuditReport | null, waiting: number, calls: Record<AuditSlice, number>, now: number): AuditReport {
+  private buildReport(items: Array<ReportItem & { finding: ClaimFinding }>, notWritten: ReportItem[], previous: AuditReport | null, calls: Record<AuditSlice, number>, now: number): AuditReport {
     const plain = (item: ReportItem & { finding: ClaimFinding }): ReportItem => {
       const { finding: _finding, ...rest } = item;
       return rest;
@@ -399,10 +394,9 @@ export class AttributionAudit {
       }
       return out.slice(0, REPORT_LIMIT);
     };
-    const rowsWithNoGate = this.deps.ledger.rows().filter((row) => row.verdict === 'unchecked' && row.context && row.ts > this.state.uncheckedCursor);
+    const rowsWithNoGate = this.uncheckedRows();
     const oldestUnchecked = rowsWithNoGate[0]?.ts;
     const lineageRows = this.deps.ledger.rows().filter((row) => row.linkedBy === 'judge' && row.verdict === 'later-than-claim');
-    const sampled = this.sampleStats?.() ?? { sampled: 0, misses: 0 };
     return {
       generatedAt: new Date(now).toISOString(),
       machine: this.deps.machine,
@@ -413,16 +407,12 @@ export class AttributionAudit {
       notWritten: merge(notWritten, previous?.notWritten),
       lineageChanges: lineageRows.slice(-REPORT_LIMIT).map((row) => ({ person: row.person, claim: row.claim, reason: row.verdict, ref: row.ref })),
       backlog: {
-        size: Math.max(0, waiting) + rowsWithNoGate.length,
+        size: rowsWithNoGate.length,
         oldestAgeHours: oldestUnchecked ? Math.round((now - Date.parse(oldestUnchecked)) / HOUR_MS) : null,
       },
-      filter: { ...sampled, estimatedMissRate: sampled.sampled ? sampled.misses / sampled.sampled : null },
       calls,
     };
   }
-
-  /** Set by the runtime: the sample's running totals from the persisted counters. */
-  sampleStats?: () => { sampled: number; misses: number };
 
   private readBlocks(files: string[]): AuditBlock[] {
     const blocks: AuditBlock[] = [];
@@ -446,7 +436,10 @@ export class AttributionAudit {
 
   private loadState(): AuditState {
     try {
-      return { ...FRESH_STATE, ...(JSON.parse(fs.readFileSync(this.stateFile, 'utf8')) as Partial<AuditState>) };
+      const { sampleCursor, ...rest } = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')) as Partial<AuditState> & { sampleCursor?: unknown };
+      // Even zero marks an old scan. The disk marker disappears only after the report and state are saved.
+      this.clearWalkHistory = sampleCursor !== undefined;
+      return { ...FRESH_STATE, blocks: {}, retries: {}, ...rest };
     } catch {
       return { ...FRESH_STATE, blocks: {}, retries: {} };
     }

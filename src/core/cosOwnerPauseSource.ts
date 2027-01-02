@@ -57,7 +57,8 @@ export async function checkOwnerPauseSource(deps: OwnerPauseSourceDeps, marker: 
   const person = deps.identity('telegram', String(row.telegramUserId), { conversation: ref.conversation });
   if (!person) return { ok: false, reason: 'identity-unverified' };
   const eligibility = checkEligibility({ channel: 'telegram', conversation: ref.conversation, row, person, identity: deps.identity, authorship });
-  if (!eligibility.eligible) return { ok: false, reason: eligibility.reason };
+  // An older row without the sender mark proves no owner here either; the ask needs the strict answer.
+  if (!eligibility.eligible) return { ok: false, reason: eligibility.reason === 'missing-provenance' ? 'unproven-provenance' : eligibility.reason };
   // Telegram caps a message at 4096 characters, so a real owner message always fits the record whole.
   if (typeof row.text !== 'string' || !row.text.trim() || row.text.length > OWNER_PAUSE_QUOTE_MAX) return { ok: false, reason: 'message-unreadable' };
   const ts = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN;
