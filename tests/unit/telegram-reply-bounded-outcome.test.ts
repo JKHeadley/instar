@@ -121,7 +121,7 @@ describe('telegram-reply.sh bounded final outcome', () => {
   it('bounds the final POST and renders transport ambiguity on both output channels', async () => {
     const result = await runWithFailingCurl();
 
-    expect(result.status).toBe(0);
+    expect(result.status).toBe(2);
     expect(result.curlArgs).toContain('--connect-timeout\n3');
     expect(result.curlArgs).toContain('--max-time\n125');
     expect(result.stdout).toMatch(/AMBIGUOUS: no HTTP outcome/);
@@ -133,7 +133,7 @@ describe('telegram-reply.sh bounded final outcome', () => {
   it.each(['transport', '408'] as const)('holds %s ambiguity without treating missing conversation text as permission to resend', async mode => {
     const result = await runWithFailingCurl(mode);
     const output = result.stdout + result.stderr;
-    expect(result.status).toBe(0);
+    expect(result.status).toBe(2);
     expect(result.stderr).toContain('Delivery id:');
     expect(result.stderr).toContain('authoritative receipt/outbox state');
     expect(result.stderr).toContain('Absence from the conversation is not proof of non-delivery');

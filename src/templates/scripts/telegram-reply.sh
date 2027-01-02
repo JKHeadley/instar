@@ -940,7 +940,7 @@ if [ "$CURL_STATUS" -ne 0 ]; then
   [ -n "$DELIVERY_ID" ] && echo "  Delivery id: ${DELIVERY_ID}" >&2
   [ -n "$DELIVERY_ID" ] && echo "  In three minutes, ask what became of it (sends nothing): $0 --outcome ${DELIVERY_ID}" >&2
   echo "AMBIGUOUS: no HTTP outcome — hold pending authoritative receipt/outbox resolution"
-  exit 0
+  exit 2
 fi
 
 HTTP_CODE=$(echo "$RESPONSE" | tail -1)
@@ -982,7 +982,8 @@ elif [ "$HTTP_CODE" = "408" ]; then
   # exceeded the route's budget. The actual send may have completed anyway, because
   # the handler's async work continues after the middleware fires 408. Treating this
   # as a hard failure (exit 1) causes the agent to regenerate and retry, which
-  # double-sends the message. Instead report the outcome as AMBIGUOUS and exit 0 —
+  # double-sends the message. Instead report the outcome as AMBIGUOUS and exit 2,
+  # the status --outcome also gives when nobody knows: neither sent (0) nor failed (1) —
   # the agent must preserve the delivery identity and hold for receipt/outbox
   # resolution. A missing message in the conversation is not non-delivery proof.
   echo "AMBIGUOUS (HTTP 408): server timed out; the message MAY have been delivered." >&2
@@ -992,7 +993,7 @@ elif [ "$HTTP_CODE" = "408" ]; then
   [ -n "$DELIVERY_ID" ] && echo "  Delivery id: ${DELIVERY_ID}" >&2
   [ -n "$DELIVERY_ID" ] && echo "  In three minutes, ask what became of it (sends nothing): $0 --outcome ${DELIVERY_ID}" >&2
   echo "AMBIGUOUS (HTTP 408): outcome unknown — hold pending authoritative receipt/outbox resolution"
-  exit 0
+  exit 2
 elif [ "$HTTP_CODE" = "422" ]; then
   # Organization policy refusal (org-never-actions §C): the rule, who to ask, and the allow-once id.
   if echo "$BODY" | grep -q '"error"[[:space:]]*:[[:space:]]*"org-policy"'; then
@@ -1144,7 +1145,7 @@ print("yes" if d.get("safeToResend") is True else "no")' 2>/dev/null)
       echo "$CHECK_LINE" >&2
       echo "  Resend only if that check answers \"safeToResend\": true." >&2
       echo "AMBIGUOUS (HTTP 409 held): outcome unknown — do not resend; check the operation outcome"
-      exit 0
+      exit 2
       ;;
   esac
 else
