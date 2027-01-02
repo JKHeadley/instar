@@ -671,6 +671,9 @@ export const workCardRecordStoreSchema: StoreFieldSchema = {
         if (!isRecordId(r.newestAgentRecordId)) return null;
         // `hold`: the one reminder to the running session that still holds the card, not a re-pickup.
         if (r.hold !== undefined && r.hold !== true) return null;
+        // A reminder for a specific park reuses the non-dispatching hold form.
+        if (r.for !== undefined) return r.hold && isRecordId(r.for)
+          ? { ...base, newestAgentRecordId: r.newestAgentRecordId, hold: true, for: r.for } : null;
         return { ...base, newestAgentRecordId: r.newestAgentRecordId, ...(r.hold ? { hold: true } : {}) };
       }
       case 'edited': {
@@ -1182,6 +1185,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
       }
       case 'quiet-repickup': {
         if (!f.created) break;
+        if (v.for !== undefined) break; // A park receipt cannot end a hold or start work.
         (v.hold ? f.holdReminders : f.quietRepickups).push({ id: rec.id, newestAgentRecordId: String(v.newestAgentRecordId), at });
         break;
       }
@@ -1391,7 +1395,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
  * self-heal first"): that park, not the clock, is what makes a card `quiet`. The clock still derives `quiet` for a
  * card no holder has re-picked-up yet, after a grace past `quietAfterHours` so the self-heal comes first.
  */
-export function deriveStatus(f: CardFold, pickup: { pendingOrParked: boolean; parked: boolean; quietParked?: boolean }, now: number, quietAfterHours: number): CardStatus {
+export function deriveStatus(f: CardFold, pickup: { pendingOrParked: boolean; parked: boolean; quietParked?: boolean; promiseAhead?: boolean }, now: number, quietAfterHours: number): CardStatus {
   if (f.redacted) return 'removed';
   if (f.unknown.length) return 'unknown';
   if (f.archives.length) return 'archived';
@@ -1406,7 +1410,7 @@ export function deriveStatus(f: CardFold, pickup: { pendingOrParked: boolean; pa
   if (f.openQuestion && typeof f.openQuestion.principal === 'object') return 'waiting-on-person';
   if (typeof f.carrier === 'object') return 'with-person';
   // A held card does not derive `quiet` (§3): the recording conversation is doing the work.
-  if (f.pickupHeld) return 'with-agent';
+  if (f.pickupHeld || pickup.promiseAhead) return 'with-agent';
   if (!pickup.pendingOrParked && !f.quietRepickups.some((q) => q.newestAgentRecordId === f.newestAgentRecordId) && now - f.newestAgentRecordAt > quietAfterHours * 3_600_000 + QUIET_CLOCK_GRACE_MS) return 'quiet';
   return 'with-agent';
 }
